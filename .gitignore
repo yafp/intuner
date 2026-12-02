@@ -1,0 +1,5 @@
+# Ignore yafps instruction
+INSTRUCTIONS_INTUNER.md
+
+# Ignore log files
+*.log
