@@ -33,6 +33,7 @@
   - Review text now appears only for findings. Incomplete or contradictory app-assignment responses are no longer treated as proof an app is unassigned.
 
 - **General/Misc:**
+  - [#10](https://github.com/yafp/intuner/issues/10) - Implemented some graph query improvement
   - Improved responsive UI
   - Sessions - Implemented session-aware cache clearing
   - Staged Device Lookup permissions, app-only assignment permission checks, and bounded Global Search retries.
