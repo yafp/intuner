@@ -2,6 +2,7 @@
 
 # Global search and assignment inventory.
 if ($null -eq $script:irDeviceAssignmentCategorySnapshots) { $script:irDeviceAssignmentCategorySnapshots = @{} }
+if ($null -eq $script:irSearchInventoryCache) { $script:irSearchInventoryCache = @{} }
 
 function Get-IntunerSearchCategories {
 	<#
@@ -163,7 +164,7 @@ function Get-IntunerSearchResults {
 	.SYNOPSIS
 	    Searches selected Intune inventories by words and quoted phrases.
 	.DESCRIPTION
-	    Requests IDs and only the searchable display and catalog metadata, batches independent collection pages, and follows every nextLink. All terms must match except for catalog definitions, where matching subsets are ranked by the number and quality of matched terms. A failed category is explicitly incomplete, never shown as zero matches. Matching ignores case and supports * as a wildcard.
+	    Streams and searches selected collection pages, reusing complete identity-bound inventories for two minutes when they fit the cache. A failed category is explicitly incomplete. Matching ignores case and supports * as a wildcard.
 	.PARAMETER categories
 	    Selected category definitions from Get-IntunerSearchCategories.
 	.PARAMETER searchTerm
@@ -179,39 +180,77 @@ function Get-IntunerSearchResults {
 	#>
 	param([Parameter(Mandatory)][object[]]$categories, [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$searchTerm)
 
-	$queryTerms = @(ConvertFrom-IntunerSearchQuery -SearchTerm $searchTerm)
-	if ($queryTerms.Count -eq 0) { throw 'Enter at least one search word or quoted phrase.' }
-	$results = @($categories | ForEach-Object { [pscustomobject]@{ Category = $_.Name; Matches = [System.Collections.Generic.List[object]]::new(); Errors = [System.Collections.Generic.List[string]]::new(); Seen = @{} } })
-	$pending = [System.Collections.Generic.List[object]]::new()
+	$irSearchQueryTerms = @(ConvertFrom-IntunerSearchQuery -SearchTerm $searchTerm)
+	if ($irSearchQueryTerms.Count -eq 0) { throw 'Enter at least one search word or quoted phrase.' }
+	$irSearchResults = @($categories | ForEach-Object { [pscustomobject]@{ Category = $_.Name; Matches = [System.Collections.Generic.List[object]]::new(); Errors = [System.Collections.Generic.List[string]]::new(); Seen = @{} } })
+	if ($null -eq $script:irSearchInventoryCache) { $script:irSearchInventoryCache = @{} }
+	$irSearchIdentity = $script:irGraphCacheIdentity
+	$irSearchCacheAllowed = -not [string]::IsNullOrWhiteSpace([string]$irSearchIdentity)
+	$irSearchCacheLimit = 32MB
+	foreach ($irKey in @($script:irSearchInventoryCache.Keys)) {
+		$age = [datetime]::UtcNow - $script:irSearchInventoryCache[$irKey].LoadedAtUtc
+		if ($script:irSearchInventoryCache[$irKey].Identity -ne $irSearchIdentity -or $age.TotalMinutes -ge 2 -or $age.TotalSeconds -lt 0) { $script:irSearchInventoryCache.Remove($irKey) }
+	}
+	$irSearchBudget = @{ UsedBytes = 0 }
+	foreach ($entry in $script:irSearchInventoryCache.Values) { $irSearchBudget.UsedBytes += $entry.SizeBytes }
+	$irSearchPending = [System.Collections.Generic.List[object]]::new()
+	$irSearchPageAction = {
+		param($page, $items)
+		$result = $irSearchResults[$page.CategoryIndex]
+		foreach ($item in $items) {
+			if ($page.Stage.Cacheable) {
+				$itemBytes = 128
+				foreach ($property in @('id', '@odata.type') + $page.SearchProperties) {
+					foreach ($value in @($item.($property))) { $itemBytes += 2 * ([string]$value).Length }
+				}
+				if ($irSearchBudget.UsedBytes + $itemBytes -le $irSearchCacheLimit) {
+					$page.Stage.SizeBytes += $itemBytes
+					$irSearchBudget.UsedBytes += $itemBytes
+					$page.Stage.Items.Add($item)
+				}
+				else {
+					$irSearchBudget.UsedBytes -= $page.Stage.SizeBytes
+					$page.Stage.Cacheable = $false
+					$page.Stage.Items.Clear()
+				}
+			}
+			# The managedAppPolicies base collection also contains MAM configuration policies.
+			if ($page.Endpoint -eq 'deviceAppManagement/managedAppPolicies' -and $item.'@odata.type' -eq '#microsoft.graph.targetedManagedAppConfiguration') { continue }
+			$name = [string]$item.($page.Property)
+			if ([string]::IsNullOrWhiteSpace($name) -and $page.SearchProperties -contains 'name') { $name = [string]$item.name }
+			$searchText = @($page.SearchProperties | ForEach-Object { @($item.($_)) -join ' ' }) -join ' '
+			$itemKey = '{0}/{1}' -f $page.Endpoint, $item.id
+			$rank = Get-IntunerSearchRank -Name $name -SearchableText $searchText -QueryTerms $irSearchQueryTerms -AllowPartialMatches:$page.AllowPartialMatches
+			if ($rank -gt 0 -and -not $result.Seen.ContainsKey($itemKey)) {
+				$result.Seen[$itemKey] = $true
+				$description = [string]$item.description
+				if ([string]::IsNullOrWhiteSpace($description)) { $description = [string]$item.helpText }
+				if ($page.AllowPartialMatches) { $description = Format-IntunerCatalogDescription -Description $description }
+				$result.Matches.Add([pscustomobject]@{ Rank = $rank; Name = $name; Id = $item.id; Type = $page.Endpoint.Split('/')[-1]; Description = $description })
+			}
+		}
+	}
 	for ($categoryIndex = 0; $categoryIndex -lt $categories.Count; $categoryIndex++) {
 		foreach ($endpoint in $categories[$categoryIndex].Endpoints) {
 			$searchProperties = if ($endpoint.SearchProperties) { @($endpoint.SearchProperties) } else { @($endpoint.Property) }
 			$selectProperties = @('id') + @($searchProperties | Select-Object -Unique)
-			$pending.Add(@{ CategoryIndex = $categoryIndex; Endpoint = $endpoint.Path; Property = $endpoint.Property; SearchProperties = $searchProperties; AllowPartialMatches = [bool]$endpoint.AllowPartialMatches; Url = ('/{0}?$select={1}' -f $endpoint.Path, ($selectProperties -join ',')) })
+			$page = @{ CategoryIndex = $categoryIndex; Endpoint = $endpoint.Path; Property = $endpoint.Property; SearchProperties = $searchProperties; AllowPartialMatches = [bool]$endpoint.AllowPartialMatches; Url = ('/{0}?$select={1}' -f $endpoint.Path, ($selectProperties -join ',')); Stage = @{ Cacheable = $irSearchCacheAllowed; StartedAtUtc = [datetime]::UtcNow; SizeBytes = 0; Items = [System.Collections.Generic.List[object]]::new() } }
+			$cached = if ($irSearchCacheAllowed) { $script:irSearchInventoryCache[$page.Url] } else { $null }
+			if ($null -ne $cached) {
+				$page.Stage.Cacheable = $false
+				& $irSearchPageAction $page $cached.Items
+			}
+			else { $irSearchPending.Add($page) }
 		}
 	}
-	foreach ($source in @(Get-IntunerBatchCollections -Collections $pending.ToArray())) {
-			$page = $source.Request
-			$result = $results[$page.CategoryIndex]
-			foreach ($detail in $source.Errors) { $result.Errors.Add(('{0}: {1}' -f $page.Endpoint, $detail)) }
-			foreach ($item in $source.Items) {
-				# The managedAppPolicies base collection also contains MAM configuration policies.
-				if ($page.Endpoint -eq 'deviceAppManagement/managedAppPolicies' -and $item.'@odata.type' -eq '#microsoft.graph.targetedManagedAppConfiguration') { continue }
-				$name = [string]$item.($page.Property)
-				if ([string]::IsNullOrWhiteSpace($name) -and $page.SearchProperties -contains 'name') { $name = [string]$item.name }
-				$searchText = @($page.SearchProperties | ForEach-Object { @($item.($_)) -join ' ' }) -join ' '
-				$itemKey = '{0}/{1}' -f $page.Endpoint, $item.id
-				$rank = Get-IntunerSearchRank -Name $name -SearchableText $searchText -QueryTerms $queryTerms -AllowPartialMatches:$page.AllowPartialMatches
-				if ($rank -gt 0 -and -not $result.Seen.ContainsKey($itemKey)) {
-					$result.Seen[$itemKey] = $true
-					$description = [string]$item.description
-					if ([string]::IsNullOrWhiteSpace($description)) { $description = [string]$item.helpText }
-					if ($page.AllowPartialMatches) { $description = Format-IntunerCatalogDescription -Description $description }
-					$result.Matches.Add([pscustomobject]@{ Rank = $rank; Name = $name; Id = $item.id; Type = $page.Endpoint.Split('/')[-1]; Description = $description })
-				}
-			}
+	foreach ($source in @(Get-IntunerBatchCollections -Collections $irSearchPending.ToArray() -OnPage $irSearchPageAction)) {
+		$page = $source.Request
+		foreach ($detail in $source.Errors) { $irSearchResults[$page.CategoryIndex].Errors.Add(('{0}: {1}' -f $page.Endpoint, $detail)) }
+		if ($source.Errors.Count -eq 0 -and $page.Stage.Cacheable -and $script:irGraphCacheIdentity -eq $irSearchIdentity -and ([datetime]::UtcNow - $page.Stage.StartedAtUtc).TotalMinutes -lt 2) {
+			$script:irSearchInventoryCache[$page.Url] = @{ Identity = $irSearchIdentity; LoadedAtUtc = $page.Stage.StartedAtUtc; SizeBytes = $page.Stage.SizeBytes; Items = $page.Stage.Items }
+		}
 	}
-	return $results
+	return $irSearchResults
 }
 
 function Write-IntunerCatalogSearchResults {
@@ -369,7 +408,9 @@ function Show-IntunerGlobalSearch {
 	try { $results = @(Invoke-WithSpinner -Action { Get-IntunerSearchResults -Categories $selectedCategories -SearchTerm $searchTerm.Trim() }) }
 	catch {
 		Write-Host ('Global-search failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red
-		Wait-IntunerReport -ReturnMenu 'Main Menu' -AllowNextSearch
+		$irNavigationChoice = ''
+		Wait-IntunerReport -ReturnMenu 'Main Menu' -AllowNextSearch -NavigationChoice ([ref]$irNavigationChoice)
+		if ($irNavigationChoice -eq 'R') { $script:irSearchInventoryCache = @{} }
 		return
 	}
 	Show-IntunerHeader -View ('Global Search -> {0} -> {1}' -f $scopePath, $searchTerm.Trim())
@@ -393,7 +434,9 @@ function Show-IntunerGlobalSearch {
 		}
 		Write-Host
 	}
-	Wait-IntunerReport -ReturnMenu 'Main Menu' -AllowNextSearch
+	$irNavigationChoice = ''
+	Wait-IntunerReport -ReturnMenu 'Main Menu' -AllowNextSearch -NavigationChoice ([ref]$irNavigationChoice)
+	if ($irNavigationChoice -eq 'R') { $script:irSearchInventoryCache = @{} }
 }
 
 function Get-IntunerBatchCollections {
@@ -403,9 +446,13 @@ function Get-IntunerBatchCollections {
 	.DESCRIPTION
 	    Follows each collection's nextLink, preserving request metadata and collecting source errors separately. Used for assignment inventories and their assignment subcollections; incomplete sources must not be interpreted as empty.
 	.PARAMETER collections
-	    Descriptors with a relative Url and caller metadata. Single=true reads an individual resource instead of a collection.
+	    Descriptors with a relative Url and caller metadata. Single=true reads an individual resource; FirstPageOnly=true reads only the first collection page and reports HasNext.
 	.PARAMETER apiVersion
 	    Shared Graph API version for the requests; defaults to beta.
+	.PARAMETER onPage
+	    Optional callback receiving the original request descriptor and each page's items.
+	.PARAMETER metrics
+	    Optional hashtable populated with subrequest, page, retry and throttle counts.
 	.EXAMPLE
 	    Get-IntunerBatchCollections -Collections @(@{ Url = '/deviceAppManagement/mobileApps?$select=id,displayName' })
 	.EXAMPLE
@@ -415,14 +462,22 @@ function Get-IntunerBatchCollections {
 	.LINK
 	    https://learn.microsoft.com/graph/json-batching
 	#>
-	param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$collections, [ValidateSet('beta', 'v1.0')][string]$apiVersion = 'beta')
-	$results = @($collections | ForEach-Object { [pscustomobject]@{ Request = $_; Items = [System.Collections.Generic.List[object]]::new(); Errors = [System.Collections.Generic.List[string]]::new(); Links = @{} } })
+	param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$collections, [ValidateSet('beta', 'v1.0')][string]$apiVersion = 'beta', [scriptblock]$onPage, [hashtable]$metrics)
+	if ($null -ne $metrics) { $metrics.Requests = 0; $metrics.Pages = 0; $metrics.Retries = 0; $metrics.Throttles = 0 }
+	$results = @($collections | ForEach-Object { [pscustomobject]@{ Request = $_; Items = [System.Collections.Generic.List[object]]::new(); Errors = [System.Collections.Generic.List[string]]::new(); Links = @{}; HasNext = $false } })
 	$pending = [System.Collections.Generic.List[object]]::new()
-	for ($index = 0; $index -lt $collections.Count; $index++) { $pending.Add(@{ Index = $index; Url = $collections[$index].Url; Attempt = 0 }) }
+	for ($index = 0; $index -lt $collections.Count; $index++) { $pending.Add(@{ Index = $index; Url = $collections[$index].Url; Attempt = 0; DelaySeconds = 0 }) }
 	while ($pending.Count -gt 0) {
-		$pages = $pending.ToArray(); $pending.Clear()
-		$retryDelay = 0
+		$pages = @($pending | Where-Object { $_.DelaySeconds -le 0 })
+		if ($pages.Count -eq 0) {
+			$delay = ($pending | ForEach-Object { [double]$_.DelaySeconds } | Measure-Object -Minimum).Minimum
+			Start-Sleep -Seconds $delay
+			foreach ($waiting in $pending) { $waiting.DelaySeconds -= $delay }
+			continue
+		}
+		foreach ($page in $pages) { [void]$pending.Remove($page) }
 		$requests = @(for ($index = 0; $index -lt $pages.Count; $index++) { @{ id = [string]$index; method = 'GET'; url = $pages[$index].Url } })
+		if ($null -ne $metrics) { $metrics.Requests += $requests.Count }
 		$responseIndex = @{}
 		$requestErrors = @{}
 		for ($offset = 0; $offset -lt $requests.Count; $offset += 20) {
@@ -447,6 +502,7 @@ function Get-IntunerBatchCollections {
 			$page = $pages[$index]; $result = $results[$page.Index]; $response = $responseIndex[[string]$index]
 			if ($requestErrors.ContainsKey([string]$index)) { $result.Errors.Add($requestErrors[[string]$index]); continue }
 			if ($null -eq $response -or [int]$response.status -ne 200) {
+				if ($null -ne $metrics -and $null -ne $response -and [int]$response.status -eq 429) { $metrics.Throttles++ }
 				$message = if ($null -eq $response) { 'Missing batch response' } else { 'HTTP {0}: {1}' -f $response.status, $response.body.error.message }
 				if ($null -ne $response -and [int]$response.status -in @(429, 503)) {
 					$retryAfter = [string]$response.headers.'Retry-After'
@@ -459,8 +515,8 @@ function Get-IntunerBatchCollections {
 							if ([datetimeoffset]::TryParse($retryAfter, [ref]$retryDate)) { $delay = [math]::Max(1, [math]::Ceiling(($retryDate - [datetimeoffset]::UtcNow).TotalSeconds)) }
 						}
 						if ($delay -le 60) {
-							$retryDelay = [math]::Max($retryDelay, $delay)
-							$pending.Add(@{ Index = $page.Index; Url = $page.Url; Attempt = $page.Attempt + 1 })
+							if ($null -ne $metrics) { $metrics.Retries++ }
+							$pending.Add(@{ Index = $page.Index; Url = $page.Url; Attempt = $page.Attempt + 1; DelaySeconds = $delay })
 							continue
 						}
 					}
@@ -468,20 +524,27 @@ function Get-IntunerBatchCollections {
 				}
 				$result.Errors.Add($message); continue
 			}
-			if ($result.Request.Single) { $result.Items.Add($response.body) }
+			if ($result.Request.Single) {
+				if ($null -ne $metrics) { $metrics.Pages++ }
+				if ($null -ne $onPage) { [void](& $onPage $result.Request @($response.body)) }
+				else { $result.Items.Add($response.body) }
+			}
 			else {
 				if (-not (Test-IntunerGraphCollectionResponse -Response $response.body)) { $result.Errors.Add('Invalid collection response: missing or invalid value array'); continue }
-				foreach ($item in $response.body.value) { $result.Items.Add($item) }
+				if ($null -ne $metrics) { $metrics.Pages++ }
+				if ($null -ne $onPage) { [void](& $onPage $result.Request @($response.body.value)) }
+				else { foreach ($item in $response.body.value) { $result.Items.Add($item) } }
 			}
 			$nextLink = [string]$response.body.'@odata.nextLink'
 			if ($nextLink) {
+				$result.HasNext = $true
+				if ($result.Request.FirstPageOnly) { continue }
 				$prefix = (Get-IntunerGraphEndpoint) + '/' + $apiVersion
 				if (-not $nextLink.StartsWith($prefix + '/', [StringComparison]::OrdinalIgnoreCase) -or $result.Links.ContainsKey($nextLink)) { $result.Errors.Add('Unexpected or repeated paging URL'); continue }
 				$result.Links[$nextLink] = $true
-				$pending.Add(@{ Index = $page.Index; Url = $nextLink.Substring($prefix.Length); Attempt = 0 })
+				$pending.Add(@{ Index = $page.Index; Url = $nextLink.Substring($prefix.Length); Attempt = 0; DelaySeconds = 0 })
 			}
 		}
-		if ($retryDelay -gt 0) { Start-Sleep -Seconds $retryDelay }
 	}
 	return $results
 }
@@ -596,7 +659,7 @@ function Get-IntunerDeviceAssignments {
 	.SYNOPSIS
 	    Collects assignment target matches for a loaded Intune device.
 	.DESCRIPTION
-	    Loads direct device and associated-user group memberships, then batches either all searchable inventories or the selected app/script inventories and their explicit assignment collections. Apps are limited to known platform and target matches. Inaccessible sources are warnings, never proof of no assignments.
+	    Reuses complete direct membership snapshots briefly, then batches the selected inventories and assignment collections. Apps are limited to known platform and target matches. Inaccessible sources are warnings, never proof of no assignments.
 	.PARAMETER device
 	    Managed device with id, azureADDeviceId, operatingSystem, and optional userId.
 	.PARAMETER category
@@ -613,32 +676,54 @@ function Get-IntunerDeviceAssignments {
 	param([Parameter(Mandatory)][object]$device, [ValidateSet('All', 'Apps', 'Scripts')][string]$category = 'All')
 	$warnings = [System.Collections.Generic.List[string]]::new()
 	$contexts = [System.Collections.Generic.List[object]]::new()
-	$deviceContext = @{ Kind = 'Device'; Label = 'Device'; Groups = @{}; Complete = $false }
-	$contexts.Add($deviceContext)
-	$entraId = [guid]::Empty
-	if ([guid]::TryParse([string]$device.azureADDeviceId, [ref]$entraId) -and $entraId -ne [guid]::Empty) {
-		try {
-			foreach ($group in @(Get-GraphCollection -Uri "https://graph.microsoft.com/v1.0/devices(deviceId='$entraId')/memberOf")) { if ($group.'@odata.type' -eq '#microsoft.graph.group') { $deviceContext.Groups[[string]$group.id] = $true } }
-			$deviceContext.Complete = $true
-		}
-		catch { $warnings.Add(('Device group membership unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_))) }
+	$identity = $script:irGraphCacheIdentity
+	$membershipKey = ConvertTo-Json -Compress -InputObject @([string]$device.id, [string]$device.azureADDeviceId, [string]$device.userId, [string]$device.userPrincipalName)
+	$startedAtUtc = [datetime]::UtcNow
+	$membershipCache = $script:irDeviceMembershipCache
+	if ($identity -and $null -ne $membershipCache -and $membershipCache.Identity -eq $identity -and $membershipCache.Key -eq $membershipKey -and ($startedAtUtc - $membershipCache.LoadedAtUtc).TotalMinutes -lt 2) {
+		foreach ($context in $membershipCache.Contexts) { $contexts.Add($context) }
 	}
-	else { $warnings.Add('No valid Entra device ID; device-group targeting cannot be confirmed.') }
-	$users = @{}
-	try { foreach ($user in @(Get-GraphCollection -Uri ('https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/{0}/users' -f [uri]::EscapeDataString([string]$device.id)))) { $users[[string]$user.id] = $user } }
-	catch { $warnings.Add(('Associated users unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_))) }
-	if ($device.userId -and -not $users.ContainsKey([string]$device.userId)) { $users[[string]$device.userId] = @{ id = $device.userId; userPrincipalName = $device.userPrincipalName } }
-	foreach ($user in $users.Values) {
-		$userContext = @{ Kind = 'User'; Label = $(if ($user.userPrincipalName) { $user.userPrincipalName } else { [string]$user.id }); Groups = @{}; Complete = $false }
-		try {
-			foreach ($group in @(Get-GraphCollection -Uri ('https://graph.microsoft.com/v1.0/users/{0}/memberOf' -f [uri]::EscapeDataString([string]$user.id)))) { if ($group.'@odata.type' -eq '#microsoft.graph.group') { $userContext.Groups[[string]$group.id] = $true } }
-			$userContext.Complete = $true
+	else {
+		$deviceContext = @{ Kind = 'Device'; Label = 'Device'; Groups = @{}; Complete = $false }
+		$contexts.Add($deviceContext)
+		$requests = [System.Collections.Generic.List[object]]::new()
+		$entraId = [guid]::Empty
+		if ([guid]::TryParse([string]$device.azureADDeviceId, [ref]$entraId) -and $entraId -ne [guid]::Empty) {
+			$requests.Add(@{ Context = $deviceContext; Url = "/devices(deviceId='$entraId')/memberOf" })
 		}
-		catch { $warnings.Add(('User group membership unavailable for {0}: {1}' -f $userContext.Label, (Get-GraphErrorDetail -ErrorRecord $_))) }
-		$contexts.Add($userContext)
+		else { $warnings.Add('No valid Entra device ID; device-group targeting cannot be confirmed.') }
+		$users = @{}
+		try { foreach ($user in @(Get-GraphCollection -Uri ('https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/{0}/users' -f [uri]::EscapeDataString([string]$device.id)))) { $users[[string]$user.id] = $user } }
+		catch { $warnings.Add(('Associated users unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_))) }
+		if ($device.userId -and -not $users.ContainsKey([string]$device.userId)) { $users[[string]$device.userId] = @{ id = $device.userId; userPrincipalName = $device.userPrincipalName } }
+		foreach ($user in $users.Values) {
+			$userContext = @{ Kind = 'User'; Label = $(if ($user.userPrincipalName) { $user.userPrincipalName } else { [string]$user.id }); Groups = @{}; Complete = $false }
+			$contexts.Add($userContext)
+			$requests.Add(@{ Context = $userContext; Url = ('/users/{0}/memberOf?$select=id' -f [uri]::EscapeDataString([string]$user.id)) })
+		}
+		foreach ($result in @(Get-IntunerBatchCollections -Collections $requests.ToArray() -ApiVersion 'v1.0')) {
+			$context = $result.Request.Context
+			if ($result.Errors.Count) {
+				$label = if ($context.Kind -eq 'Device') { 'Device group membership unavailable' } else { 'User group membership unavailable for {0}' -f $context.Label }
+				$warnings.Add(('{0}: {1}' -f $label, ($result.Errors -join '; ')))
+				continue
+			}
+			foreach ($group in $result.Items) { if ($group.'@odata.type' -eq '#microsoft.graph.group') { $context.Groups[[string]$group.id] = $true } }
+			$context.Complete = $true
+		}
+		$script:irDeviceMembershipCache = $null
+		if ($identity -and $warnings.Count -eq 0 -and $script:irGraphCacheIdentity -eq $identity -and ([datetime]::UtcNow - $startedAtUtc).TotalMinutes -lt 2) {
+			$script:irDeviceMembershipCache = @{ Identity = $identity; Key = $membershipKey; LoadedAtUtc = $startedAtUtc; Contexts = $contexts.ToArray() }
+		}
 	}
-	$inventorySnapshot = if ($category -eq 'All') { $script:irDeviceAssignmentSnapshot } else { $script:irDeviceAssignmentCategorySnapshots[$category] }
+	$devicePlatform = ([string]$device.operatingSystem).Trim()
+	if ($devicePlatform -ieq 'iPadOS') { $devicePlatform = 'iOS' }
+	$snapshotKey = if ($category -eq 'Apps') {
+		if ($devicePlatform -in @('Windows', 'iOS', 'Android', 'macOS', 'Linux')) { 'Apps:' + $devicePlatform.ToLowerInvariant() } else { 'Apps:unsupported' }
+	} else { $category }
+	$inventorySnapshot = if ($category -eq 'All') { $script:irDeviceAssignmentSnapshot } else { $script:irDeviceAssignmentCategorySnapshots[$snapshotKey] }
 	if ($null -eq $inventorySnapshot -or ([datetime]::UtcNow - $inventorySnapshot.CreatedAtUtc).TotalMinutes -ge 5) {
+		$snapshotStartedAtUtc = [datetime]::UtcNow
 		$snapshotWarnings = [System.Collections.Generic.List[string]]::new()
 		$searchCategories = @(Get-IntunerSearchCategories | Where-Object {
 			if ($category -eq 'All') { $_.Name -notin @('Devices', 'Available Catalog Settings') }
@@ -656,28 +741,27 @@ function Get-IntunerDeviceAssignments {
 				try {
 					$assignmentUri = Get-IntunerAssignmentCollectionUri -CollectionPath $inventory.Request.Endpoint -Item $item
 					$platforms = if ($inventory.Request.Category -eq 'Apps') { @(Get-IntunerAppPlatforms -App $item) } else { @() }
+					if ($category -eq 'Apps' -and 'Unknown' -notin $platforms -and $devicePlatform -notin $platforms) { continue }
 					$assignmentRequests.Add(@{ Category = $inventory.Request.Category; Name = $item.($inventory.Request.Property); Id = $item.id; Url = $assignmentUri; Platforms = $platforms })
 				}
 				catch { $snapshotWarnings.Add(('Assignments unavailable for {0}: {1}' -f $item.($inventory.Request.Property), $_.Exception.Message)) }
 			}
 		}
 		$inventorySnapshot = [pscustomobject]@{
-			CreatedAtUtc = [datetime]::UtcNow
+			CreatedAtUtc = $snapshotStartedAtUtc
 			Warnings = @($snapshotWarnings.ToArray())
 			Sources = @(Get-IntunerBatchCollections -Collections $assignmentRequests.ToArray())
 		}
 		$incompleteSources = @($inventorySnapshot.Sources | Where-Object { $_.Errors.Count -gt 0 })
-		if ($inventorySnapshot.Warnings.Count -eq 0 -and $incompleteSources.Count -eq 0) {
+		if ($identity -and $script:irGraphCacheIdentity -eq $identity -and ([datetime]::UtcNow - $snapshotStartedAtUtc).TotalMinutes -lt 5 -and $inventorySnapshot.Warnings.Count -eq 0 -and $incompleteSources.Count -eq 0) {
 			if ($category -eq 'All') { $script:irDeviceAssignmentSnapshot = $inventorySnapshot }
-			else { $script:irDeviceAssignmentCategorySnapshots[$category] = $inventorySnapshot }
+			else { $script:irDeviceAssignmentCategorySnapshots[$snapshotKey] = $inventorySnapshot }
 		}
 		elseif ($category -eq 'All') { $script:irDeviceAssignmentSnapshot = $null }
-		else { $script:irDeviceAssignmentCategorySnapshots.Remove($category) }
+		else { $script:irDeviceAssignmentCategorySnapshots.Remove($snapshotKey) }
 	}
 	foreach ($warning in $inventorySnapshot.Warnings) { $warnings.Add($warning) }
 	$rows = [System.Collections.Generic.List[object]]::new()
-	$devicePlatform = ([string]$device.operatingSystem).Trim()
-	if ($devicePlatform -ieq 'iPadOS') { $devicePlatform = 'iOS' }
 	if ($category -eq 'Apps' -and $devicePlatform -notin @('Windows', 'iOS', 'Android', 'macOS', 'Linux')) {
 		$warnings.Add('Device platform is unavailable or unsupported; app platform matches cannot be determined.')
 	}

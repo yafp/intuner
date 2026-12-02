@@ -4,6 +4,7 @@
 
 if ($null -eq $script:irLookupInventoryCache) { $script:irLookupInventoryCache = @{} }
 if ($null -eq $script:irLookupSummaryCache) { $script:irLookupSummaryCache = @{} }
+$script:irDeviceLookupSelect = 'id,deviceName,azureADDeviceId,userId,complianceState,model,manufacturer,operatingSystem,osVersion,userDisplayName,userPrincipalName,serialNumber,lastSyncDateTime,physicalMemoryInBytes,totalStorageSpaceInBytes,freeStorageSpaceInBytes'
 
 function Get-IntunerLookupInventory {
 	<#
@@ -31,8 +32,9 @@ function Get-IntunerLookupInventory {
 		return $cached.Items
 	}
 	$path = if ($collection -eq 'users') { 'users' } else { 'deviceManagement/managedDevices' }
+	$startedAtUtc = [datetime]::UtcNow
 	$items = @(Get-GraphCollection -Uri ('https://graph.microsoft.com/v1.0/{0}?$select={1}' -f $path, $select))
-	$script:irLookupInventoryCache[$collection] = @{ LoadedAtUtc = [datetime]::UtcNow; Fields = $requestedFields; Items = $items }
+	$script:irLookupInventoryCache[$collection] = @{ LoadedAtUtc = $startedAtUtc; Fields = $requestedFields; Items = $items }
 	return $items
 }
 
@@ -168,7 +170,7 @@ function Add-IntunerDeviceAppStates {
 	.SYNOPSIS
 	    Adds device-reported installation states to app assignment matches.
 	.DESCRIPTION
-	    Fetches each matched app's paginated device statuses once and matches only the managed-device ID. Different reported states remain visible; unavailable sources are warned.
+	    Streams each matched app's paginated statuses and matches only the managed-device ID. Complete results are reused briefly for the current device; unavailable sources are warned.
 	.PARAMETER device
 	    Selected managed device.
 	.PARAMETER assignmentData
@@ -183,21 +185,45 @@ function Add-IntunerDeviceAppStates {
 	    https://learn.microsoft.com/graph/api/intune-apps-mobileappinstallstatus-list?view=graph-rest-beta
 	#>
 	param([Parameter(Mandatory)][object]$device, [Parameter(Mandatory)][object]$assignmentData)
-	$requests = @(foreach ($id in @($assignmentData.Rows | Where-Object { $_.Category -eq 'Apps' -and $_.Id } | Select-Object -ExpandProperty Id -Unique)) {
-		@{ Id = [string]$id; Url = ('/deviceAppManagement/mobileApps/{0}/deviceStatuses' -f [uri]::EscapeDataString([string]$id)) }
-	})
 	$states = @{}
 	$warnings = [System.Collections.Generic.List[string]]::new()
 	foreach ($warning in @($assignmentData.Warnings)) { if ($warning) { $warnings.Add([string]$warning) } }
-	foreach ($result in @(Get-IntunerBatchCollections -Collections $requests)) {
+	$identity = $script:irGraphCacheIdentity
+	if (-not $identity -or $null -eq $script:irDeviceAppStateCache -or $script:irDeviceAppStateCache.Identity -ne $identity -or $script:irDeviceAppStateCache.DeviceId -ne [string]$device.id) {
+		$script:irDeviceAppStateCache = @{ Identity = $identity; DeviceId = [string]$device.id; Entries = @{} }
+	}
+	$startedAtUtc = [datetime]::UtcNow
+	$staged = @{}
+	$requests = @(foreach ($id in @($assignmentData.Rows | Where-Object { $_.Category -eq 'Apps' -and $_.Id } | Select-Object -ExpandProperty Id -Unique)) {
+		$id = [string]$id
+		$cached = $script:irDeviceAppStateCache.Entries[$id]
+		if ($identity -and $null -ne $cached -and ($startedAtUtc - $cached.LoadedAtUtc).TotalMinutes -lt 2) {
+			$states[$id] = $cached.State
+		}
+		else {
+			$staged[$id] = [System.Collections.Generic.List[string]]::new()
+			@{ Id = $id; Url = ('/deviceAppManagement/mobileApps/{0}/deviceStatuses' -f [uri]::EscapeDataString($id)) }
+		}
+	})
+	foreach ($result in @(Get-IntunerBatchCollections -Collections $requests -OnPage {
+		param($request, $items)
+		foreach ($item in $items) {
+			if ([string]$item.deviceId -eq [string]$device.id -and -not [string]::IsNullOrWhiteSpace([string]$item.installState)) {
+				$staged[[string]$request.Id].Add([string]$item.installState)
+			}
+		}
+	})) {
 		$id = [string]$result.Request.Id
 		if ($result.Errors.Count -gt 0) {
 			$states[$id] = 'Unavailable'
 			$warnings.Add(('App installation state unavailable for {0}: {1}' -f $id, ($result.Errors -join '; ')))
 			continue
 		}
-		$reported = @($result.Items | Where-Object { [string]$_.deviceId -eq [string]$device.id -and -not [string]::IsNullOrWhiteSpace([string]$_.installState) } | ForEach-Object { [string]$_.installState } | Sort-Object -Unique)
+		$reported = @($staged[$id] | Sort-Object -Unique)
 		$states[$id] = if ($reported.Count) { $reported -join ', ' } else { 'Not reported' }
+		if ($identity -and $script:irGraphCacheIdentity -eq $identity -and ([datetime]::UtcNow - $startedAtUtc).TotalMinutes -lt 2) {
+			$script:irDeviceAppStateCache.Entries[$id] = @{ LoadedAtUtc = $startedAtUtc; State = $states[$id] }
+		}
 	}
 	foreach ($row in @($assignmentData.Rows | Where-Object { $_.Category -eq 'Apps' })) {
 		$state = if ($row.Id -and $states.ContainsKey([string]$row.Id)) { $states[[string]$row.Id] } else { 'Unavailable' }
@@ -232,7 +258,7 @@ function Invoke-DeviceLookup {
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Find-IntunerLookupMatches -Collection devices -SearchTerm $deviceName -Select 'id,deviceName,azureADDeviceId,userId,complianceState,model,manufacturer,operatingSystem,osVersion,userDisplayName,userPrincipalName,serialNumber,lastSyncDateTime,physicalMemoryInBytes,totalStorageSpaceInBytes,freeStorageSpaceInBytes'
+			Find-IntunerLookupMatches -Collection devices -SearchTerm $deviceName -Select $script:irDeviceLookupSelect
 		} | Sort-Object @{ Expression = { [string]$_.deviceName } }, @{ Expression = { [string]$_.id } })
 
 		if ($devices.Count -eq 0) {
@@ -439,7 +465,7 @@ function Show-IntunerLookupSummary {
 	try {
 		if ($collection -eq 'devices') {
 			$irDevices = @(Invoke-WithSpinner -Action {
-				Get-IntunerLookupInventory -Collection devices -Select 'id,operatingSystem'
+				Get-IntunerLookupInventory -Collection devices -Select $script:irDeviceLookupSelect
 			})
 			Write-IntunerCountHeader -ItemName 'devices'
 			Write-IntunerReportCount -Label 'All managed devices' -Count $irDevices.Count -Total $irDevices.Count -Bold
@@ -512,7 +538,15 @@ function Show-DeviceLookupMenu {
 		if ([string]::IsNullOrWhiteSpace($deviceName) -or $deviceName -eq 'ESC') {
 			return
 		}
-		if ($deviceName -ceq '!refresh') { $script:irLookupInventoryCache.Remove('devices'); $script:irLookupSummaryCache.Remove('devices'); continue }
+		if ($deviceName -ceq '!refresh') {
+			$script:irLookupInventoryCache.Remove('devices')
+			$script:irLookupSummaryCache.Remove('devices')
+			$script:irDeviceAssignmentSnapshot = $null
+			$script:irDeviceAssignmentCategorySnapshots = @{}
+			$script:irDeviceMembershipCache = $null
+			$script:irDeviceAppStateCache = $null
+			continue
+		}
 
 		$lookupResult = Invoke-DeviceLookup -DeviceName $deviceName.Trim()
 		if ($lookupResult -eq 'ESC') {

@@ -2,11 +2,39 @@
 
 # BRWI edits: initialize tenant identity and load the Windows app update report.
 
+function Format-IntunerVersion {
+	<#
+	.SYNOPSIS
+	    Formats milestone and development module versions for display.
+	.DESCRIPTION
+	    Converts a numeric date and time revision into a validated development-build timestamp.
+	.PARAMETER moduleVersion
+	    Three-component milestone or four-component development module version.
+	.EXAMPLE
+	    Format-IntunerVersion -ModuleVersion ([version]'0.5.0')
+	.EXAMPLE
+	    Format-IntunerVersion -ModuleVersion ([version]'0.4.20261202.1')
+	.NOTES
+	    Development timestamps use local build time and preserve leading zeroes.
+	.LINK
+	    https://learn.microsoft.com/dotnet/api/system.version
+	#>
+	param([Parameter(Mandatory)][version]$moduleVersion)
+
+	if ($moduleVersion.Revision -lt 0) { return $moduleVersion.ToString() }
+	$timestamp = '{0:D8}-{1:D6}' -f $moduleVersion.Build, $moduleVersion.Revision
+	$parsed = [datetime]::MinValue
+	if (-not [datetime]::TryParseExact($timestamp, 'yyyyMMdd-HHmmss', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsed)) {
+		throw ('Invalid development-build timestamp in module version: {0}' -f $moduleVersion)
+	}
+	return '{0}.{1}.{2}' -f $moduleVersion.Major, $moduleVersion.Minor, $timestamp
+}
+
 # INTUNER application entry point. Feature sources share this module's state.
 $irConfiguration = Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot 'Intuner.psd1')
 $script:intunerName = [string]$irConfiguration.PrivateData.Intuner.Name
 $script:intunerDescription = [string]$irConfiguration.PrivateData.Intuner.Description
-$script:intunerVersion = $irConfiguration.ModuleVersion.ToString()
+$script:intunerVersion = Format-IntunerVersion -ModuleVersion $irConfiguration.ModuleVersion
 $script:irAppUpdateMappingPath = Join-Path $PSScriptRoot 'AppUpdateMappings.psd1'
 Import-Module -Name (Join-Path $PSScriptRoot 'Modules\Intuner.AppUpdateData.psm1') -Scope Local -ErrorAction Stop
 

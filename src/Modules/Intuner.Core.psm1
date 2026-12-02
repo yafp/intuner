@@ -190,11 +190,15 @@ function Invoke-IntunerReport {
 	$previousReload = $script:reloadReport
 	$previousReportTables = $script:irReportTables
 	$previousReportCountRows = $script:irReportCountRows
+	$previousDeviceRefresh = $script:irReportForceDeviceRefresh
 	$script:reportSelections = @{}
 	$script:irReportTables = [System.Collections.Generic.List[object]]::new()
 	$script:irReportCountRows = [System.Collections.Generic.List[object]]::new()
+	$script:irReportForceDeviceRefresh = $false
+	$script:reloadReport = $false
 	try {
 		do {
+			if ($script:reloadReport) { $script:irReportForceDeviceRefresh = $true }
 			$script:reloadReport = $false
 			$script:irReportTables.Clear()
 			$script:irReportCountRows.Clear()
@@ -206,6 +210,7 @@ function Invoke-IntunerReport {
 		$script:reloadReport = $previousReload
 		$script:irReportTables = $previousReportTables
 		$script:irReportCountRows = $previousReportCountRows
+		$script:irReportForceDeviceRefresh = $previousDeviceRefresh
 	}
 }
 
@@ -221,6 +226,8 @@ function Wait-IntunerReport {
 	    Offer S to start a new search with fresh category and term inputs.
 	.PARAMETER unlinkedRows
 	    When supplied, offers L to list already-fetched unlinked remediation records.
+	.PARAMETER navigationChoice
+	    Optional reference receiving the final navigation key.
 	.NOTES
 	    PowerShell 5.1 or newer. Offers C to export structured report tables and count summaries as CSV.
 	.EXAMPLE
@@ -230,7 +237,7 @@ function Wait-IntunerReport {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	param([Parameter(Mandatory)][string]$returnMenu, [switch]$allowNextSearch, [AllowEmptyCollection()][object[]]$unlinkedRows)
+	param([Parameter(Mandatory)][string]$returnMenu, [switch]$allowNextSearch, [AllowEmptyCollection()][object[]]$unlinkedRows, [ref]$navigationChoice)
 
 	while ($true) {
 		$prompt = if ($allowNextSearch) { 'Press S for a new search, R to reload, or ENTER or ESC to return to {0}: ' -f $returnMenu }
@@ -259,11 +266,12 @@ function Wait-IntunerReport {
 		}
 		if ($allowNextSearch -and $choice -in @('S', 'N')) {
 			if ($null -ne $script:reportSelections) { $script:reportSelections.Clear() }
+			if ($null -ne $navigationChoice) { $navigationChoice.Value = $choice }
 			$script:reloadReport = $true
 			return
 		}
-		if ($choice -eq 'R') { $script:reloadReport = $true; return }
-		if ($choice -in @('', 'ESC')) { return }
+		if ($choice -eq 'R') { if ($null -ne $navigationChoice) { $navigationChoice.Value = $choice }; $script:reloadReport = $true; return }
+		if ($choice -in @('', 'ESC')) { if ($null -ne $navigationChoice) { $navigationChoice.Value = $choice }; return }
 	}
 }
 
@@ -565,6 +573,7 @@ function Test-GraphAccess {
 	$context = Get-MgContext
 	if ($null -eq $context) {
 		$script:irGraphCacheIdentity = $null
+		$script:irSearchInventoryCache = @{}
 		Write-Host 'There is no active Microsoft Graph connection.' -ForegroundColor Red
 		if (-not $noWaitOnMissingScopes) { [void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ') }
 		return $false
@@ -583,8 +592,11 @@ function Test-GraphAccess {
 	if (-not $identityComplete -or $cacheIdentity -ne $script:irGraphCacheIdentity) {
 		$script:irLookupInventoryCache = @{}
 		$script:irLookupSummaryCache = @{}
+		$script:irSearchInventoryCache = @{}
 		$script:irDeviceAssignmentSnapshot = $null
 		$script:irDeviceAssignmentCategorySnapshots = @{}
+		$script:irDeviceMembershipCache = $null
+		$script:irDeviceAppStateCache = $null
 		$script:irGraphCacheIdentity = $cacheIdentity
 	}
 
@@ -685,6 +697,8 @@ function Get-GraphCollection {
 	    Graph collection endpoint; all @odata.nextLink pages are followed.
 	.PARAMETER retryThrottle
 	    Retry throttled or unavailable pages twice by default; pass false to disable retries.
+	.PARAMETER onPage
+	    Optional callback receiving each validated page; the caller must discard staged output if retrieval fails.
 	.EXAMPLE
 	    Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/deviceManagement/managedDevices'
 	.EXAMPLE
@@ -694,7 +708,7 @@ function Get-GraphCollection {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	param([Parameter(Mandatory)][string]$uri, [switch]$retryThrottle = $true)
+	param([Parameter(Mandatory)][string]$uri, [switch]$retryThrottle = $true, [scriptblock]$onPage)
 
 	$results = [System.Collections.Generic.List[object]]::new()
 	$nextUri = Resolve-IntunerGraphUri -Uri $uri -AllowGlobalTemplate
@@ -726,9 +740,8 @@ function Get-GraphCollection {
 			}
 		}
 		if (-not (Test-IntunerGraphCollectionResponse -Response $response)) { throw 'Graph collection returned a missing or invalid value array.' }
-		foreach ($item in $response.value) {
-			$results.Add($item)
-		}
+		if ($null -ne $onPage) { [void](& $onPage @($response.value)) }
+		else { foreach ($item in $response.value) { $results.Add($item) } }
 		$nextUri = $response.'@odata.nextLink'
 		if ($nextUri) { $nextUri = Resolve-IntunerGraphUri -Uri $nextUri }
 	}

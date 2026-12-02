@@ -64,17 +64,27 @@ function Get-IntunerHygieneData {
 	$collections = @(foreach ($category in @(Get-IntunerSearchCategories | Where-Object { $_.Name -in $categoryNames })) {
 		foreach ($endpoint in $category.Endpoints) {
 			$select = 'id,{0}' -f $endpoint.Property
-			if ($category.Name -eq 'Apps') { $select += ',isAssigned' }
+			if ($category.Name -eq 'Apps') {
+				$select += ',isAssigned'
+				if (7 -in $checkIds) { $select += ',lastModifiedDateTime' }
+			}
 			@{ Category = $category.Name; Path = $endpoint.Path; Property = $endpoint.Property; Url = ('/{0}?$select={1}' -f $endpoint.Path, $select) }
 		}
 	})
 	$objects = [System.Collections.Generic.List[object]]::new()
 	$complete = $true
 	foreach ($source in @(Get-IntunerBatchCollections -Collections $collections)) {
+		if ($source.Errors.Count -and $source.Request.Category -eq 'Apps' -and 7 -in $checkIds -and ($source.Errors -join '; ') -match 'HTTP 400') {
+			$warnings.Add(('App age projection unavailable; using individual metadata requests: {0}' -f ($source.Errors -join '; ')))
+			$fallback = @{ Category = $source.Request.Category; Path = $source.Request.Path; Property = $source.Request.Property; Url = $source.Request.Url.Replace(',lastModifiedDateTime', '') }
+			$source = @(Get-IntunerBatchCollections -Collections @($fallback))[0]
+		}
 		if ($source.Errors.Count) { $complete = $false; $warnings.Add(('{0} inventory incomplete: {1}' -f $source.Request.Path, ($source.Errors -join '; '))); continue }
 		foreach ($item in $source.Items) {
 			if ($source.Request.Path -eq 'deviceAppManagement/managedAppPolicies' -and $item.'@odata.type' -eq '#microsoft.graph.targetedManagedAppConfiguration') { continue }
-			$objects.Add([pscustomobject]@{ Id = [string]$item.id; Name = [string]$item.($source.Request.Property); Category = $source.Request.Category; Path = $source.Request.Path; Item = $item; Assignments = @(); AssignmentsComplete = $false; MetadataComplete = $false; SettingScope = ''; BetaProbe = ''; Key = $source.Request.Path + '/' + $item.id })
+			$modified = [datetimeoffset]::MinValue
+			$hasAppAge = $source.Request.Category -eq 'Apps' -and 7 -in $checkIds -and [datetimeoffset]::TryParse([string]$item.lastModifiedDateTime, [ref]$modified)
+			$objects.Add([pscustomobject]@{ Id = [string]$item.id; Name = [string]$item.($source.Request.Property); Category = $source.Request.Category; Path = $source.Request.Path; Item = $item; Assignments = @(); AssignmentsComplete = $false; MetadataComplete = $hasAppAge; SettingScope = ''; BetaProbe = ''; Key = $source.Request.Path + '/' + $item.id })
 		}
 	}
 	$objectIndex = @{}
@@ -98,7 +108,8 @@ function Get-IntunerHygieneData {
 		}
 	}
 	if (@($checkIds | Where-Object { $_ -in @(7, 13, 14) }).Count -gt 0) {
-		$requests = @($objects | Where-Object { 7 -in $checkIds -or $_.Category -in @('Scripts', 'Remediations') } | ForEach-Object {
+		$needsScriptMetadata = 13 -in $checkIds -or 14 -in $checkIds
+		$requests = @($objects | Where-Object { (7 -in $checkIds -and -not $_.MetadataComplete) -or ($needsScriptMetadata -and $_.Category -in @('Scripts', 'Remediations')) } | ForEach-Object {
 			$url = '/{0}/{1}' -f $_.Path, [uri]::EscapeDataString($_.Id)
 			if (13 -notin $checkIds -and $_.Category -in @('Scripts', 'Remediations')) { $url += '?$select=id,displayName,description,lastModifiedDateTime'; if ($_.Category -eq 'Remediations') { $url += ',version' } }
 			@{ Key = $_.Key; Url = $url; Single = $true }
@@ -134,25 +145,17 @@ function Get-IntunerHygieneData {
 	}
 	if (5 -in $checkIds) {
 		$groupIds = @($objects | ForEach-Object { $_.Assignments } | ForEach-Object { $_.target.groupId } | Where-Object { $_ } | Sort-Object -Unique)
-		$groupRequests = @(for ($index = 0; $index -lt $groupIds.Count; $index++) {
-			@{ id = [string]$index; method = 'GET'; url = ('/groups/{0}/members?$top=1&$select=id' -f [uri]::EscapeDataString([string]$groupIds[$index])) }
+		$groupRequests = @(foreach ($groupId in $groupIds) {
+			@{ Id = [string]$groupId; FirstPageOnly = $true; Url = ('/groups/{0}/members?$top=1&$select=id' -f [uri]::EscapeDataString([string]$groupId)) }
 		})
-		$responseIndex = @{}
-		try { foreach ($response in @(Invoke-GraphBatch -Requests $groupRequests)) { $responseIndex[[string]$response.id] = $response } }
-		catch {
-			foreach ($groupId in $groupIds) { $warnings.Add(('Group membership unavailable for {0}: {1}' -f $groupId, (Get-GraphErrorDetail -ErrorRecord $_))) }
-		}
-		for ($index = 0; $index -lt $groupIds.Count; $index++) {
-			$groupId = [string]$groupIds[$index]
-			$response = $responseIndex[[string]$index]
-			if ($null -eq $response -or [int]$response.status -ne 200) {
-				$detail = if ($null -eq $response) { 'Missing batch response' } else { 'HTTP {0}: {1}' -f $response.status, $response.body.error.message }
-				$warnings.Add(('Group membership unavailable for {0}: {1}' -f $groupId, $detail))
+		foreach ($response in @(Get-IntunerBatchCollections -Collections $groupRequests -ApiVersion 'v1.0')) {
+			$groupId = [string]$response.Request.Id
+			if ($response.Errors.Count) {
+				$warnings.Add(('Group membership unavailable for {0}: {1}' -f $groupId, ($response.Errors -join '; ')))
 				continue
 			}
-			if (-not (Test-IntunerGraphCollectionResponse -Response $response.body)) { $warnings.Add(('Group membership unavailable for {0}: invalid collection response.' -f $groupId)); continue }
-			if ($response.body.value.Count -gt 0) { $groupCounts[$groupId] = 1 }
-			elseif (-not $response.body.'@odata.nextLink') { $groupCounts[$groupId] = 0 }
+			if ($response.Items.Count -gt 0) { $groupCounts[$groupId] = 1 }
+			elseif (-not $response.HasNext) { $groupCounts[$groupId] = 0 }
 			else { $warnings.Add(('Group membership unavailable for {0}: first membership page was incomplete.' -f $groupId)) }
 		}
 	}

@@ -49,7 +49,7 @@ Once confirmed:
 - **Coding Standards:** Apply the standards defined under `## CODING-STANDARDS`.
 - **Graph scopes:** Synchronize the ABOUT dialog's Microsoft Graph scopes with the scopes actually required by the project.
 - **README:** Update `README.md` located in the main folder.
-  - **VERSION:** Match `## VERSION` to the version in the `.ps1`, `.psm1`, or `.psd1` files.
+  - **VERSION:** Match `## VERSION` to the displayed application version derived from the module manifest, including the development-build time when present.
   - **FUNCTIONS:** Maintain a minimal bullet list of user-triggered features only, for example Global Search, Device Lookup, User Lookup, and Reports. Exclude About, Exit, helpers, initialization, and other internal functions.
   - **GRAPH SCOPES:** List all required Microsoft Graph scopes as a minimal, alphabetically sorted bullet list.
 - Derive all documentation from the current implementation.

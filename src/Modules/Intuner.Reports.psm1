@@ -659,6 +659,36 @@ function Invoke-IntunerReportCsvExport {
 	finally { foreach ($irName in $irSavedUi.Keys) { Set-Variable -Name $irName -Scope Script -Value $irSavedUi[$irName] } }
 }
 
+function Get-IntunerReportDevices {
+	<#
+	.SYNOPSIS
+	    Retrieves selected managed-device fields for a report.
+	.DESCRIPTION
+	    Reuses a complete, compatible Device Lookup snapshot when fresh; a report reload bypasses it.
+	.PARAMETER platforms
+	    Operating systems selected for the report.
+	.PARAMETER select
+	    Comma-separated fields required by the report.
+	.EXAMPLE
+	    Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem'
+	.EXAMPLE
+	    Get-Help Get-IntunerReportDevices -Full
+	.NOTES
+	    The caller validates permissions. The snapshot is identity-bound by Test-GraphAccess.
+	.LINK
+	    https://learn.microsoft.com/graph/api/intune-devices-manageddevice-list
+	#>
+	param([Parameter(Mandatory)][string[]]$platforms, [Parameter(Mandatory)][string]$select)
+	$fields = @($select -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+	$cached = $script:irLookupInventoryCache['devices']
+	if ($script:irGraphCacheIdentity -and -not $script:irReportForceDeviceRefresh -and $null -ne $cached -and
+		([datetime]::UtcNow - $cached.LoadedAtUtc).TotalMinutes -ge 0 -and ([datetime]::UtcNow - $cached.LoadedAtUtc).TotalMinutes -lt 2 -and
+		'operatingSystem' -in $cached.Fields -and @($fields | Where-Object { $_ -notin $cached.Fields }).Count -eq 0) {
+		return @($cached.Items | Where-Object { $_.operatingSystem -in $platforms })
+	}
+	Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select $select)
+}
+
 function Get-IntunerAssignedObjects {
 	<#
 	.SYNOPSIS
@@ -713,7 +743,7 @@ function Show-RemediationsOverviewReport {
 	try {
 		$data = Invoke-WithSpinner -Action {
 			[pscustomobject]@{
-				Devices = @(Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms @('Windows') -Select 'id,operatingSystem'))
+				Devices = @(Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem')
 				Packages = @(Get-IntunerAssignedObjects -CollectionUri 'https://graph.microsoft.com/beta/deviceManagement/deviceHealthScripts' | Where-Object { $_.Item.deviceHealthScriptType -ne 'managedInstallerScript' })
 			}
 		}
@@ -758,7 +788,7 @@ function Show-RemediationFailuresReport {
 	Show-IntunerHeader -View 'Reports -> Script Reports -> Remediations - Failures -> Windows'
 	try {
 		$data = Invoke-WithSpinner -Action {
-			$devices = @(Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms @('Windows') -Select 'id,operatingSystem'))
+			$devices = @(Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem')
 			$packages = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/beta/deviceManagement/deviceHealthScripts?$select=id,displayName,deviceHealthScriptType' | Where-Object { $_.deviceHealthScriptType -ne 'managedInstallerScript' })
 			$requests = @(foreach ($package in $packages) { @{ Id = [string]$package.id; Name = [string]$package.displayName; Url = ('/deviceManagement/deviceHealthScripts/{0}/deviceRunStates?$select=id,remediationState' -f [uri]::EscapeDataString([string]$package.id)) } })
 			$stateResults = @(Get-IntunerBatchCollections -Collections $requests)
@@ -813,7 +843,7 @@ function Show-PlatformScriptsOverviewReport {
 	Show-IntunerHeader -View 'Reports -> Script Reports -> Platform Scripts Overview -> Windows'
 	try {
 		$data = Invoke-WithSpinner -Action {
-			$devices = @(Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms @('Windows') -Select 'id,operatingSystem'))
+			$devices = @(Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem')
 			$entries = @(Get-IntunerAssignedObjects -CollectionUri 'https://graph.microsoft.com/beta/deviceManagement/deviceManagementScripts')
 			$requests = @(foreach ($entry in $entries | Where-Object { $_.Assignments.Count -gt 0 -and -not $_.Error }) { @{ Id = [string]$entry.Item.id; Url = ('/deviceManagement/deviceManagementScripts/{0}/deviceRunStates?$select=id,runState,errorCode' -f [uri]::EscapeDataString([string]$entry.Item.id)) } })
 			$stateResults = @(Get-IntunerBatchCollections -Collections $requests)
@@ -1051,7 +1081,7 @@ function Show-IntunerAppReport {
 				$entries = @($reportData.Entries)
 			}
 			else {
-				$devices = @(Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select 'id,operatingSystem'))
+				$devices = @(Get-IntunerReportDevices -Platforms $platforms -Select 'id,operatingSystem')
 				$entries = @(Get-IntunerAssignedObjects -CollectionUri 'https://graph.microsoft.com/beta/deviceAppManagement/mobileApps' -Platforms $platforms)
 			}
 			$deployments = @{}
@@ -1083,28 +1113,29 @@ function Show-IntunerAppReport {
 				}
 				catch { $deployments = @{}; $warnings.Add(('App-install aggregate unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_))) }
 			}
-			foreach ($entry in $entries) {
-				if ($entry.Error) { continue }
-				if ($kind -eq 'Audit') {
-					foreach ($assignment in $entry.Assignments) {
-						$groupId = [string]$assignment.target.groupId
-						$filterId = [string]$assignment.target.deviceAndAppManagementAssignmentFilterId
-						if ($groupId -and -not $groups.ContainsKey($groupId)) {
-							try {
-								$groupUri = Resolve-IntunerGraphUri -Uri ('https://graph.microsoft.com/v1.0/groups/{0}?$select=id,displayName' -f [uri]::EscapeDataString($groupId)) -AllowGlobalTemplate
-								$group = Invoke-MgGraphRequest -Method GET -Uri $groupUri -ErrorAction Stop
-								$groups[$groupId] = [string]$group.displayName
-								}
-							catch { $groups[$groupId] = 'Unavailable'; $warnings.Add(('Group {0}: {1}' -f $groupId, (Get-GraphErrorDetail -ErrorRecord $_))) }
-							}
-						if ($filterId -and -not $filters.ContainsKey($filterId)) {
-							try {
-								$filterUri = Resolve-IntunerGraphUri -Uri ('https://graph.microsoft.com/beta/deviceManagement/assignmentFilters/{0}' -f [uri]::EscapeDataString($filterId)) -AllowGlobalTemplate
-								$filters[$filterId] = Invoke-MgGraphRequest -Method GET -Uri $filterUri -ErrorAction Stop
-								}
-							catch { $filters[$filterId] = @{ displayName = 'Unavailable'; rule = 'Unavailable' }; $warnings.Add(('Filter {0}: {1}' -f $filterId, (Get-GraphErrorDetail -ErrorRecord $_))) }
-							}
+			if ($kind -eq 'Audit') {
+				$assignments = @($entries | Where-Object { -not $_.Error } | ForEach-Object { $_.Assignments })
+				$groupIds = @($assignments | ForEach-Object { [string]$_.target.groupId } | Where-Object { $_ } | Sort-Object -Unique)
+				$filterIds = @($assignments | ForEach-Object { [string]$_.target.deviceAndAppManagementAssignmentFilterId } | Where-Object { $_ } | Sort-Object -Unique)
+				$groupRequests = @(foreach ($id in $groupIds) { @{ Id = $id; Single = $true; Url = ('/groups/{0}?$select=id,displayName' -f [uri]::EscapeDataString($id)) } })
+				$filterRequests = @(foreach ($id in $filterIds) { @{ Id = $id; Single = $true; Url = ('/deviceManagement/assignmentFilters/{0}' -f [uri]::EscapeDataString($id)) } })
+				foreach ($result in $(if ($groupRequests.Count) { @(Get-IntunerBatchCollections -Collections $groupRequests -ApiVersion 'v1.0') })) {
+					$id = [string]$result.Request.Id
+					if ($result.Errors.Count -or $result.Items.Count -ne 1 -or $null -eq $result.Items[0]) {
+						$groups[$id] = 'Unavailable'
+						$detail = if ($result.Errors.Count) { $result.Errors -join '; ' } else { 'Invalid group response' }
+						$warnings.Add(('Group {0}: {1}' -f $id, $detail))
 					}
+					else { $groups[$id] = [string]$result.Items[0].displayName }
+				}
+				foreach ($result in $(if ($filterRequests.Count) { @(Get-IntunerBatchCollections -Collections $filterRequests -ApiVersion 'beta') })) {
+					$id = [string]$result.Request.Id
+					if ($result.Errors.Count -or $result.Items.Count -ne 1 -or $null -eq $result.Items[0]) {
+						$filters[$id] = @{ displayName = 'Unavailable'; rule = 'Unavailable' }
+						$detail = if ($result.Errors.Count) { $result.Errors -join '; ' } else { 'Invalid filter response' }
+						$warnings.Add(('Filter {0}: {1}' -f $id, $detail))
+					}
+					else { $filters[$id] = $result.Items[0] }
 				}
 			}
 			[pscustomobject]@{ Devices = $devices; Entries = $entries; Deployments = $deployments; Groups = $groups; Filters = $filters; Warnings = $warnings.ToArray() }
@@ -1234,11 +1265,9 @@ function Show-DeviceComplianceReport {
 	$platforms = @(Read-IntunerPlatformSelection -ReportName 'Device Compliance')
 	if ($platforms.Count -eq 0) { return }
 
-	$managedDevicesUri = New-ManagedDeviceCollectionUri -Platforms $platforms -Select 'deviceName,operatingSystem,complianceState'
-
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-GraphCollection -Uri $managedDevicesUri
+			Get-IntunerReportDevices -Platforms $platforms -Select 'deviceName,operatingSystem,complianceState'
 		})
 	}
 	catch {
@@ -1290,7 +1319,7 @@ function Show-OsVersionsReport {
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select 'operatingSystem,osVersion')
+			Get-IntunerReportDevices -Platforms $platforms -Select 'operatingSystem,osVersion'
 		})
 	}
 	catch {
@@ -1344,7 +1373,7 @@ function Show-HardwareModelsReport {
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select 'operatingSystem,manufacturer,model')
+			Get-IntunerReportDevices -Platforms $platforms -Select 'operatingSystem,manufacturer,model'
 		})
 	}
 	catch {
@@ -1400,7 +1429,7 @@ function Show-DeviceSyncAgeReport {
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select 'operatingSystem,lastSyncDateTime')
+			Get-IntunerReportDevices -Platforms $platforms -Select 'operatingSystem,lastSyncDateTime'
 		})
 	}
 	catch {
@@ -1478,7 +1507,7 @@ function Show-DeviceLifecycleReport {
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select 'operatingSystem,enrolledDateTime')
+			Get-IntunerReportDevices -Platforms $platforms -Select 'operatingSystem,enrolledDateTime'
 		})
 	}
 	catch {
@@ -1572,7 +1601,7 @@ function Show-DuplicatedDevicesReport {
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select 'operatingSystem,serialNumber')
+			Get-IntunerReportDevices -Platforms $platforms -Select 'operatingSystem,serialNumber'
 		})
 	}
 	catch {
@@ -1638,34 +1667,25 @@ function Show-CompliancePoliciesReport {
 
 	try {
 		$reportData = Invoke-WithSpinner -Action {
-			$managedDevices = @(Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select 'id,operatingSystem'))
+			$managedDevices = @(Get-IntunerReportDevices -Platforms $platforms -Select 'id,operatingSystem')
 			$policies = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/deviceManagement/deviceCompliancePolicies?$select=id,displayName')
 			$platformPolicies = @($policies | Where-Object { (Get-CompliancePolicyPlatform -Policy $_) -in $platforms })
 			$failedDeviceCountByPolicy = @{}
 			$policyOverviewErrors = @{}
-			$requestIdToPolicyId = @{}
 			$overviewRequests = [System.Collections.Generic.List[object]]::new()
-			$requestIndex = 0
 
 			foreach ($policy in $platformPolicies) {
-				$requestId = [string]$requestIndex
-				$requestIdToPolicyId[$requestId] = [string]$policy.id
-				$overviewRequests.Add([pscustomobject]@{
-					id = $requestId
-					method = 'GET'
-					url = '/deviceManagement/deviceCompliancePolicies/{0}/deviceStatusOverview' -f [uri]::EscapeDataString([string]$policy.id)
-				})
-				$requestIndex++
+				$overviewRequests.Add(@{ Id = [string]$policy.id; Single = $true; Url = ('/deviceManagement/deviceCompliancePolicies/{0}/deviceStatusOverview' -f [uri]::EscapeDataString([string]$policy.id)) })
 			}
 
-			# Batching reduces round trips while keeping one identifiable result per policy.
-			foreach ($response in @(Invoke-GraphBatch -Requests $overviewRequests.ToArray())) {
-				$policyId = $requestIdToPolicyId[[string]$response.id]
-				if ($response.status -ge 200 -and $response.status -lt 300 -and $null -ne $response.body.failedCount) {
-					$failedDeviceCountByPolicy[$policyId] = [int]$response.body.failedCount
+			foreach ($response in @(Get-IntunerBatchCollections -Collections $overviewRequests.ToArray() -ApiVersion 'v1.0')) {
+				$policyId = [string]$response.Request.Id
+				$count = 0
+				if ($response.Errors.Count -eq 0 -and $response.Items.Count -eq 1 -and [int]::TryParse([string]$response.Items[0].failedCount, [ref]$count) -and $count -ge 0) {
+					$failedDeviceCountByPolicy[$policyId] = $count
 				}
 				else {
-					$errorMessage = if ($response.body.error.message) { [string]$response.body.error.message } else { 'Graph subrequest returned HTTP {0}.' -f $response.status }
+					$errorMessage = if ($response.Errors.Count) { $response.Errors -join '; ' } else { 'Status overview returned an invalid failed count.' }
 					$policyOverviewErrors[$policyId] = $errorMessage
 				}
 			}
@@ -1690,8 +1710,8 @@ function Show-CompliancePoliciesReport {
 		$deviceTotal = @($reportData.Devices | Where-Object { $_.operatingSystem -eq $platform }).Count
 		$policyRows = foreach ($policy in $platformPolicies) {
 			$policyId = [string]$policy.id
-			$overviewUnavailable = $reportData.PolicyOverviewErrors.ContainsKey($policyId)
-			$failedDeviceCount = if ($overviewUnavailable) { -1 } elseif ($reportData.FailedDeviceCountByPolicy.ContainsKey($policyId)) { $reportData.FailedDeviceCountByPolicy[$policyId] } else { 0 }
+			$overviewUnavailable = $reportData.PolicyOverviewErrors.ContainsKey($policyId) -or -not $reportData.FailedDeviceCountByPolicy.ContainsKey($policyId)
+			$failedDeviceCount = if ($overviewUnavailable) { -1 } else { $reportData.FailedDeviceCountByPolicy[$policyId] }
 			[pscustomobject]@{ Name = [string]$policy.displayName; FailedDevices = $failedDeviceCount; OverviewAvailable = -not $overviewUnavailable }
 		}
 		$policyRows = @($policyRows | Sort-Object @{ Expression = 'FailedDevices'; Descending = $true }, @{ Expression = 'Name'; Descending = $false })
@@ -1754,7 +1774,7 @@ function Show-WindowsBatteryReport {
 
 	try {
 		$reportData = Invoke-WithSpinner -Action {
-			$devices = @(Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms @('Windows') -Select 'deviceName,operatingSystem'))
+			$devices = @(Get-IntunerReportDevices -Platforms @('Windows') -Select 'deviceName,operatingSystem')
 			$scores = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/beta/deviceManagement/userExperienceAnalyticsDeviceScores?$select=deviceName,batteryHealthScore')
 			[pscustomobject]@{ Devices = $devices; Scores = $scores }
 		}
@@ -1846,7 +1866,7 @@ function Show-WindowsPrimaryUserReport {
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms @('Windows') -Select 'deviceName,operatingSystem,userId,userPrincipalName,userDisplayName')
+			Get-IntunerReportDevices -Platforms @('Windows') -Select 'deviceName,operatingSystem,userId,userPrincipalName,userDisplayName'
 		})
 	}
 	catch {
@@ -2016,7 +2036,30 @@ function Get-IntunerReportRows {
 		$body = @{ name = $name; select = $select; skip = $skip; top = 500; filter = $filter; orderBy = @() }
 		if ($sessionId) { $body.sessionId = $sessionId }
 		$reportUri = Resolve-IntunerGraphUri -Uri ('https://graph.microsoft.com/beta/deviceManagement/reports/{0}' -f $action) -AllowGlobalTemplate
-		$response = Invoke-MgGraphRequest -Method POST -Uri $reportUri -Body ($body | ConvertTo-Json -Depth 6 -Compress) -ContentType 'application/json' -OutputType HttpResponseMessage -ErrorAction Stop
+		$attempt = 0
+		while ($true) {
+			try {
+				$response = Invoke-MgGraphRequest -Method POST -Uri $reportUri -Body ($body | ConvertTo-Json -Depth 6 -Compress) -ContentType 'application/json' -OutputType HttpResponseMessage -ErrorAction Stop
+				break
+			}
+			catch {
+				$errorText = '{0} {1}' -f $_.Exception.Message, $_.ErrorDetails.Message
+				$status = $_.Exception.Response.StatusCode
+				if ($attempt -ge 2 -or ($status -notin @(429, 503) -and $errorText -notmatch '(?i)\b429\b|TooManyRequests|Too Many Requests|\b503\b|ServiceUnavailable|Service Unavailable')) { throw }
+				$delay = 5 * [math]::Pow(2, $attempt)
+				$retryAfter = [string]$_.Exception.Response.Headers.'Retry-After'
+				if (-not $retryAfter -and $errorText -match '(?im)^\s*Retry-After:\s*(\d+)') { $retryAfter = $Matches[1] }
+				$seconds = 0
+				if ([int]::TryParse($retryAfter, [ref]$seconds)) { $delay = [math]::Max(1, $seconds) }
+				elseif ($retryAfter) {
+					$retryDate = [datetimeoffset]::MinValue
+					if ([datetimeoffset]::TryParse($retryAfter, [ref]$retryDate)) { $delay = [math]::Max(1, [math]::Ceiling(($retryDate - [datetimeoffset]::UtcNow).TotalSeconds)) }
+				}
+				if ($delay -gt 60) { throw }
+				Start-Sleep -Seconds $delay
+				$attempt++
+			}
+		}
 		if ($response -is [System.Net.Http.HttpResponseMessage]) {
 			$httpResponse = $response
 			try {

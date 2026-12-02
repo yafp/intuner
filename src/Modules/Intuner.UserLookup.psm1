@@ -64,9 +64,10 @@ function Get-IntunerUserDevices {
 	}
 	foreach ($source in $managedSources) {
 		try {
-			foreach ($device in @(Get-GraphCollection -Uri $source)) {
+			$isUserRelationship = $source.StartsWith("https://graph.microsoft.com/v1.0/users/$userId/")
+			$sourceDevices = if ($isUserRelationship) { @(Get-GraphCollection -Uri $source) } else { @(Get-IntunerLookupInventory -Collection devices -Select $select) }
+			foreach ($device in $sourceDevices) {
 				# Intune rejects identity OR filters; match only this user's inventory records locally.
-				$isUserRelationship = $source.StartsWith("https://graph.microsoft.com/v1.0/users/$userId/")
 				if ($isUserRelationship -or ($user.id -and $device.userId -ieq $user.id) -or ($user.userPrincipalName -and $device.userPrincipalName -ieq $user.userPrincipalName)) { $managed[[string]$device.id] = $device }
 			}
 		}
@@ -168,6 +169,8 @@ function Invoke-UserLookup {
 			Write-Host
 		}
 		& $renderUserProfile
+		$detailCache = @{}
+		$detailCacheIdentity = $script:irGraphCacheIdentity
 		while ($true) {
 			if ($script:irUiActive) {
 				foreach ($irAction in @(@('D', 'Devices'), @('L', 'Licenses'))) {
@@ -183,7 +186,15 @@ function Invoke-UserLookup {
 			if ($action -eq 'D') {
 				if (-not (Test-GraphAccess -RequiredScopes $script:userLookupScopes)) { continue }
 				try {
-					$data = Invoke-WithSpinner -Action { Get-IntunerUserDevices -User $user }
+					if (-not $script:irGraphCacheIdentity -or $detailCacheIdentity -ne $script:irGraphCacheIdentity) { $detailCache = @{}; $detailCacheIdentity = $script:irGraphCacheIdentity }
+					$startedAtUtc = [datetime]::UtcNow
+					if ($detailCacheIdentity -and $detailCache.Devices -and ($startedAtUtc - $detailCache.Devices.LoadedAtUtc).TotalMinutes -lt 2) { $data = $detailCache.Devices.Data }
+					else {
+						$data = Invoke-WithSpinner -Action { Get-IntunerUserDevices -User $user }
+						if ($detailCacheIdentity -and $script:irGraphCacheIdentity -eq $detailCacheIdentity -and $data.Warnings.Count -eq 0 -and ([datetime]::UtcNow - $startedAtUtc).TotalMinutes -lt 2) {
+							$detailCache.Devices = @{ LoadedAtUtc = $startedAtUtc; Data = $data }
+						}
+					}
 					$deviceSummary = if ($data.Warnings.Count -gt 0) { 'Associated devices: {0} returned (incomplete; see warnings)' -f $data.Rows.Count }
 					else { 'Associated devices: {0}' -f $data.Rows.Count }
 					Write-IntunerBold -Text $deviceSummary -ForegroundColor Cyan
@@ -201,8 +212,16 @@ function Invoke-UserLookup {
 				continue
 			}
 			try {
+				if (-not $script:irGraphCacheIdentity -or $detailCacheIdentity -ne $script:irGraphCacheIdentity) { $detailCache = @{}; $detailCacheIdentity = $script:irGraphCacheIdentity }
 				$licenseUri = 'https://graph.microsoft.com/v1.0/users/{0}/licenseDetails?$select=skuPartNumber,skuId,servicePlans' -f [uri]::EscapeDataString([string]$user.id)
-				$licenseDetails = @(Invoke-WithSpinner -Action { Get-GraphCollection -Uri $licenseUri })
+				$startedAtUtc = [datetime]::UtcNow
+				if ($detailCacheIdentity -and $detailCache.Licenses -and ($startedAtUtc - $detailCache.Licenses.LoadedAtUtc).TotalMinutes -lt 2) { $licenseDetails = @($detailCache.Licenses.Data) }
+				else {
+					$licenseDetails = @(Invoke-WithSpinner -Action { Get-GraphCollection -Uri $licenseUri })
+					if ($detailCacheIdentity -and $script:irGraphCacheIdentity -eq $detailCacheIdentity -and ([datetime]::UtcNow - $startedAtUtc).TotalMinutes -lt 2) {
+						$detailCache.Licenses = @{ LoadedAtUtc = $startedAtUtc; Data = $licenseDetails }
+					}
+				}
 				$licenseReference = @()
 				$referenceError = ''
 				if ($licenseDetails.Count -gt 0) {

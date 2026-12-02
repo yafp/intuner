@@ -116,8 +116,14 @@ function Show-IntunerAuditHistory {
 	$since = [datetimeoffset]::UtcNow.AddDays(-$days)
 	try {
 		$filter = [uri]::EscapeDataString('activityDateTime ge ' + $since.ToString('yyyy-MM-ddTHH:mm:ssZ'))
-		$events = @(Invoke-WithSpinner -Action { Get-GraphCollection -Uri ('https://graph.microsoft.com/v1.0/deviceManagement/auditEvents?$filter={0}' -f $filter) })
-		$rows = @(Select-IntunerAuditRows -Events $events -Mode $mode -Term $term -Since $since)
+		$stagedRows = [System.Collections.Generic.List[object]]::new()
+		Invoke-WithSpinner -Action {
+			Get-GraphCollection -Uri ('https://graph.microsoft.com/v1.0/deviceManagement/auditEvents?$filter={0}' -f $filter) -OnPage {
+				param($events)
+				foreach ($row in @(Select-IntunerAuditRows -Events $events -Mode $mode -Term $term -Since $since)) { $stagedRows.Add($row) }
+			}
+		}
+		$rows = @($stagedRows.ToArray() | Sort-Object UTC -Descending)
 		$filterKey = '1'
 		do {
 			Show-IntunerHeader -View ('Audit & Change History -> {0}' -f @(Get-IntunerAuditViews)[$mode - 1])
