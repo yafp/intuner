@@ -6,7 +6,7 @@
 - Massive adjustments to AGENTS.md - focusing on how AI should implement
 
 - **MainMenu**
-  - #7 - Adding a new Microsoft URL to the main menu - to easily access what Microsoft is currently developing
+  - [#7](https://github.com/yafp/intuner/issues/7) - Adding a new Microsoft URL to the main menu - to easily access what Microsoft is currently developing
 
 - **Global Search:** Now displays Results for: <search phrase> in the results view
 
@@ -24,7 +24,7 @@
 
 - **Reports:**
   - Deployment Health: Uses the Intune install aggregate instead of the failing deviceStatuses endpoint.
-  - #9 - Cleanup
+  - [#9](https://github.com/yafp/intuner/issues/9) - Cleanup
 
 - **Audit:** 
   - Changes during last x days: Audit events now begin on the summary page; use PgDn for more.
@@ -41,7 +41,7 @@
   - Updated outdated checks in intunerDevChecks.ps1, including UI, navigation, scopes and sync behavior.
   - Updated UI, User Lookup and checks.
   - Fixed assignment classification, collection validation, paging loops, hygiene checks and bounded retries.
-  - #8 - CSV exports prefix formula-like text with an apostrophe; in-memory data stays unchanged. Spreadsheet save/reopen may remove that protection.
+  - [#8](https://github.com/yafp/intuner/issues/8) - CSV exports prefix formula-like text with an apostrophe; in-memory data stays unchanged. Spreadsheet save/reopen may remove that protection.
   - Isolated app-update data helpers into a separate module.
   - Device app states: No documented device-specific filter was verified. The existing beta path remains unchanged and may still fail; live-tenant investigation is needed.
   - Consolidated sidebar actions and responsive fallback; removed duplicate prompts.
