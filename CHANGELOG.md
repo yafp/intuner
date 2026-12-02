@@ -5,6 +5,9 @@
 - Moved project to Github -> https://github.com/yafp/intuner
 - Massive adjustments to AGENTS.md - focusing on how AI should implement
 
+- **MainMenu**
+  - [7] Adding a new Microsoft URL to the main menu - to easily access what Microsoft is currently developing
+
 - **Global Search:** Now displays Results for: <search phrase> in the results view
 
 - **Device Lookup:** Minor improvements to the following actions

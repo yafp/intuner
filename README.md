@@ -30,8 +30,10 @@ The following describes the Intuner functionality on a high-level. Only major fu
   - Audit & Change History uses Intune audit events, not Entra directory audit logs. Views include recent activity, configurable lookback, failed operations, administrator/policy/app changes, deleted objects, filtered remote device actions, and audit search. Coverage depends on retention and RBAC.
 - Hygiene Scanner
   - Hygiene Scanner offers sixteen review-only checks for unused objects and suspicious configuration. Findings never automatically change or delete objects. Partial coverage is not treated as a clean result.
-- Whats new in Microsoft Intune
+- Whats new in Microsoft Intune Prod
   - Links to Microsoft's Intune blog)
+- Whats new in Microsoft Intune Development
+  - Opens Microsoft's Intune features in development page in the default browser.
 - Intune Service Health
   - Gives insights about the current health state of the Intune service by Microsoft
 

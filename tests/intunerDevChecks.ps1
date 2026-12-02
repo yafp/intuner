@@ -2013,6 +2013,35 @@ catch { $failures.Add(('Main Menu idle health core regression: {0}' -f $_.Except
 
 try {
 	& {
+		Invoke-Expression ($functions | Where-Object Name -eq 'Start-Intuner' | Select-Object -First 1).Extent.Text
+		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Options = [collections.generic.list[string]]::new(); Urls = [collections.generic.list[string]]::new(); Messages = [collections.generic.list[string]]::new(); Fail = $false }
+		function Clear-Host { }
+		function Connect-IntunerGraph { return $true }
+		function Set-IntunerTenantHeader { }
+		function Show-IntunerHeader { param($View) }
+		function Write-IntunerMenuOption { param($Key, $Text, $Alert) $irState.Options.Add(('{0}:{1}' -f $Key, $Text)) }
+		function Write-Host { param($Object, $ForegroundColor) $irState.Messages.Add([string]$Object) }
+		function Read-IntunerInput { param($Prompt, [switch]$SingleKey, $IdleTimeoutSeconds) return $irState.Answers.Dequeue() }
+		function Start-Process { param($FilePath, $ErrorAction) $irState.Urls.Add($FilePath); if ($irState.Fail) { throw 'Browser launch failed' } }
+		function Exit-Intuner { }
+		foreach ($irLink in @(
+			@{ Key = 'P'; Label = 'Whats new in Microsoft Intune Prod'; Url = 'https://learn.microsoft.com/en-us/intune/whats-new/' }
+			@{ Key = 'D'; Label = 'Whats new in Microsoft Intune Development'; Url = 'https://learn.microsoft.com/en-us/intune/whats-new/in-development' }
+		)) {
+			foreach ($irFail in @($false, $true)) {
+				$irState.Fail = $irFail; $irState.Options.Clear(); $irState.Urls.Clear(); $irState.Messages.Clear(); $irState.Answers.Clear()
+				foreach ($irAnswer in $(if ($irFail) { @($irLink.Key, 'ESC', 'E') } else { @($irLink.Key, 'E') })) { $irState.Answers.Enqueue($irAnswer) }
+				Start-Intuner
+				if (-not $irState.Options.Contains(('{0}:{1}' -f $irLink.Key, $irLink.Label)) -or $irState.Urls.Count -ne 1 -or $irState.Urls[0] -ne $irLink.Url) { throw "Shortcut $($irLink.Key) must display its menu entry and open the correct URL." }
+				if ($irFail -and ($irState.Messages -join ' ') -notmatch 'Could not open the default browser: Browser launch failed') { throw "Shortcut $($irLink.Key) must report browser launch failures." }
+			}
+		}
+	}
+}
+catch { $failures.Add(('Main Menu news links core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
 		foreach ($irName in @('Get-IntunerAssignedObjects', 'Get-IntunerAppPlatforms', 'Get-IntunerAuditViews')) { Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text }
 		$irState = @{ BatchCount = 0; BatchUrls = [collections.generic.list[string]]::new() }
 		function Get-GraphCollection { param($Uri) @(@{ id = 'windows-app'; displayName = 'Windows app'; '@odata.type' = '#microsoft.graph.win32LobApp' }, @{ id = 'ios-app'; displayName = 'iOS app'; '@odata.type' = '#microsoft.graph.iosLobApp' }) }
@@ -2192,7 +2221,7 @@ $mainMenuOptions = @($mainMenuMatches | ForEach-Object { '{0}:{1}' -f $_.Groups[
 $expectedMainMenuOptions = @(
 	'1:Global Search', '2:Device Lookup', '3:User Lookup', '4:Reports',
 	'5:Audit & Change History', '6:Hygiene Scanner', 'A:About Intuner',
-	'W:Whats new in Microsoft Intune', 'S:Intune Service Health'
+	'P:Whats new in Microsoft Intune Prod', 'D:Whats new in Microsoft Intune Development', 'S:Intune Service Health'
 )
 if (($mainMenuOptions -join '|') -ne ($expectedMainMenuOptions -join '|')) {
 	$failures.Add('Main Menu options must match the requested entries and order.')
@@ -2203,7 +2232,7 @@ foreach ($menuFunction in @('Show-IntunerGlobalSearch', 'Show-DeviceLookupMenu',
 	}
 }
 if ($mainMenuText -notmatch 'Start-Process.*learn\.microsoft\.com/en-us/intune/whats-new/') {
-	$failures.Add('Main Menu W action must open Microsoft Intune news in the default browser.')
+	$failures.Add('Main Menu P action must open Microsoft Intune news in the default browser.')
 }
 
 $categoryMenuText = $functionBodies['Show-ReportCategoriesMenu']

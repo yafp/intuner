@@ -63,7 +63,8 @@ function Start-Intuner {
 		Write-IntunerMenuOption -Key '6' -Text 'Hygiene Scanner'
 		Write-Host
 		Write-IntunerMenuOption -Key 'A' -Text 'About Intuner'
-		Write-IntunerMenuOption -Key 'W' -Text 'Whats new in Microsoft Intune'
+		Write-IntunerMenuOption -Key 'P' -Text 'Whats new in Microsoft Intune Prod'
+		Write-IntunerMenuOption -Key 'D' -Text 'Whats new in Microsoft Intune Development'
 		Write-IntunerMenuOption -Key 'S' -Text 'Intune Service Health' -Alert $irHealthAlert
 		if ($irHealthError) { Write-Host $irHealthError -ForegroundColor Yellow }
 		Write-Host
@@ -93,8 +94,15 @@ function Start-Intuner {
 			'5' { Show-IntunerAuditMenu }
 			'6' { Show-IntunerHygieneMenu }
 			'A' { Show-AboutIntuner }
-			'W' {
+			'P' {
 				try { Start-Process -FilePath 'https://learn.microsoft.com/en-us/intune/whats-new/' -ErrorAction Stop }
+				catch {
+					Write-Host ('Could not open the default browser: {0}' -f $_.Exception.Message) -ForegroundColor Red
+					[void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ' -SingleKey)
+				}
+			}
+			'D' {
+				try { Start-Process -FilePath 'https://learn.microsoft.com/en-us/intune/whats-new/in-development' -ErrorAction Stop }
 				catch {
 					Write-Host ('Could not open the default browser: {0}' -f $_.Exception.Message) -ForegroundColor Red
 					[void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ' -SingleKey)
