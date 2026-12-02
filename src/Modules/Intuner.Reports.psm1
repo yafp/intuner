@@ -163,20 +163,18 @@ function Show-ReportCategoriesMenu {
 	#>
 	while ($true) {
 			Show-IntunerHeader -View 'Reports -> Report Categories'
-		Write-IntunerMenuOption -Key '1' -Text 'Intune Operational Overview'
-		Write-IntunerMenuOption -Key '2' -Text 'Application Reports'
-		Write-IntunerMenuOption -Key '3' -Text 'Device Reports'
-		Write-IntunerMenuOption -Key '4' -Text 'Policy Reports'
-		Write-IntunerMenuOption -Key '5' -Text 'Script Reports'
+		Write-IntunerMenuOption -Key '1' -Text 'Application Reports'
+		Write-IntunerMenuOption -Key '2' -Text 'Device Reports'
+		Write-IntunerMenuOption -Key '3' -Text 'Policy Reports'
+		Write-IntunerMenuOption -Key '4' -Text 'Script Reports'
 		Write-Host
 		Write-Host
 		$choice = Read-IntunerInput -Prompt 'Select a category: ' -SingleKey
 		switch ($choice) {
-			'1' { Invoke-IntunerReport -Action { Show-IntunerOperationalOverview } }
-			'2' { Show-AppReportsMenu }
-			'3' { Show-DeviceReportsMenu }
-			'4' { Show-PolicyReportsMenu }
-			'5' { Show-ScriptReportsMenu }
+			'1' { Show-AppReportsMenu }
+			'2' { Show-DeviceReportsMenu }
+			'3' { Show-PolicyReportsMenu }
+			'4' { Show-ScriptReportsMenu }
 			{ $_ -in @('', 'ESC') } { return }
 		}
 	}
@@ -860,9 +858,9 @@ function Show-PlatformScriptsOverviewReport {
 function Show-AppReportsMenu {
 	<#
 	.SYNOPSIS
-	    Routes the three app reports through their shared data-loading and display path.
+	    Routes application reports through their data-loading and display paths.
 	.DESCRIPTION
-	    Routes the three app reports through their shared data-loading and display path. Menu keys are bold and magenta. Category menus return with ENTER or ESC; the main menu exits with E.
+	    Routes application reports through their data-loading and display paths. Menu keys are bold and magenta. Category menus return with ENTER or ESC; the main menu exits with E.
 	.EXAMPLE
 	    Show-AppReportsMenu
 	.EXAMPLE
@@ -876,19 +874,16 @@ function Show-AppReportsMenu {
 			Show-IntunerHeader -View 'Reports -> Application Reports'
 		Write-IntunerMenuOption -Key '1' -Text 'Deployment Health'
 
-		Write-IntunerMenuOption -Key '2' -Text 'App overview'
+		Write-IntunerMenuOption -Key '2' -Text 'App overview and assignment audit'
 
-		Write-IntunerMenuOption -Key '3' -Text 'App assignment audit'
-
-		Write-IntunerMenuOption -Key '4' -Text 'App updates - Windows only'
+		Write-IntunerMenuOption -Key '3' -Text 'App updates - Windows only'
 
 		Write-Host
 		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
 		switch ($choice) {
 			'1' { Invoke-IntunerReport -Action { Show-IntunerAppReport -Kind Deployment } }
 			'2' { Invoke-IntunerReport -Action { Show-IntunerAppReport -Kind Overview } }
-			'3' { Invoke-IntunerReport -Action { Show-IntunerAppReport -Kind Audit } }
-			'4' { Invoke-IntunerReport -Action { Show-IntunerAppUpdateReport } }
+			'3' { Invoke-IntunerReport -Action { Show-IntunerAppUpdateReport } }
 			{ $_ -in @('', '0', 'ESC') } { return }
 			default { Write-Host 'Invalid menu selection.' -ForegroundColor Yellow }
 		}
@@ -1011,6 +1006,10 @@ function Show-IntunerAppReport {
 	    Loads app assignments once per report and resolves audit targets only when needed. Checks Graph access before queries, fetches current data with the shared spinner, and offers R to reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
 	.PARAMETER kind
 	    App report to run: Overview, Deployment, or Audit.
+	.PARAMETER selectedPlatforms
+	    Platforms selected in the overview, reused by the audit.
+	.PARAMETER reportData
+	    Previously loaded overview data, reused by the audit.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-IntunerAppReport -Kind Overview }
 	.EXAMPLE
@@ -1020,25 +1019,41 @@ function Show-IntunerAppReport {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	param([Parameter(Mandatory)][ValidateSet('Overview', 'Deployment', 'Audit')][string]$kind)
+	param(
+		[Parameter(Mandatory)][ValidateSet('Overview', 'Deployment', 'Audit')][string]$kind,
+		[string[]]$selectedPlatforms = @(),
+		[object]$reportData
+	)
 
 	$requiredScopes = @($script:appReportScopes + $script:deviceReportScopes)
 	if ($kind -eq 'Audit') { $requiredScopes += $script:appAuditScopes + $script:policyReportScopes }
+	if ($kind -eq 'Audit') {
+		if ($null -eq $reportData -or $selectedPlatforms.Count -eq 0) { throw 'Assignment audit requires the loaded overview data and selected platforms.' }
+		Show-IntunerHeader -View 'Reports -> Application Reports -> App overview and assignment audit -> Assignment audit'
+	}
 	if (-not (Test-GraphAccess -RequiredScopes $requiredScopes)) { return }
-	$view = switch ($kind) { 'Overview' { 'App overview' }; 'Deployment' { 'Deployment Health' }; 'Audit' { 'App assignment audit' } }
+	$view = switch ($kind) { 'Overview' { 'App overview and assignment audit' }; 'Deployment' { 'Deployment Health' }; 'Audit' { 'App assignment audit' } }
 	$platforms = @('Windows', 'iOS', 'Android', 'Linux', 'macOS', 'Unknown')
 	if ($kind -eq 'Overview') {
 		$platforms = @(Read-IntunerPlatformSelection -ReportName $view -ReturnMenu 'Application Reports')
 		if ($platforms.Count -eq 0) { return }
 		if ($platforms.Count -eq 5) { $platforms += 'Unknown' }
 	}
-	Show-IntunerHeader -View ('Reports -> Application Reports -> {0} -> {1}' -f $view, ($platforms -join ', '))
+	elseif ($kind -eq 'Audit') { $platforms = @($selectedPlatforms) }
+	$viewPath = if ($kind -eq 'Audit') { 'App overview and assignment audit -> Assignment audit' } else { $view }
+	Show-IntunerHeader -View ('Reports -> Application Reports -> {0} -> {1}' -f $viewPath, ($platforms -join ', '))
 	$data = $null
 	$irOverviewRows = [System.Collections.Generic.List[object]]::new()
 	try {
 		$data = Invoke-WithSpinner -Action {
-			$devices = @(Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select 'id,operatingSystem'))
-			$entries = @(Get-IntunerAssignedObjects -CollectionUri 'https://graph.microsoft.com/beta/deviceAppManagement/mobileApps' -Platforms $platforms)
+			if ($kind -eq 'Audit') {
+				$devices = @($reportData.Devices)
+				$entries = @($reportData.Entries)
+			}
+			else {
+				$devices = @(Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select 'id,operatingSystem'))
+				$entries = @(Get-IntunerAssignedObjects -CollectionUri 'https://graph.microsoft.com/beta/deviceAppManagement/mobileApps' -Platforms $platforms)
+			}
 			$deployments = @{}
 			$groups = @{}
 			$filters = @{}
@@ -1164,17 +1179,34 @@ function Show-IntunerAppReport {
 	}
 	catch { Write-Host ('{0} failed: {1}' -f $view, (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
 	if ($kind -eq 'Overview' -and $null -ne $data) {
-		foreach ($irListAction in @(@('1', 'List all apps'), @('2', 'List linked apps'), @('3', 'List unlinked apps'), @('4', 'List unavailable assignments'))) {
+		foreach ($irListAction in @(@('1', 'List all apps'), @('2', 'List linked apps'), @('3', 'List unlinked apps'), @('4', 'List unavailable assignments'), @('A', 'Assignment audit'))) {
 			$script:irUiActions.Add([pscustomobject]@{ Key = $irListAction[0]; Text = $irListAction[1] })
 		}
 		while ($true) {
-			$irChoice = Read-IntunerInput -Prompt 'Press R to reload, or ENTER or ESC to return: ' -SingleKey
+			if ($null -ne $script:reportSelections -and $script:reportSelections.ContainsKey('appAssignmentAuditReload')) {
+				$script:reportSelections.Remove('appAssignmentAuditReload')
+				$irChoice = 'A'
+			}
+			else { $irChoice = Read-IntunerInput -Prompt 'Press A for assignment audit, R to reload, or ENTER or ESC to return: ' -SingleKey }
 			if ($irChoice -eq 'R') { $script:reloadReport = $true; return }
 			if ($irChoice -in @('', 'ESC')) { return }
+			if ($irChoice -eq 'A') {
+				$irSaved = @{}
+				foreach ($irName in @('irUiView', 'irUiLines', 'irUiCurrentLine', 'irUiPromptSegments', 'irUiActions', 'irUiLineItemIds', 'irUiCurrentItemId', 'irUiTableRecordPrefix', 'irUiItemCounter', 'irUiPageIndex', 'irUiPageCount', 'irUiPageSize', 'irUiPageAnchor', 'irUiPageItemNumbers', 'irUiPageItemIds', 'irUiPageStartLine', 'irUiWrappedAnchors', 'irUiLastContentWidth', 'irUiLastContentHeight', 'irUiInputBuffer', 'irUiActivity', 'irReportTables', 'irReportCountRows')) { $irSaved[$irName] = Get-Variable -Name $irName -Scope Script -ValueOnly -ErrorAction SilentlyContinue }
+				$script:irReportTables = [System.Collections.Generic.List[object]]::new()
+				$script:irReportCountRows = [System.Collections.Generic.List[object]]::new()
+				try { Show-IntunerAppReport -Kind Audit -SelectedPlatforms $platforms -ReportData $data }
+				finally { foreach ($irName in $irSaved.Keys) { Set-Variable -Name $irName -Scope Script -Value $irSaved[$irName] } }
+				if ($script:reloadReport) {
+					if ($null -ne $script:reportSelections) { $script:reportSelections['appAssignmentAuditReload'] = $true }
+					return
+				}
+				continue
+			}
 			if ($irChoice -notin @('1', '2', '3', '4')) { continue }
 			$irListName = switch ($irChoice) { '1' { 'Apps overall' }; '2' { 'Apps linked' }; '3' { 'Apps unlinked' }; '4' { 'Assignments unavailable' } }
 			$irSelectedRows = @($irOverviewRows | Where-Object { $irChoice -eq '1' -or ($irChoice -eq '2' -and $_.Assignment -eq 'Linked') -or ($irChoice -eq '3' -and $_.Assignment -eq 'Unlinked') -or ($irChoice -eq '4' -and $_.Assignment -eq 'Unavailable') } | Sort-Object @{ Expression = { [string]$_.Platform } }, @{ Expression = { [string]$_.Application } }, @{ Expression = { [string]$_.Id } })
-			Show-IntunerReportList -View ('Reports -> Application Reports -> App overview -> {0} -> {1}' -f ($platforms -join ', '), $irListName) -Rows $irSelectedRows -Property @('Platform', 'Application', 'Assignment', 'Id')
+			Show-IntunerReportList -View ('Reports -> Application Reports -> App overview and assignment audit -> {0} -> {1}' -f ($platforms -join ', '), $irListName) -Rows $irSelectedRows -Property @('Platform', 'Application', 'Assignment', 'Id')
 		}
 	}
 	Wait-IntunerReport -ReturnMenu 'Application Reports'
@@ -2019,211 +2051,4 @@ function Get-IntunerReportRows {
 		if ($skip -gt 1000000) { throw 'Report exceeds the one-million-row safety limit; narrow its filter.' }
 	} while ($skip -lt $total)
 	$results.ToArray()
-}
-
-function Get-IntunerWindowsSupport {
-	<#
-	.SYNOPSIS
-	    Identifies known end-of-support Windows 11 releases conservatively.
-	.DESCRIPTION
-	    Uses published maximum Enterprise/Education end dates for known Windows 11 builds. Windows 10 is unassessed because ESU/LTSC cannot be inferred from OS version. Unknown/new builds and earlier Home/Pro expiry need edition-aware review.
-	.PARAMETER osVersion
-	    Managed-device operating-system version.
-	.PARAMETER now
-	    Date used for lifecycle evaluation.
-	.EXAMPLE
-	    Get-IntunerWindowsSupport -OsVersion '10.0.22000.1000'
-	.EXAMPLE
-	    Get-Help Get-IntunerWindowsSupport -Full
-	.NOTES
-	    Conservative lifecycle baseline dated November 2026; not an ESU entitlement check. Review edition-specific support before acting.
-	.LINK
-	    https://learn.microsoft.com/windows/release-health/windows11-release-information
-	#>
-	param([string]$osVersion, [datetimeoffset]$now = [datetimeoffset]::UtcNow)
-	$version = $null
-	if (-not [version]::TryParse($osVersion, [ref]$version)) { return 'Unassessed' }
-	if ($version.Build -eq 26100) { return 'Edition review' }
-	$endDates = @{ 22000 = '2024-10-08'; 22621 = '2025-10-14'; 22631 = '2026-11-10'; 26100 = '2027-10-12'; 26200 = '2028-10-10' }
-	if (-not $endDates.ContainsKey($version.Build)) { return 'Unassessed' }
-	if ($now.UtcDateTime.Date -gt [datetime]$endDates[$version.Build]) { return 'Unsupported' }
-	return 'Edition review'
-}
-
-function Get-IntunerDeviceOverviewMetrics {
-	<#
-	.SYNOPSIS
-	    Computes the device and platform hygiene portions of Operational Overview.
-	.DESCRIPTION
-	    Counts unique managed IDs, noncompliance, valid check-in dates older than 30/90 days, missing primary-user metadata, and excess same-platform serial records. Missing dates/versions and lifecycle ambiguity remain visible.
-	.PARAMETER devices
-	    Current managed devices with ID, OS, version, serial, user and check-in fields.
-	.PARAMETER now
-	    Reference instant for date calculations.
-	.EXAMPLE
-	    Get-IntunerDeviceOverviewMetrics -Devices @()
-	.EXAMPLE
-	    Get-Help Get-IntunerDeviceOverviewMetrics -Full
-	.NOTES
-	    No-sync buckets overlap. Duplicate count is extra records beyond one per serial/platform, not a deletion recommendation. Missing primary-user metadata is a proxy, not proof about all signed-in users.
-	.LINK
-	    https://learn.microsoft.com/graph/api/resources/intune-devices-manageddevice
-	#>
-	param([object[]]$devices = @(), [datetimeoffset]$now = [datetimeoffset]::UtcNow)
-	$unique = @($devices | Group-Object -Property { [string]$_.id } | ForEach-Object { $_.Group[0] })
-	$old30 = 0; $old90 = 0; $unknownSync = 0; $unsupported = 0; $unassessed = 0
-	foreach ($device in $unique) {
-		$sync = [datetimeoffset]::MinValue
-		if ([datetimeoffset]::TryParse([string]$device.lastSyncDateTime, [ref]$sync) -and $sync.Year -gt 1970 -and $sync -le $now) {
-			if ($sync -lt $now.AddDays(-30)) { $old30++ }
-			if ($sync -lt $now.AddDays(-90)) { $old90++ }
-		}
-		else { $unknownSync++ }
-		if ($device.operatingSystem -ieq 'Windows') {
-			$support = Get-IntunerWindowsSupport -OsVersion $device.osVersion -Now $now
-			if ($support -eq 'Unsupported') { $unsupported++ } else { $unassessed++ }
-		}
-	}
-	$duplicates = 0
-	$serialDevices = @($unique | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.serialNumber) -and ([string]$_.serialNumber).Trim() -notmatch '(?i)^(unknown|0|default string|to be filled by o\.?e\.?m\.?|system serial number)$' })
-	foreach ($group in @($serialDevices | Group-Object -Property { '{0}|{1}' -f $_.operatingSystem, ([string]$_.serialNumber).Trim() })) { if ($group.Count -gt 1) { $duplicates += $group.Count - 1 } }
-	[pscustomobject]@{ Managed = $unique.Count; Noncompliant = @($unique | Where-Object { $_.complianceState -ieq 'noncompliant' }).Count; Old30 = $old30; Old90 = $old90; UnknownSync = $unknownSync; NoPrimaryUser = @($unique | Where-Object { -not $_.userId -and -not $_.userPrincipalName }).Count; Duplicates = $duplicates; Unsupported = $unsupported; WindowsReview = $unassessed }
-}
-
-function Get-IntunerOperationalData {
-	<#
-	.SYNOPSIS
-	    Fetches live Operational Overview sources.
-	.DESCRIPTION
-	    Reads managed devices/apps, the paginated tenant app-install aggregate, configuration reporting summaries/details, and enrollment failures. No per-app installSummary/deviceStatuses relationship is assumed. MAM-only and web-link apps are excluded with coverage guidance. Each failed source is recorded independently; no failed query supplies a zero metric.
-	.EXAMPLE
-	    Get-IntunerOperationalData
-	.EXAMPLE
-	    Get-Help Get-IntunerOperationalData -Full
-	.NOTES
-	    Caller checks managed-device, configuration, and application read scopes and uses the spinner. Policy detail status needs a recognized textual/localized value to identify unique error devices.
-	.LINK
-	    https://learn.microsoft.com/graph/api/resources/intune-reporting-devicemanagementreports?view=graph-rest-beta
-	#>
-	$data = @{ Devices = $null; Apps = $null; AppFailures = $null; FailedInstallations = $null; Policies = $null; ErrorDevices = $null; Enrollment = $null; Warnings = [System.Collections.Generic.List[string]]::new() }
-	try { $data.Devices = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/deviceManagement/managedDevices?$select=id,deviceName,operatingSystem,osVersion,serialNumber,userId,userPrincipalName,lastSyncDateTime,complianceState') }
-	catch { $data.Warnings.Add(('Devices unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_))) }
-	try {
-		$data.Apps = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/deviceAppManagement/mobileApps?$select=id,displayName')
-		$reportingApps = @($data.Apps | Where-Object { [string]$_.'@odata.type' -notmatch '(?i)\.(?:managed(?:Android|IOS)(?:Store|Lob)App|webApp)$' })
-		$excludedCount = $data.Apps.Count - $reportingApps.Count
-		if ($excludedCount) { $data.Warnings.Add(('App failure totals exclude {0} MAM-only/web-link app objects without device installation reporting.' -f $excludedCount)) }
-		if ($reportingApps.Count -eq 0) { $data.AppFailures = 0; $data.FailedInstallations = 0 }
-		else {
-			$installRows = @(Get-IntunerReportRows -Action 'getAppsInstallSummaryReport' -Name 'AppInstallStatusAggregate' -Select @('ApplicationId', 'AppVersion', 'FailedDeviceCount'))
-			if ($installRows.Count -eq 0) { throw 'The app-install aggregate returned no rows despite deployment apps in inventory; coverage is unknown.' }
-			$appIds = @{}
-			foreach ($app in $reportingApps) { $appIds[[string]$app.id] = $true }
-			$failedApps = @{}; $versionCounts = @{}; $failedInstallations = [long]0
-			foreach ($row in $installRows) {
-				if (-not $row.ApplicationId -or [string]$row.FailedDeviceCount -notmatch '^\d+$') { throw 'The app-install aggregate omitted a valid ApplicationId or FailedDeviceCount.' }
-				if (-not $appIds.ContainsKey([string]$row.ApplicationId)) { continue }
-				$key = '{0}|{1}' -f $row.ApplicationId, $row.AppVersion
-				$count = [long]$row.FailedDeviceCount
-				if ($versionCounts.ContainsKey($key)) {
-					if ($versionCounts[$key] -ne $count) { throw 'The app-install aggregate returned conflicting counts for the same app/version.' }
-					continue
-				}
-				$versionCounts[$key] = $count
-				if ($count -gt 0) { $failedApps[[string]$row.ApplicationId] = $true }
-				$failedInstallations += $count
-			}
-			if ($versionCounts.Count -eq 0) { throw 'No app-install aggregate rows matched the current deployment-app inventory.' }
-			$data.AppFailures = $failedApps.Count; $data.FailedInstallations = $failedInstallations
-			$data.Warnings.Add('App failure totals use the returned app/version reporting snapshot; apps absent from that snapshot are not confirmed healthy.')
-		}
-	}
-	catch { $data.Warnings.Add(('Applications unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_))) }
-	try {
-		$policies = @(Get-IntunerReportRows -Action 'getConfigurationPolicyNonComplianceSummaryReport' -Name 'NonCompliantConfigurationPoliciesAggregateWithPF' -Select @('PolicyId', 'NumberOfErrorDevices', 'NumberOfConflictDevices'))
-		foreach ($policy in $policies) {
-			foreach ($column in @('NumberOfErrorDevices', 'NumberOfConflictDevices')) { if ([string]$policy.$column -notmatch '^\d+$') { throw 'Configuration summary contains an unknown count.' } }
-		}
-		$data.Policies = $policies
-	}
-	catch { $data.Warnings.Add(('Configuration summary unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_))) }
-	try {
-		$details = @(Get-IntunerReportRows -Action 'getConfigurationPolicyNonComplianceReport' -Name 'PolicyNonComplianceNew' -Select @('PolicyId', 'IntuneDeviceId', 'PolicyStatus'))
-		$errorIds = @{}
-		foreach ($row in $details) {
-			$status = if ($row.PolicyStatus_loc) { [string]$row.PolicyStatus_loc } else { [string]$row.PolicyStatus }
-			if ($status -match '^\d+$') { throw 'Policy status enums are not localized; unique error-device count cannot be safely interpreted.' }
-			if ($status -ieq 'error' -and $row.IntuneDeviceId) { $errorIds[[string]$row.IntuneDeviceId] = $true }
-		}
-		$data.ErrorDevices = $errorIds.Count
-	}
-	catch { $data.Warnings.Add(('Configuration error-device count unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_))) }
-	try {
-		$cutoff = [datetimeoffset]::UtcNow.AddDays(-30).ToString('yyyy-MM-ddTHH:mm:ssZ')
-		$data.Enrollment = @(Get-IntunerReportRows -Action 'retrieveEnrollmentTimeGroupingFailureReport' -Name 'DeviceEnrollmentFailures' -Select @('FailureGuid', 'EnrollmentFailureDateTime') -Filter ("EnrollmentFailureDateTime ge datetime'$cutoff'"))
-	}
-	catch { $data.Warnings.Add(('Enrollment failure data unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_))) }
-	[pscustomobject]$data
-}
-
-function Show-IntunerOperationalOverview {
-	<#
-	.SYNOPSIS
-	    Displays the Intune Operational Overview.
-	.DESCRIPTION
-	    Presents Devices, Configuration, Applications, Enrollment, and Platform hygiene with live counts. Source failures are shown as Unavailable. R fetches fresh data; ENTER/ESC returns to Report Categories.
-	.EXAMPLE
-	    Invoke-IntunerReport -Action { Show-IntunerOperationalOverview }
-	.EXAMPLE
-	    Get-Help Show-IntunerOperationalOverview -Full
-	.NOTES
-	    Requires device/configuration/application read scopes. Reporting snapshots may lag; counts are not transactional across independent sources.
-	.LINK
-	    https://learn.microsoft.com/intune/intune-service/fundamentals/reports-export-graph-available-reports
-	#>
-	Show-IntunerHeader -View 'Reports -> Operational Overview -> All platforms'
-	if (-not (Test-GraphAccess -RequiredScopes @($script:deviceReportScopes + $script:policyReportScopes + $script:appReportScopes))) { return }
-	try {
-		$data = Invoke-WithSpinner -Action { Get-IntunerOperationalData }
-		$deviceMetrics = if ($null -ne $data.Devices) { Get-IntunerDeviceOverviewMetrics -Devices $data.Devices } else { $null }
-		$policiesError = if ($null -ne $data.Policies) { @($data.Policies | Where-Object { [int]$_.NumberOfErrorDevices -gt 0 } | Select-Object -ExpandProperty PolicyId -Unique).Count } else { $null }
-		$policiesConflict = if ($null -ne $data.Policies) { @($data.Policies | Where-Object { [int]$_.NumberOfConflictDevices -gt 0 } | Select-Object -ExpandProperty PolicyId -Unique).Count } else { $null }
-		$failed7 = $null; $failed30 = $null
-		if ($null -ne $data.Enrollment) {
-			try {
-			$ids7 = @{}; $ids30 = @{}
-			foreach ($failure in $data.Enrollment) {
-				$time = [datetimeoffset]::MinValue
-				if (-not $failure.FailureGuid -or -not [datetimeoffset]::TryParse([string]$failure.EnrollmentFailureDateTime, [ref]$time)) { throw 'Enrollment failure data omitted its ID or timestamp.' }
-				if ($time -le [datetimeoffset]::UtcNow -and $time -ge [datetimeoffset]::UtcNow.AddDays(-30)) { $ids30[[string]$failure.FailureGuid] = $true }
-				if ($time -le [datetimeoffset]::UtcNow -and $time -ge [datetimeoffset]::UtcNow.AddDays(-7)) { $ids7[[string]$failure.FailureGuid] = $true }
-			}
-			$failed7 = $ids7.Count; $failed30 = $ids30.Count
-			}
-			catch { $data.Warnings.Add('Enrollment rows lack reliable IDs/timestamps; enrollment metrics are unavailable.') }
-		}
-		$sections = [ordered]@{
-			Devices = [ordered]@{ 'Managed devices' = $deviceMetrics.Managed; 'Noncompliant' = $deviceMetrics.Noncompliant; 'No sync >30 days' = $deviceMetrics.Old30; 'No sync >90 days' = $deviceMetrics.Old90 }
-			Configuration = [ordered]@{ 'Policies containing errors' = $policiesError; 'Policies containing conflicts' = $policiesConflict; 'Devices affected by errors' = $data.ErrorDevices }
-			Applications = [ordered]@{ 'Managed applications' = $(if ($null -ne $data.Apps) { $data.Apps.Count } else { $null }); 'Apps with installation failures' = $data.AppFailures; 'Failed installations' = $data.FailedInstallations }
-			Enrollment = [ordered]@{ 'Failed enrollments, last 7 days' = $failed7; 'Failed enrollments, last 30 days' = $failed30 }
-			'Platform hygiene' = [ordered]@{ 'Devices without primary user' = $deviceMetrics.NoPrimaryUser; 'Potential duplicate records' = $deviceMetrics.Duplicates; 'Unsupported Windows releases' = $deviceMetrics.Unsupported }
-		}
-		Write-IntunerBold -Text 'INTUNE OPERATIONAL OVERVIEW' -ForegroundColor Cyan
-		Write-Host ('-' * 64) -ForegroundColor Cyan
-		foreach ($section in $sections.Keys) {
-			Write-Host
-			Write-IntunerBold -Text ('# {0}' -f $section) -ForegroundColor Cyan
-			foreach ($metric in $sections[$section].Keys) {
-				$value = $sections[$section][$metric]
-				Write-Host ('  {0,-42}' -f $metric) -ForegroundColor White -NoNewline
-				Write-Host $(if ($null -eq $value) { 'Unavailable' } else { '{0,12:N0}' -f $value }) -ForegroundColor $(if ($null -eq $value) { 'Yellow' } else { 'White' })
-			}
-		}
-		if ($null -ne $deviceMetrics) { Write-Host ('Coverage: {0} unknown check-ins; {1} Windows records need edition/ESU/LTSC lifecycle review.' -f $deviceMetrics.UnknownSync, $deviceMetrics.WindowsReview) -ForegroundColor Yellow }
-		Write-Host '30/90-day and 7/30-day periods overlap. Primary-user metadata and duplicates are review candidates.' -ForegroundColor Yellow
-		Write-IntunerReportWarnings -Warnings @($data.Warnings | Sort-Object @{ Expression = { if ($_ -match '(?i)unavailable|cannot|unknown') { 0 } else { 1 } } }) -MaxGroups 8
-	}
-	catch { Write-Host ('Operational Overview failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
-	Wait-IntunerReport -ReturnMenu 'Report Categories'
 }

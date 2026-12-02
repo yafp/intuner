@@ -341,12 +341,11 @@ The following requirements define report-view-specific export behavior in additi
 
 Present report categories in the following order:
 
-1. `Intune Operational Overview`
-2. `Application Reports`
-3. `Device Reports`
-4. `Policy Reports`
-5. `Script Reports`
-6. Navigation options
+1. `Application Reports`
+2. `Device Reports`
+3. `Policy Reports`
+4. `Script Reports`
+5. Navigation options
 
 Do not change the category order unless explicitly requested.
 

@@ -24,6 +24,7 @@
 
 - **Reports:**
   - Deployment Health: Uses the Intune install aggregate instead of the failing deviceStatuses endpoint.
+  - #9 - Cleanup
 
 - **Audit:** 
   - Changes during last x days: Audit events now begin on the summary page; use PgDn for more.

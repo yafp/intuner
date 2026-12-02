@@ -1352,14 +1352,13 @@ try {
 		function Write-IntunerMenuOption { param($Key, $Text) $irState.Keys.Add($Key); $irState.Labels.Add($Text) }
 		function Write-IntunerPrompt { param($Prompt) }
 		function Invoke-IntunerReport { param($Action) & $Action }
-		function Show-IntunerOperationalOverview { $irState.Routes.Add('Overview') }
 		function Show-AppReportsMenu { $irState.Routes.Add('Apps') }
 		function Show-DeviceReportsMenu { $irState.Routes.Add('Devices') }
 		function Show-PolicyReportsMenu { $irState.Routes.Add('Policies') }
 		function Show-ScriptReportsMenu { $irState.Routes.Add('Scripts') }
-		foreach ($irAnswer in @('1', '2', '3', '4', '5', 'ESC')) { $irState.Answers.Enqueue($irAnswer) }
+		foreach ($irAnswer in @('1', '2', '3', '4', 'ESC')) { $irState.Answers.Enqueue($irAnswer) }
 		Show-ReportCategoriesMenu
-		if (($irState.Routes -join ',') -ne 'Overview,Apps,Devices,Policies,Scripts' -or (($irState.Keys | Select-Object -First 5) -join ',') -ne '1,2,3,4,5' -or $irState.Labels[0] -ne 'Intune Operational Overview') { throw 'Report category order, label, numbering or routing failed.' }
+		if (($irState.Routes -join ',') -ne 'Apps,Devices,Policies,Scripts' -or (($irState.Keys | Select-Object -First 4) -join ',') -ne '1,2,3,4' -or $irState.Labels[0] -ne 'Application Reports') { throw 'Report category order, label, numbering or routing failed.' }
 		function Get-IntunerSearchCategories { return @(@{ Name = 'Scripts'; Scopes = @('read') }, @{ Name = 'Policies'; Scopes = @('read') }) }
 		function Get-IntunerSearchResults {
 			param($Categories, $SearchTerm)
@@ -1500,8 +1499,8 @@ try {
 		Write-IntunerReportWarnings -Warnings $irWarnings
 		if ($irMessages.Count -ne 3 -or $irMessages[0] -notmatch '30 occurrences' -or $irMessages[1] -notmatch '2 occurrences' -or $irMessages[2] -notmatch '1 additional') { throw 'Repeated assignment and missing-group errors must be grouped and bounded.' }
 		$irMessages.Clear()
-		Write-IntunerReportWarnings -Warnings @('Configuration error-device count unavailable: error', 'Enrollment failure data unavailable: error', 'Coverage note') -MaxGroups 8
-		if ($irMessages.Count -ne 3 -or ($irMessages -join ' ') -notmatch 'Configuration error-device count unavailable' -or ($irMessages -join ' ') -notmatch 'Enrollment failure data unavailable') { throw 'Operational Overview must be able to display all source failures.' }
+		Write-IntunerReportWarnings -Warnings @('Assignments unavailable: error', 'Filter data unavailable: error', 'Coverage note') -MaxGroups 8
+		if ($irMessages.Count -ne 3 -or ($irMessages -join ' ') -notmatch 'Assignments unavailable' -or ($irMessages -join ' ') -notmatch 'Filter data unavailable') { throw 'Warning summaries must be able to display all source failures.' }
 		if ($functionBodies['Show-IntunerHygieneScan'] -notmatch 'Write-IntunerReportWarnings -Warnings \$data.Warnings') { throw 'Hygiene views must use bounded warning summaries.' }
 		$irInputState = @{ Answers = [collections.generic.queue[string]]::new(); Modes = [collections.generic.list[bool]]::new() }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $irInputState.Modes.Add([bool]$SingleKey); return $irInputState.Answers.Dequeue() }
@@ -1689,7 +1688,8 @@ try {
 		Show-IntunerAppReport -Kind Deployment
 		if ($irReport.Rows[0].Failed -ne 'Unavailable' -or ($irReport.Warnings -join ' ') -notmatch 'report failed') { throw 'Failed aggregates must remain unavailable and display the failure.' }
 		$irReport.Rows.Clear(); $irReport.Audit = $true
-		Show-IntunerAppReport -Kind Audit
+		$irAuditData = [pscustomobject]@{ Devices = @(); Entries = @(Get-IntunerAssignedObjects) }
+		Show-IntunerAppReport -Kind Audit -SelectedPlatforms @('Windows') -ReportData $irAuditData
 		if ($irReport.Counts['Unassigned apps'] -ne 1 -or $irReport.Counts['Assignments unavailable'] -ne 1 -or $irReport.Counts['Apps with required assignments'] -ne 1 -or @($irReport.Rows | Where-Object { $_.Application -eq 'Denied app' -and $_.Intent -eq 'Unavailable' }).Count -ne 1 -or ($irReport.Warnings -join ' ') -notmatch 'HTTP 403') { throw 'Assignment failures and partial results must be unavailable, not unassigned or included in intent counts.' }
 	}
 }
@@ -1933,6 +1933,96 @@ try {
 	}
 }
 catch { $failures.Add(('App and primary-user drill-down core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($irName in @('Show-IntunerAppReport', 'Get-IntunerAssignedObjects', 'Get-IntunerAppPlatforms', 'Show-AppReportsMenu')) { Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text }
+		$script:appReportScopes = @('app-read'); $script:deviceReportScopes = @('device-read'); $script:appAuditScopes = @('group-read'); $script:policyReportScopes = @('policy-read')
+		$script:reloadReport = $false
+		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Scopes = [collections.generic.list[string]]::new(); Requests = [collections.generic.list[string]]::new(); Assignments = [collections.generic.list[string]]::new(); Rows = [collections.generic.list[object]]::new(); Warnings = @(); DenyAudit = $true; Restored = 0; Routes = [collections.generic.list[string]]::new(); Options = [collections.generic.list[string]]::new() }
+		function Test-GraphAccess {
+			param($RequiredScopes)
+			$irState.Scopes.Add(($RequiredScopes -join ','))
+			if ('group-read' -in $RequiredScopes -and $irState.DenyAudit) { $irState.DenyAudit = $false; return $false }
+			return $true
+		}
+		function Read-IntunerPlatformSelection { param($ReportName, $ReturnMenu) return 'Windows' }
+		function Show-IntunerHeader {
+			param($View)
+			$script:irUiView = $View
+			$script:irUiActions = [collections.generic.list[object]]::new()
+			$script:irUiPageIndex = if ($View -like '*-> Assignment audit*') { 0 } else { 3 }
+		}
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function New-ManagedDeviceCollectionUri { param($Platforms, $Select) if (($Platforms -join ',') -ne 'Windows') { throw 'Device query ignored the platform selection.' }; return 'devices' }
+		function Get-GraphCollection {
+			param($Uri)
+			$irState.Requests.Add($Uri)
+			if ($Uri -eq 'devices') { return @{ id = 'device'; operatingSystem = 'Windows' } }
+			return @(
+				@{ id = 'linked'; displayName = 'Linked'; '@odata.type' = '#microsoft.graph.win32LobApp' },
+				@{ id = 'unlinked'; displayName = 'Unlinked'; '@odata.type' = '#microsoft.graph.win32LobApp' },
+				@{ id = 'denied'; displayName = 'Denied'; '@odata.type' = '#microsoft.graph.win32LobApp' },
+				@{ id = 'ios'; displayName = 'iOS app'; '@odata.type' = '#microsoft.graph.iosLobApp' }
+			)
+		}
+		function Get-IntunerBatchCollections {
+			param($Collections)
+			foreach ($request in $Collections) {
+				$irState.Assignments.Add($request.Item.id)
+				$items = [collections.generic.list[object]]::new(); $errors = [collections.generic.list[string]]::new()
+				if ($request.Item.id -eq 'linked') { $items.Add(@{ intent = 'required'; source = 'direct'; target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'group'; deviceAndAppManagementAssignmentFilterId = 'filter'; deviceAndAppManagementAssignmentFilterType = 'include' } }) }
+				if ($request.Item.id -eq 'denied') { $errors.Add('HTTP 403') }
+				[pscustomobject]@{ Request = $request; Items = $items; Errors = $errors }
+			}
+		}
+		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) return $Uri }
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $ErrorAction)
+			$irState.Requests.Add($Uri)
+			if ($Uri -match '/groups/') { return @{ displayName = 'Group name' } }
+			return @{ displayName = 'Filter name'; rule = 'device.rule' }
+		}
+		function Write-IntunerReportCount { param($Label, $Count, $Total, $Color, [switch]$Bold) }
+		function Write-IntunerCountHeader { param($ItemName) }
+		function Write-IntunerTable { param($Rows, $Property) foreach ($row in $Rows) { $irState.Rows.Add($row) } }
+		function Write-IntunerReportWarnings { param($Warnings) $irState.Warnings = @($Warnings) }
+		function Write-Host { param($Object, $ForegroundColor) }
+		function Read-IntunerInput {
+			param($Prompt, [switch]$SingleKey)
+			if ($irState.Scopes.Count -gt 1) {
+				if ($script:irUiView -notlike '*App overview and assignment audit -> Windows' -or $script:irUiPageIndex -ne 3 -or -not [object]::ReferenceEquals($script:irReportTables, $irOriginalTables)) { throw 'Returning from audit must restore the overview and its export state.' }
+				$irState.Restored++
+			}
+			return $irState.Answers.Dequeue()
+		}
+		function Wait-IntunerReport { param($ReturnMenu) }
+		$script:irReportTables = [collections.generic.list[object]]::new()
+		$irOriginalTables = $script:irReportTables
+		foreach ($irAnswer in @('A', 'A', 'ESC')) { $irState.Answers.Enqueue($irAnswer) }
+		Show-IntunerAppReport -Kind Overview
+		if (($irState.Scopes -join '|') -ne 'app-read,device-read|app-read,device-read,group-read,policy-read|app-read,device-read,group-read,policy-read') { throw 'Audit permissions must be checked only when requested.' }
+		if (($irState.Assignments -join ',') -ne 'linked,unlinked,denied' -or $irState.Requests.Count -ne 4 -or $irState.Restored -ne 2) { throw 'Audit must reuse the selected-platform inventory and restore the overview after denial and success.' }
+		if (@($irState.Rows | Where-Object { $_.Application -eq 'Linked' -and $_.Target -match 'Group name' -and $_.Filter -match 'Filter name' }).Count -ne 1 -or @($irState.Rows | Where-Object { $_.Application -eq 'Unlinked' -and $_.Intent -eq 'Unassigned' }).Count -ne 1 -or @($irState.Rows | Where-Object { $_.Application -eq 'Denied' -and $_.Intent -eq 'Unavailable' }).Count -ne 1 -or ($irState.Warnings -join ' ') -notmatch 'HTTP 403') { throw 'Audit must retain assignment details and expose unavailable assignments.' }
+
+		Invoke-Expression ($functions | Where-Object Name -eq 'Invoke-IntunerReport' | Select-Object -First 1).Extent.Text
+		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) return $irState.Answers.Dequeue() }
+		function Wait-IntunerReport { param($ReturnMenu) $irState.AuditVisits++; if ($irState.AuditVisits -eq 1) { $script:reloadReport = $true } }
+		$irState.AuditVisits = 0; $irState.Assignments.Clear(); $irState.Requests.Clear()
+		foreach ($irAnswer in @('A', 'ESC')) { $irState.Answers.Enqueue($irAnswer) }
+		Invoke-IntunerReport -Action { Show-IntunerAppReport -Kind Overview }
+		if ($irState.AuditVisits -ne 2 -or $irState.Assignments.Count -ne 6 -or $irState.Answers.Count -ne 0) { throw 'Reloading the audit must refresh the inventory and return to the audit without prompting again.' }
+
+		function Write-IntunerMenuOption { param($Key, $Text) $irState.Options.Add(('{0}:{1}' -f $Key, $Text)) }
+		function Invoke-IntunerReport { param($Action) & $Action }
+		function Show-IntunerAppReport { param($Kind) $irState.Routes.Add($Kind) }
+		function Show-IntunerAppUpdateReport { $irState.Routes.Add('Updates') }
+		foreach ($irAnswer in @('1', '2', '3', 'ESC')) { $irState.Answers.Enqueue($irAnswer) }
+		Show-AppReportsMenu
+		if (($irState.Routes -join ',') -ne 'Deployment,Overview,Updates' -or (($irState.Options | Select-Object -First 3) -join '|') -ne '1:Deployment Health|2:App overview and assignment audit|3:App updates - Windows only') { throw 'Application report entries must be merged, renumbered and routed correctly.' }
+	}
+}
+catch { $failures.Add(('Merged app report core regression: {0}' -f $_.Exception.Message)) }
 
 try {
 	& {
@@ -2238,7 +2328,7 @@ if ($mainMenuText -notmatch 'Start-Process.*learn\.microsoft\.com/en-us/intune/w
 $categoryMenuText = $functionBodies['Show-ReportCategoriesMenu']
 $categoryMatches = [regex]::Matches($categoryMenuText, "Write-IntunerMenuOption -Key '\d+' -Text '([^']+)'")
 $categoryNames = @($categoryMatches | ForEach-Object { $_.Groups[1].Value })
-$expectedCategories = @('Intune Operational Overview', 'Application Reports', 'Device Reports', 'Policy Reports', 'Script Reports')
+$expectedCategories = @('Application Reports', 'Device Reports', 'Policy Reports', 'Script Reports')
 if (($categoryNames -join '|') -ne ($expectedCategories -join '|')) {
 	$failures.Add('Report categories are missing or out of the required order.')
 }
