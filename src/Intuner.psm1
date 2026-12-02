@@ -1,0 +1,113 @@
+﻿#requires -Version 5.1
+
+# BRWI edits: initialize tenant identity and load the Windows app update report.
+
+# INTUNER application entry point. Feature sources share this module's state.
+$irConfiguration = Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot 'Intuner.psd1')
+$script:intunerName = [string]$irConfiguration.PrivateData.Intuner.Name
+$script:intunerDescription = [string]$irConfiguration.PrivateData.Intuner.Description
+$script:intunerVersion = $irConfiguration.ModuleVersion.ToString()
+$script:irAppUpdateMappingPath = Join-Path $PSScriptRoot 'AppUpdateMappings.psd1'
+Import-Module -Name (Join-Path $PSScriptRoot 'Modules\Intuner.AppUpdateData.psm1') -Scope Local -ErrorAction Stop
+
+$featureFiles = @(
+	'Modules/Intuner.UI.psm1'
+	'Modules/Intuner.Core.psm1'
+	'Modules/Intuner.DeviceLookup.psm1'
+	'Modules/Intuner.Reports.psm1'
+	'Modules/Intuner.AppUpdates.psm1'
+        'Modules/Intuner.Search.psm1'
+        'Modules/Intuner.UserLookup.psm1'
+        'Modules/Intuner.Audit.psm1'
+        'Modules/Intuner.Hygiene.psm1'
+)
+foreach ($featureFile in $featureFiles) {
+	$featureSource = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot $featureFile))
+	$featureSource = $featureSource -replace '(?m)^#requires[^\r\n]*(?:\r?\n|$)', ''
+	$featureScript = [scriptblock]::Create($featureSource)
+	. $featureScript
+}
+
+function Start-Intuner {
+	<#
+	.SYNOPSIS
+	    Application entry point: establish Graph access, then run the main menu loop.
+	.DESCRIPTION
+	    Application entry point: establish Graph access, then run the main menu loop. Menu keys are bold and magenta. Category menus return with ENTER or ESC; the main menu exits with E.
+	.EXAMPLE
+	    Start-Intuner
+	.EXAMPLE
+	    Get-Help Start-Intuner -Full
+	.NOTES
+	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+	#>
+	Clear-Host
+	if (-not (Connect-IntunerGraph)) {
+		return
+	}
+	Set-IntunerTenantHeader
+
+	$irHealthChecked = $false
+	$irHealthAlert = ''
+	$irHealthError = ''
+	while ($true) {
+		Show-IntunerHeader -View 'Main Menu'
+		if ($script:irTenantHeaderWarning) { Write-Host $script:irTenantHeaderWarning -ForegroundColor Yellow }
+		Write-IntunerMenuOption -Key '1' -Text 'Global Search'
+		Write-IntunerMenuOption -Key '2' -Text 'Device Lookup'
+		Write-IntunerMenuOption -Key '3' -Text 'User Lookup'
+		Write-IntunerMenuOption -Key '4' -Text 'Reports'
+		Write-IntunerMenuOption -Key '5' -Text 'Audit & Change History'
+		Write-IntunerMenuOption -Key '6' -Text 'Hygiene Scanner'
+		Write-Host
+		Write-IntunerMenuOption -Key 'A' -Text 'About Intuner'
+		Write-IntunerMenuOption -Key 'W' -Text 'Whats new in Microsoft Intune'
+		Write-IntunerMenuOption -Key 'S' -Text 'Intune Service Health' -Alert $irHealthAlert
+		if ($irHealthError) { Write-Host $irHealthError -ForegroundColor Yellow }
+		Write-Host
+		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey -IdleTimeoutSeconds $(if ($irHealthChecked) { 0 } else { 30 })
+
+		switch ($choice) {
+			'IDLE' {
+				$irHealthChecked = $true
+				if (-not (Test-GraphAccess -RequiredScopes $script:serviceHealthScopes -NoWaitOnMissingScopes)) {
+					$irHealthError = 'Intune health check unavailable: verify Graph connection and ServiceHealth.Read.All scope.'
+					continue
+				}
+				try {
+					$irHealthData = @(Invoke-WithSpinner -Action {
+						$irOverview = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/admin/serviceAnnouncement/healthOverviews' | Where-Object { $_.service -match '(?i)\bIntune\b' -or $_.id -ieq 'Intune' })
+						$irIssues = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/admin/serviceAnnouncement/issues' | Where-Object { $_.service -match '(?i)\bIntune\b' })
+						@($irOverview | Where-Object { (Get-IntunerServiceHealthColor -Status $_.status) -eq 'Red' }) + @($irIssues | Where-Object { $_.isResolved -eq $false -or ($null -eq $_.isResolved -and (Get-IntunerServiceHealthColor -Status $_.status) -eq 'Red') })
+					})
+					if ($irHealthData.Count -gt 0) { $irHealthAlert = '(current issues reported)' }
+				}
+				catch { $irHealthError = 'Intune health check failed; open Intune Service Health for details.' }
+			}
+			'1' { Invoke-IntunerReport -Action { Show-IntunerGlobalSearch } }
+			'2' { Show-DeviceLookupMenu }
+			'3' { Show-UserLookupMenu }
+			'4' { Show-ReportCategoriesMenu }
+			'5' { Show-IntunerAuditMenu }
+			'6' { Show-IntunerHygieneMenu }
+			'A' { Show-AboutIntuner }
+			'W' {
+				try { Start-Process -FilePath 'https://learn.microsoft.com/en-us/intune/whats-new/' -ErrorAction Stop }
+				catch {
+					Write-Host ('Could not open the default browser: {0}' -f $_.Exception.Message) -ForegroundColor Red
+					[void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ' -SingleKey)
+				}
+			}
+			'S' { Invoke-IntunerReport -Action { Show-IntuneServiceHealthReport } }
+			'E' {
+				Exit-Intuner
+				return
+			}
+			default { Write-Host 'Invalid menu selection.' -ForegroundColor Yellow }
+		}
+	}
+}
+
+Export-ModuleMember -Function 'Start-Intuner'

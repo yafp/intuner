@@ -1,0 +1,54 @@
+# INTUNER - CHANGELOG.md
+
+## VERSION 0.4.2
+- Restructured project folder (Moving code to SRC, Moving tests to TESTS)
+- Moved project to Github -> https://github.com/yafp/intuner
+- Massive adjustments to AGENTS.md - focusing on how AI should implement
+
+- **Global Search:** Now displays Results for: <search phrase> in the results view
+
+- **Device Lookup:** Minor improvements to the following actions
+  - Show 'Compliance policies' 		-> removing duplicates
+  - Show 'Configuration policies'	-> Adding supprt for throttling (KNOWN ISSUE - still persists)
+	Configuration policies unavailable: Microsoft Graph is throttling requests (HTTP 429). Try again later; automatic retries may already have been attempted. 
+  - Show 'Apps'						-> Added a colum state
+									-> Include platform filtering
+  - Lookup: Shortened both footers; sidebar actions remain available.
+
+- **User Lookup:** 
+  - Licenses: uses Microsoft’s public name reference. Unresolved names are flagged
+  - Lookup: Shortened both footers; sidebar actions remain available.
+
+- **Reports:**
+  - Deployment Health: Uses the Intune install aggregate instead of the failing deviceStatuses endpoint.
+
+- **Audit:** 
+  - Changes during last x days: Audit events now begin on the summary page; use PgDn for more.
+
+- **Hygiene:** 
+  - Review text now appears only for findings. Incomplete or contradictory app-assignment responses are no longer treated as proof an app is unassigned.
+
+- **General/Misc:**
+  - Improved responsive UI
+  - Sessions - Implemented session-aware cache clearing
+  - Staged Device Lookup permissions, app-only assignment permission checks, and bounded Global Search retries.
+  - Added cloud-aware Graph routing and an app-only license warning.
+  - Architecture: recommend gradual separation of shared state; no refactor performed.
+  - Updated outdated checks in intunerDevChecks.ps1, including UI, navigation, scopes and sync behavior.
+  - Updated UI, User Lookup and checks.
+  - Fixed assignment classification, collection validation, paging loops, hygiene checks and bounded retries.
+  - CSV exports prefix formula-like text with an apostrophe; in-memory data stays unchanged. Spreadsheet save/reopen may remove that protection.
+  - Isolated app-update data helpers into a separate module.
+  - Device app states: No documented device-specific filter was verified. The existing beta path remains unchanged and may still fail; live-tenant investigation is needed.
+  - Consolidated sidebar actions and responsive fallback; removed duplicate prompts.
+  - Global Search now offers S for a new search; N still works.
+
+
+
+## VERSION 0.4.1
+- **Exporting:** Added structured report CSV export
+- **Tenant:** The header shows the tenant display name when the Graph session has delegated `User.Read` or an appropriate organization/directory read permission. Otherwise, it shows the tenant ID and explains why the name is unavailable.
+
+
+## VERSION 0.4.0 and before
+- not documented

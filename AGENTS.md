@@ -1,0 +1,56 @@
+# INTUNER - AGENTS.md
+
+## ABOUT
+
+This file defines the development instructions for AI agents working on the PowerShell / Microsoft Graph project called "Intuner".
+
+Check `README.md` for a general description of Intuner and its user-facing functionality.
+
+## PROJECT FOLDER
+
+- Parent folder
+  - `instructions` - Contains additional information used by AGENTS.md
+  - `src` - Contains the actual code.
+  - `tests` - Contains the test functions.
+  - `AGENTS.md` - This file. Manually maintained; AI may adjust it only when asked.
+  - `CHANGELOG.md` - The project's changelog. Manually maintained.
+  - `DEVELOPER.md` - AI-generated documentation for developers.
+  - `IDEAS.md` - Deprecated. Ignore this file. It will be replaced by GitHub Issues.
+  - `README.md` - The official README for the Git repository. Manually maintained.
+
+
+## SOURCE OF TRUTH
+For details on SOURCE OF TRUTH please check `instructions\SOURCE_OF_TRUTH.md`
+
+## DEVELOPER ENVIRONMENT
+For details on DEVELOPER ENVIRONMENT please check `instructions\DEVELOPER_ENVIRONMENT.md`
+
+## AI BEHAVIOR
+For details on ARCHITECTURE please check `instructions\AI_BEHAVIOR.md`
+
+## ARCHITECTURE
+For details on ARCHITECTURE please check `instructions\ARCHITECTURE.md`
+
+## POWERSHELL COMPATIBILITY
+For details on MICROSOFT GRAPH please check `instructions\POWERSHELL_COMPATIBILITY.md`
+
+## MICROSOFT GRAPH
+For details on MICROSOFT GRAPH please check `instructions\MICROSOFT_GRAPH.md`
+
+## SECURITY
+For details on SECURITY please check `instructions\SECURITY.md`
+
+## DEPENDENCIES
+For details on DEPENDENCIES please check `instructions\DEPENDENCIES.md`
+
+## UI-STANDARDS
+For details on UI STANDARDS please check `instructions\UI_STANDARDS.md`
+
+## CODING-STANDARDS
+For details on CODING STANDARDS please check `instructions\CODING_STANDARDS.md`
+
+## TESTING & VALIDATION
+For details on TESTING VALIDATION please check `instructions\TESTING_VALIDATION.md`
+
+## AI MODES
+For details on AI MODES please check `instructions\AI_MODES.md`

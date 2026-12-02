@@ -1,0 +1,602 @@
+#requires -Version 5.1
+
+# BRWI edits: tenant label in the shared terminal header.
+
+$script:irUiActive = $false
+$script:irUiLines = [System.Collections.Generic.List[object]]::new()
+$script:irUiCurrentLine = [System.Collections.Generic.List[object]]::new()
+$script:irUiPromptSegments = [System.Collections.Generic.List[object]]::new()
+$script:irUiActions = [System.Collections.Generic.List[object]]::new()
+$script:irUiLineItemIds = [System.Collections.Generic.List[string]]::new()
+$script:irUiCurrentItemId = ''
+$script:irUiTableRecordPrefix = ''
+$script:irUiItemCounter = 0
+$script:irUiPageIndex = 0
+$script:irUiPageCount = 1
+$script:irUiPageSize = 1
+$script:irUiPageAnchor = ''
+$script:irUiPageItemNumbers = @()
+$script:irUiPageItemIds = @()
+$script:irUiPageStartLine = 0
+$script:irUiLastContentHeight = 0
+$script:irUiInputBuffer = ''
+$script:irUiCapturingPrompt = $false
+$script:irUiActivity = ''
+$script:irUiView = ''
+
+function Get-IntunerLayout {
+	<#
+	.SYNOPSIS
+		Calculates the responsive terminal layout for an INTUNER view.
+	.DESCRIPTION
+		Returns centrally managed minimum dimensions, responsive mode, panel widths, and content height for a supplied terminal size.
+	.PARAMETER width
+		Available terminal columns.
+	.PARAMETER height
+		Available terminal rows.
+	.EXAMPLE
+		Get-IntunerLayout -Width 140 -Height 40
+	.EXAMPLE
+		Get-IntunerLayout -Width 64 -Height 20
+	.NOTES
+		FULL begins at 110 columns, COMPACT at 78, and MINIMAL hides the Sidebar. Minimum supported size is 56 by 12.
+	.LINK
+		https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_functions
+	#>
+	param([Parameter(Mandatory)][int]$width, [Parameter(Mandatory)][int]$height)
+
+	$mode = if ($width -ge 110) { 'FULL' } elseif ($width -ge 78) { 'COMPACT' } else { 'MINIMAL' }
+	$hasSidebar = $mode -ne 'MINIMAL'
+	$innerWidth = [math]::Max(1, $width - 2)
+	$sidebarWidth = if ($hasSidebar) { [math]::Max(18, [int][math]::Round($innerWidth * 0.2)) } else { 0 }
+	$contentWidth = if ($hasSidebar) { [math]::Max(24, $innerWidth - $sidebarWidth - 1) } else { $innerWidth }
+	[pscustomobject]@{
+		Mode = $mode
+		Width = $width
+		Height = $height
+		MinimumWidth = 56
+		MinimumHeight = 12
+		TooSmall = $width -lt 56 -or $height -lt 12
+		HasSidebar = $hasSidebar
+		ContentWidth = $contentWidth
+		SidebarWidth = $sidebarWidth
+		BodyHeight = [math]::Max(1, $height - 8)
+	}
+}
+
+function Get-IntunerDisplayedPrompt {
+	<#
+	.SYNOPSIS
+		Removes prompt actions already displayed in the Sidebar.
+	.DESCRIPTION
+		Projects the buffered prompt for the current layout without changing it, so resizing restores the original instructions.
+	.PARAMETER segments
+		Buffered, styled prompt segments.
+	.PARAMETER visibleKeys
+		Contextual action keys actually drawn in the Sidebar.
+	.EXAMPLE
+		Get-IntunerDisplayedPrompt -Segments $segments -VisibleKeys @('R')
+	.EXAMPLE
+		Get-IntunerDisplayedPrompt -Segments $segments -VisibleKeys @()
+	.NOTES
+		Input and confirmation prompts remain unchanged.
+	.LINK
+		https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_functions
+	#>
+	param([AllowEmptyCollection()][object[]]$segments, [AllowEmptyCollection()][string[]]$visibleKeys)
+
+	$text = ($segments | ForEach-Object { [string]$_.Text }) -join ''
+	if ($visibleKeys.Count -eq 0 -or $text -notmatch '^Press ') { return $segments }
+	$display = [regex]::Replace($text, '(?i)\b(?<key>[A-Z])\s+(?:to|for)\s+[^,;:.]+', {
+		param($match)
+		if ($match.Groups['key'].Value.ToUpperInvariant() -in $visibleKeys) { return '' }
+		return $match.Value
+	})
+	if ($display -eq $text) { return $segments }
+	$display = $display -replace '^Press\s*(?:,\s*)+(?:or\s+)?', 'Press '
+	$display = $display -replace '(?:,\s*)+(?=:)', ''
+	if ($display -match '^Press\s*:\s*$') { return @() }
+
+	$result = [System.Collections.Generic.List[object]]::new()
+	$offset = 0
+	foreach ($match in [regex]::Matches($display, '\b(?:PAGE UP|PAGE DOWN|PGUP|PGDN|ENTER|ESC|R|[YyNn]|E|S|A|B|C|D|F|G|M|ALL|L|[0-9])\b')) {
+		if ($match.Index -gt $offset) { $result.Add([pscustomobject]@{ Text = $display.Substring($offset, $match.Index - $offset); Color = 'White'; Bold = $false; Background = '' }) }
+		$result.Add([pscustomobject]@{ Text = $match.Value; Color = 'Magenta'; Bold = $true; Background = '' })
+		$offset = $match.Index + $match.Length
+	}
+	if ($offset -lt $display.Length) { $result.Add([pscustomobject]@{ Text = $display.Substring($offset); Color = 'White'; Bold = $false; Background = '' }) }
+	return $result.ToArray()
+}
+
+function Get-IntunerActionRows {
+	<#
+	.SYNOPSIS
+		Lays out contextual actions that do not fit in the Sidebar.
+	.DESCRIPTION
+		Wraps actions into the available rows, shortening labels if necessary while retaining every key.
+	.PARAMETER actions
+		Actions to display.
+	.PARAMETER width
+		Available content width.
+	.PARAMETER maximumRows
+		Maximum rows available for actions.
+	.EXAMPLE
+		Get-IntunerActionRows -Actions $actions -Width 52 -MaximumRows 2
+	.EXAMPLE
+		Get-IntunerActionRows -Actions @() -Width 52 -MaximumRows 2
+	.NOTES
+		The action rows are a responsive fallback, not persistent view state.
+	.LINK
+		https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_functions
+	#>
+	param([AllowEmptyCollection()][object[]]$actions, [int]$width, [int]$maximumRows)
+
+	$maxLabelLength = 0
+	foreach ($action in $actions) { $maxLabelLength = [math]::Max($maxLabelLength, ([string]$action.Text).Length) }
+	do {
+		$rows = [System.Collections.Generic.List[object]]::new()
+		$segments = [System.Collections.Generic.List[object]]::new()
+		$used = 0
+		foreach ($action in $actions) {
+			$key = '[{0}]' -f $action.Key
+			$label = [string]$action.Text
+			if ($label.Length -gt $maxLabelLength) {
+				$label = if ($maxLabelLength -gt 3) { $label.Substring(0, $maxLabelLength - 3) + '...' } else { $label.Substring(0, $maxLabelLength) }
+			}
+			$label = if ($label) { ' ' + $label } else { '' }
+			$itemWidth = $key.Length + $label.Length
+			if ($used -gt 0 -and ($used + 2 + $itemWidth) -gt $width) {
+				$rows.Add([pscustomobject]@{ Segments = $segments.ToArray() })
+				$segments = [System.Collections.Generic.List[object]]::new()
+				$used = 0
+			}
+			if ($used -gt 0) { $segments.Add([pscustomobject]@{ Text = '  '; Color = 'White'; Bold = $false; Background = '' }); $used += 2 }
+			$segments.Add([pscustomobject]@{ Text = $key; Color = 'Magenta'; Bold = $true; Background = '' })
+			if ($label) { $segments.Add([pscustomobject]@{ Text = $label; Color = 'White'; Bold = $false; Background = '' }) }
+			$used += $itemWidth
+		}
+		if ($segments.Count -gt 0) { $rows.Add([pscustomobject]@{ Segments = $segments.ToArray() }) }
+		$maxLabelLength--
+	} while ($rows.Count -gt $maximumRows -and $maxLabelLength -ge 0)
+	return [pscustomobject]@{ Rows = $rows.ToArray() }
+}
+
+function Write-IntunerScreen {
+	<#
+	.SYNOPSIS
+		Renders the shared INTUNER frame, content, Sidebar, and navigation footer.
+	.DESCRIPTION
+		Wraps buffered content to the current Content width, paginates it by available height, and redraws cleanly when terminal dimensions change.
+	.PARAMETER prompt
+		Current input prompt to display in the Content area.
+	.PARAMETER inputText
+		Editable text currently entered by the user.
+	.EXAMPLE
+		Write-IntunerScreen -Prompt 'Select an option: '
+	.EXAMPLE
+		Write-IntunerScreen -Prompt 'Search: ' -InputText 'device'
+	.NOTES
+		Views supply content and actions; this function alone owns global screen regions.
+	.LINK
+		https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_console
+	#>
+	param([string]$prompt = '', [string]$inputText = '')
+
+	if (-not $script:irUiActive) { return }
+	try {
+		$window = $Host.UI.RawUI.WindowSize
+		$width = [int]$window.Width
+		$height = [int]$window.Height
+	}
+	catch {
+		$width = [Console]::WindowWidth
+		$height = [Console]::WindowHeight
+	}
+	$layout = Get-IntunerLayout -Width $width -Height $height
+	$escape = [char]27
+	$irFrame = [System.Text.StringBuilder]::new()
+	$irAnsiColors = @(30, 34, 32, 36, 31, 35, 33, 37, 90, 94, 92, 96, 91, 95, 93, 97)
+	$irFlushFrame = {
+		$irCursorVisible = $true
+		try { $irCursorVisible = [Console]::CursorVisible } catch { }
+		$irCursorState = if ($irCursorVisible) { "$escape[?25h" } else { "$escape[?25l" }
+		[Console]::Write("$escape[?2026h$escape[?25l$escape[?7l" + $irFrame.ToString() + "$escape[0m$escape[?7h$irCursorState$escape[?2026l")
+	}
+	$drawAt = {
+		param([int]$row, [int]$column, [string]$text, [string]$color = 'White', [switch]$bold, [string]$background = '')
+		if ($row -lt 0 -or $row -ge $height -or $column -lt 0 -or $column -ge $width) { return }
+		$available = $width - $column
+		if ($text.Length -gt $available) { $text = $text.Substring(0, $available) }
+		$irWeight = if ($bold) { 1 } else { 0 }
+		$irBackgroundCode = if ($background) { ';' + ($irAnsiColors[[int][ConsoleColor]::$background] + 10) } else { '' }
+		[void]$irFrame.Append(('{0}[{1};{2}H{0}[{3};{4}{5}m{6}' -f $escape, ($row + 1), ($column + 1), $irWeight, $irAnsiColors[[int][ConsoleColor]::$color], $irBackgroundCode, $text))
+	}
+	$drawSegments = {
+		param([int]$row, [int]$column, [object[]]$segments, [int]$maximumWidth)
+		$used = 0
+		foreach ($segment in $segments) {
+			if ($used -ge $maximumWidth) { break }
+			$value = [string]$segment.Text
+			if ($value.Length -gt ($maximumWidth - $used)) { $value = $value.Substring(0, $maximumWidth - $used) }
+			& $drawAt $row ($column + $used) $value ([string]$segment.Color) -Bold:([bool]$segment.Bold) -Background ([string]$segment.Background)
+			$used += $value.Length
+		}
+	}
+	$border = ('+' + ('-' * [math]::Max(0, $width - 2)) + '+')
+	if ($layout.TooSmall) {
+		[void]$irFrame.Append("$escape[2J")
+		& $drawAt 0 0 ('INTUNER requires a larger terminal. Current: {0} x {1}; minimum: {2} x {3}.' -f $width, $height, $layout.MinimumWidth, $layout.MinimumHeight) 'Yellow'
+		& $drawAt 2 0 'Resize the terminal to resume.' 'White'
+		& $irFlushFrame
+		return
+	}
+
+	for ($row = 0; $row -lt $height; $row++) { & $drawAt $row 0 (' ' * $width) 'White' }
+	& $drawAt 0 0 $border 'DarkGray'
+	& $drawAt ($height - 1) 0 $border 'DarkGray'
+	for ($row = 1; $row -lt ($height - 1); $row++) {
+		& $drawAt $row 0 '|' 'DarkGray'
+		& $drawAt $row ($width - 1) '|' 'DarkGray'
+	}
+	& $drawAt 2 0 ('+' + ('-' * ($width - 2)) + '+') 'DarkGray'
+	& $drawAt 4 0 ('+' + ('-' * ($width - 2)) + '+') 'DarkGray'
+	& $drawAt ($height - 3) 0 ('+' + ('-' * ($width - 2)) + '+') 'DarkGray'
+	& $drawAt 1 2 $script:intunerName.Substring(0, [math]::Max(0, $script:intunerName.Length - 1)) 'Cyan' -Bold
+	if ($script:intunerName.Length -gt 0) { & $drawAt 1 (2 + $script:intunerName.Length - 1) $script:intunerName.Substring($script:intunerName.Length - 1) 'Magenta' -Bold }
+	$irTenantText = if ([string]::IsNullOrWhiteSpace([string]$script:irTenantDisplayName)) { '' } else { 'Tenant: {0}' -f $script:irTenantDisplayName }
+	$irTenantMaxWidth = [math]::Max(0, $width - $script:intunerName.Length - 6)
+	if ($irTenantText.Length -gt $irTenantMaxWidth) {
+		$irTenantText = if ($irTenantMaxWidth -gt 3) { $irTenantText.Substring(0, $irTenantMaxWidth - 3) + '...' } else { '' }
+	}
+	if ($irTenantText) { & $drawAt 1 ($width - 2 - $irTenantText.Length) $irTenantText 'DarkGray' }
+	& $drawAt 3 2 'VIEW: ' 'White' -Bold
+	$crumbs = [regex]::Split([string]$script:irUiView, '\s*->\s*')
+	$crumbColumn = 8
+	$crumbWidth = $width - 1 - $crumbColumn
+	$crumbText = $crumbs -join ' -> '
+	if ($crumbText.Length -gt $crumbWidth) {
+		$crumbText = '...' + $crumbText.Substring($crumbText.Length - ($crumbWidth - 3))
+		$crumbs = [regex]::Split($crumbText, '\s*->\s*')
+	}
+	for ($index = 0; $index -lt $crumbs.Count; $index++) {
+		if ($index -gt 0 -and $crumbColumn -lt ($width - 1)) {
+			$irCrumbSeparator = ' -> '.Substring(0, [math]::Min(4, $width - 1 - $crumbColumn))
+			& $drawAt 3 $crumbColumn $irCrumbSeparator 'White'; $crumbColumn += $irCrumbSeparator.Length
+		}
+		if ($crumbColumn -ge ($width - 1)) { break }
+		$irCrumb = $crumbs[$index].Substring(0, [math]::Min($crumbs[$index].Length, $width - 1 - $crumbColumn))
+		& $drawAt 3 $crumbColumn $irCrumb 'Cyan'
+		$crumbColumn += $irCrumb.Length
+	}
+
+	$contentX = 1
+	$contentWidth = [math]::Max(1, $layout.ContentWidth - 2)
+	$sidebarX = 1 + $layout.ContentWidth
+	$irMainMenu = $script:irUiView -eq 'Main Menu'
+	$irEmptySidebar = $script:irUiView -in @('Main Menu', 'Global Search', 'Device Lookup', 'Device Lookup (only Intune-managed devices)', 'User Lookup', 'Reports -> Report Categories', 'Audit & Change History', 'Hygiene Scanner')
+	$irSidebarActions = if ($irEmptySidebar) { @() } else { @($script:irUiActions.ToArray() | Where-Object { $_.Key -notin @('ENTER', 'ESC') }) }
+	$irVisibleActionKeys = [System.Collections.Generic.List[string]]::new()
+	if ($layout.HasSidebar) {
+		for ($row = 5; $row -lt ($height - 3); $row++) { & $drawAt $row $sidebarX '|' 'DarkGray' }
+		if ($irSidebarActions.Count -gt 0) { & $drawAt 5 ($sidebarX + 2) 'ACTIONS' 'Cyan' -Bold }
+		$actionRow = 6
+		foreach ($action in $irSidebarActions) {
+			if ($actionRow -ge ($height - 4)) { break }
+			$irVisibleActionKeys.Add([string]$action.Key)
+			& $drawAt $actionRow ($sidebarX + 2) ('[{0}]' -f $action.Key) 'Magenta' -Bold
+			& $drawAt $actionRow ($sidebarX + 2 + [string]$action.Key.Length + 2) ([string]$action.Text) 'White'
+			$actionRow++
+		}
+	}
+
+	$irSupplementalActions = @($irSidebarActions | Where-Object { $_.Key -notin $irVisibleActionKeys })
+	$irActionRows = (Get-IntunerActionRows -Actions $irSupplementalActions -Width $contentWidth -MaximumRows ([math]::Min(2, $layout.BodyHeight - 2))).Rows
+	foreach ($action in $irSupplementalActions) { $irVisibleActionKeys.Add([string]$action.Key) }
+	$irEffectiveBodyHeight = $layout.BodyHeight - @($irActionRows).Count
+	$irLayoutChanged = $script:irUiLastContentWidth -ne $contentWidth -or $script:irUiLastContentHeight -ne $irEffectiveBodyHeight
+	$irOldAnchor = if ($irLayoutChanged -and $script:irUiPageStartLine -lt @($script:irUiWrappedAnchors).Count) { $script:irUiWrappedAnchors[$script:irUiPageStartLine] } else { $null }
+	$irSourceLines = [System.Collections.Generic.List[object]]::new()
+	for ($irBlockIndex = 0; $irBlockIndex -lt $script:irUiLines.Count; $irBlockIndex++) {
+		$irBlock = $script:irUiLines[$irBlockIndex]
+		if ($irBlock -is [pscustomobject] -and $irBlock.Kind -eq 'Table') {
+			if ($irBlock.CachedWidth -ne $contentWidth) {
+				$irSavedLines = $script:irUiLines
+				$irSavedCurrentLine = $script:irUiCurrentLine
+					$irSavedLineItemIds = $script:irUiLineItemIds
+					$irSavedItemCounter = $script:irUiItemCounter
+					$irSavedCurrentItemId = $script:irUiCurrentItemId
+					$irSavedTableRecordPrefix = $script:irUiTableRecordPrefix
+				$irSavedRenderingTable = $script:irUiRenderingTable
+				$irSavedTableWidth = $script:irUiTableWidth
+				try {
+					$script:irUiLines = [System.Collections.Generic.List[object]]::new()
+					$script:irUiCurrentLine = [System.Collections.Generic.List[object]]::new()
+					$script:irUiLineItemIds = [System.Collections.Generic.List[string]]::new()
+					$script:irUiItemCounter = 0
+					$script:irUiCurrentItemId = ('table:{0}' -f $irBlockIndex)
+					$script:irUiTableRecordPrefix = ('table:{0}' -f $irBlockIndex)
+					$script:irUiRenderingTable = $true
+					$script:irUiTableWidth = [math]::Max(20, $contentWidth)
+					$irTableParameters = $irBlock.Parameters
+					& $irBlock.Writer @irTableParameters
+					$irBlock.CachedLines = @($script:irUiLines.ToArray())
+					$irBlock.CachedLineItemIds = @($script:irUiLineItemIds.ToArray())
+					$irBlock.CachedWidth = $contentWidth
+				}
+				finally {
+					$script:irUiLines = $irSavedLines
+					$script:irUiCurrentLine = $irSavedCurrentLine
+					$script:irUiLineItemIds = $irSavedLineItemIds
+					$script:irUiItemCounter = $irSavedItemCounter
+					$script:irUiCurrentItemId = $irSavedCurrentItemId
+					$script:irUiTableRecordPrefix = $irSavedTableRecordPrefix
+					$script:irUiRenderingTable = $irSavedRenderingTable
+					$script:irUiTableWidth = $irSavedTableWidth
+				}
+			}
+			for ($irLineIndex = 0; $irLineIndex -lt $irBlock.CachedLines.Count; $irLineIndex++) {
+				$irItemId = if ($irLineIndex -lt $irBlock.CachedLineItemIds.Count) { $irBlock.CachedLineItemIds[$irLineIndex] } else { 'table:{0}:record:0' -f $irBlockIndex }
+				$irSourceLines.Add([pscustomobject]@{ Segments = $irBlock.CachedLines[$irLineIndex]; Block = $irBlockIndex; Offset = $irLineIndex; ItemId = $irItemId })
+			}
+		}
+		elseif ($irBlock -is [pscustomobject] -and $irBlock.Kind -eq 'Separator') {
+			$irSourceLines.Add([pscustomobject]@{ Segments = @([pscustomobject]@{ Text = ([string]$irBlock.Character * $contentWidth); Color = $irBlock.Color; Bold = $false; Background = $irBlock.Background }); Block = $irBlockIndex; Offset = 0; ItemId = 'line:{0}' -f $irBlockIndex })
+		}
+		else {
+			$irItemId = if ($irBlockIndex -lt $script:irUiLineItemIds.Count) { $script:irUiLineItemIds[$irBlockIndex] } else { 'line:{0}' -f $irBlockIndex }
+			$irSourceLines.Add([pscustomobject]@{ Segments = $irBlock; Block = $irBlockIndex; Offset = 0; ItemId = $irItemId })
+		}
+	}
+	$wrapped = [System.Collections.Generic.List[object]]::new()
+	$irWrappedItemIds = [System.Collections.Generic.List[string]]::new()
+	$irAnchors = [System.Collections.Generic.List[object]]::new()
+	foreach ($irSourceLine in $irSourceLines) {
+		$line = $irSourceLine.Segments
+		$pieces = [System.Collections.Generic.List[object]]::new()
+		$pieceLength = 0
+		foreach ($segment in $line) {
+			$remaining = [string]$segment.Text
+			while ($remaining.Length -gt 0) {
+				$take = [math]::Min($remaining.Length, $contentWidth - $pieceLength)
+				$pieces.Add([pscustomobject]@{ Text = $remaining.Substring(0, $take); Color = $segment.Color; Bold = $segment.Bold; Background = $segment.Background })
+				$pieceLength += $take
+				$remaining = $remaining.Substring($take)
+				if ($pieceLength -ge $contentWidth) {
+					$wrapped.Add($pieces.ToArray())
+					$irWrappedItemIds.Add([string]$irSourceLine.ItemId)
+					$irAnchors.Add([pscustomobject]@{ Block = $irSourceLine.Block; Offset = $irSourceLine.Offset })
+					$pieces = [System.Collections.Generic.List[object]]::new()
+					$pieceLength = 0
+				}
+			}
+		}
+		if ($pieces.Count -gt 0 -or $line.Count -eq 0) { $wrapped.Add($pieces.ToArray()); $irWrappedItemIds.Add([string]$irSourceLine.ItemId); $irAnchors.Add([pscustomobject]@{ Block = $irSourceLine.Block; Offset = $irSourceLine.Offset }) }
+	}
+	if ($wrapped.Count -eq 0) { $wrapped.Add(@()); $irWrappedItemIds.Add('empty') }
+	if ($null -ne $irOldAnchor) {
+		$irFallbackIndex = -1
+		for ($irAnchorIndex = 0; $irAnchorIndex -lt $irAnchors.Count; $irAnchorIndex++) {
+			if ($irAnchors[$irAnchorIndex].Block -eq $irOldAnchor.Block) {
+				$irFallbackIndex = $irAnchorIndex
+				if ($irAnchors[$irAnchorIndex].Offset -ge $irOldAnchor.Offset) { break }
+			}
+		}
+		if ($irFallbackIndex -ge 0) { $script:irUiPageStartLine = $irFallbackIndex }
+	}
+	$script:irUiWrappedAnchors = $irAnchors.ToArray()
+	$script:irUiLastContentWidth = $contentWidth
+	$script:irUiLastContentHeight = $irEffectiveBodyHeight
+	$pageSize = [math]::Max(1, $irEffectiveBodyHeight - 1)
+	$irItems = [System.Collections.Generic.List[object]]::new()
+	$irRecordCount = 0
+	for ($irWrappedIndex = 0; $irWrappedIndex -lt $wrapped.Count; $irWrappedIndex++) {
+		$itemId = $irWrappedItemIds[$irWrappedIndex]
+		if ($irItems.Count -eq 0 -or $irItems[$irItems.Count - 1].Id -ne $itemId) {
+			$irRecordNumber = 0
+			if ($itemId -match '^table:\d+:record:\d+$') { $irRecordCount++; $irRecordNumber = $irRecordCount }
+			$irItems.Add([pscustomobject]@{ Id = $itemId; RecordNumber = $irRecordNumber; Lines = [System.Collections.Generic.List[int]]::new() })
+		}
+		$irItems[$irItems.Count - 1].Lines.Add($irWrappedIndex)
+	}
+	$irPages = [System.Collections.Generic.List[object]]::new()
+	$pageLines = [System.Collections.Generic.List[int]]::new()
+	$pageItemNumbers = [System.Collections.Generic.List[int]]::new()
+	$pageItemIds = [System.Collections.Generic.List[string]]::new()
+	for ($irItemIndex = 0; $irItemIndex -lt $irItems.Count; $irItemIndex++) {
+		$item = $irItems[$irItemIndex]
+		if ($item.Lines.Count -gt $pageSize) {
+			$lineOffset = 0
+			while ($lineOffset -lt $item.Lines.Count) {
+				if ($pageLines.Count -eq $pageSize) {
+					$irPages.Add([pscustomobject]@{ Lines = $pageLines.ToArray(); ItemNumbers = $pageItemNumbers.ToArray(); ItemIds = $pageItemIds.ToArray() })
+					$pageLines = [System.Collections.Generic.List[int]]::new()
+					$pageItemNumbers = [System.Collections.Generic.List[int]]::new()
+					$pageItemIds = [System.Collections.Generic.List[string]]::new()
+				}
+				$lineEnd = [math]::Min($item.Lines.Count, $lineOffset + $pageSize - $pageLines.Count)
+				while ($lineOffset -lt $lineEnd) { $pageLines.Add($item.Lines[$lineOffset]); $lineOffset++ }
+				if ($item.RecordNumber) { $pageItemNumbers.Add($item.RecordNumber) }
+				$pageItemIds.Add([string]$item.Id)
+			}
+			continue
+		}
+		if ($pageLines.Count -gt 0 -and ($pageLines.Count + $item.Lines.Count) -gt $pageSize) {
+			$irPages.Add([pscustomobject]@{ Lines = $pageLines.ToArray(); ItemNumbers = $pageItemNumbers.ToArray(); ItemIds = $pageItemIds.ToArray() })
+			$pageLines = [System.Collections.Generic.List[int]]::new()
+			$pageItemNumbers = [System.Collections.Generic.List[int]]::new()
+			$pageItemIds = [System.Collections.Generic.List[string]]::new()
+		}
+		foreach ($lineIndex in $item.Lines) { $pageLines.Add($lineIndex) }
+		if ($item.RecordNumber) { $pageItemNumbers.Add($item.RecordNumber) }
+		$pageItemIds.Add([string]$item.Id)
+	}
+	if ($pageLines.Count -gt 0) { $irPages.Add([pscustomobject]@{ Lines = $pageLines.ToArray(); ItemNumbers = $pageItemNumbers.ToArray(); ItemIds = $pageItemIds.ToArray() }) }
+	if ($irPages.Count -eq 0) { $irPages.Add([pscustomobject]@{ Lines = @(0); ItemNumbers = @(); ItemIds = @('empty') }) }
+	if ($null -ne $irOldAnchor) {
+		for ($irPageIndex = 0; $irPageIndex -lt $irPages.Count; $irPageIndex++) {
+			if ($script:irUiPageStartLine -in $irPages[$irPageIndex].Lines) { $script:irUiPageIndex = $irPageIndex; break }
+		}
+	}
+	$pageCount = $irPages.Count
+	$script:irUiPageCount = $pageCount
+	$script:irUiPageSize = $pageSize
+	$script:irUiPageIndex = [math]::Max(0, [math]::Min($script:irUiPageIndex, $pageCount - 1))
+	$page = $script:irUiPageIndex
+	$currentPage = $irPages[$page]
+	$script:irUiPageItemNumbers = @($currentPage.ItemNumbers)
+	$script:irUiPageItemIds = @($currentPage.ItemIds)
+	$script:irUiPageStartLine = [int]$currentPage.Lines[0]
+	$script:irUiPageAnchor = [string]$currentPage.ItemIds[0]
+	for ($offset = 0; $offset -lt [math]::Min($pageSize, $currentPage.Lines.Count); $offset++) {
+		$lineIndex = $currentPage.Lines[$offset]
+		& $drawSegments (5 + $offset) ($contentX + 1) $wrapped[$lineIndex] $contentWidth
+	}
+	for ($irActionRowIndex = 0; $irActionRowIndex -lt @($irActionRows).Count; $irActionRowIndex++) {
+		& $drawSegments ($height - 4 - @($irActionRows).Count + $irActionRowIndex) ($contentX + 1) $irActionRows[$irActionRowIndex].Segments $contentWidth
+	}
+	if (-not [string]::IsNullOrWhiteSpace($script:irUiActivity)) {
+		& $drawAt ($height - 4) ($contentX + 1) $script:irUiActivity 'Magenta' -Bold
+	}
+	$promptSegments = @(Get-IntunerDisplayedPrompt -Segments $script:irUiPromptSegments.ToArray() -VisibleKeys $irVisibleActionKeys.ToArray())
+	if ($inputText.Length -gt 0) { $promptSegments += [pscustomobject]@{ Text = $inputText; Color = 'White'; Bold = $false } }
+	& $drawSegments ($height - 4) ($contentX + 1) $promptSegments $contentWidth
+	$footer = if ($pageCount -gt 1) {
+		$irPageLabel = 'Page {0} of {1}' -f ($page + 1), $pageCount
+		if ($currentPage.ItemNumbers.Count -gt 0) { $irPageLabel += ' | Items {0}-{1} of {2}' -f $currentPage.ItemNumbers[0], $currentPage.ItemNumbers[-1], $irRecordCount }
+		$irPageLabel + ' | PgUp Previous | PgDn Next'
+	}
+	elseif ($irMainMenu) { 'Single page | Select a menu option | E to exit' }
+	elseif ($layout.HasSidebar -and $irSidebarActions.Count -gt 0) { 'Single page | Use Sidebar actions or ESC to return' }
+	else { 'Single page | ESC to return' }
+	if ($pageCount -gt 1 -and -not $irMainMenu) { $footer += ' | ESC to return' }
+	$irLookupSelection = (($script:irUiPromptSegments | ForEach-Object { $_.Text }) -join '') -match '^Select a (?:device|user) number: '
+	if ($irLookupSelection) { $footer += ' | ENTER for new search' }
+	if ($footer.Length -gt ($width - 4) -and -not $irMainMenu) {
+		$footer = if ($irLookupSelection) {
+			if ($pageCount -gt 1) { 'Page {0}/{1} | PgUp/PgDn | ESC | ENTER new search' -f ($page + 1), $pageCount } else { 'ESC to return | ENTER for new search' }
+		} elseif ($pageCount -gt 1) { 'Page {0}/{1} | PgUp | PgDn | ESC to return' -f ($page + 1), $pageCount } else { 'ESC to return' }
+	}
+	$menuViews = @('Main Menu', 'Global Search', 'Device Lookup', 'Device Lookup (only Intune-managed devices)', 'User Lookup', 'Reports -> Report Categories', 'Reports -> Application Reports', 'Reports -> Device Reports', 'Reports -> Policy Reports', 'Reports -> Script Reports', 'Audit & Change History', 'Hygiene Scanner')
+	$loadTime = ''
+	if ($null -ne $script:irUiLastLoadDurationSeconds -and $script:irUiLastLoadView -eq $script:irUiView -and $script:irUiView -notin $menuViews) {
+		$loadTime = '{0:0.##} sec' -f $script:irUiLastLoadDurationSeconds
+		$footerMaximum = [math]::Max(0, $width - $loadTime.Length - 6)
+		if ($footer.Length -gt $footerMaximum) { $footer = $footer.Substring(0, $footerMaximum).TrimEnd() }
+	}
+	& $drawAt ($height - 2) 2 $footer 'White'
+	if ($loadTime) { & $drawAt ($height - 2) ($width - $loadTime.Length - 2) $loadTime 'Cyan' }
+	foreach ($irFooterKey in [regex]::Matches($footer, '\b(?:PgUp|PgDn|ESC|ENTER|E)\b')) {
+		& $drawAt ($height - 2) (2 + $irFooterKey.Index) $irFooterKey.Value 'Magenta' -Bold
+	}
+	if ($promptSegments.Count -gt 0) {
+		$cursorColumn = 2 + [math]::Min($contentWidth - 1, (($promptSegments | ForEach-Object { ([string]$_.Text).Length } | Measure-Object -Sum).Sum))
+		[void]$irFrame.Append(('{0}[{1};{2}H' -f $escape, ($height - 3), ($cursorColumn + 1)))
+	}
+	& $irFlushFrame
+}
+
+function Stop-IntunerScreen {
+	<#
+	.SYNOPSIS
+		Returns terminal output to the shell below the INTUNER frame.
+	.DESCRIPTION
+		Moves to the bottom terminal row, restores normal text and cursor visibility, and leaves a blank line before the shell prompt.
+	.EXAMPLE
+		Stop-IntunerScreen
+	.EXAMPLE
+		Get-Help Stop-IntunerScreen -Full
+	.NOTES
+		Only releases an active view; subsequent output is no longer buffered.
+	.LINK
+		https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_console
+	#>
+	if (-not $script:irUiActive) { return }
+	$irHeight = [math]::Max(1, [int]$Host.UI.RawUI.WindowSize.Height)
+	$irEscape = [char]27
+	[Console]::Write(("{0}[0m{0}[?7h{0}[?25h{0}[{1};1H`r`n`r`n" -f $irEscape, $irHeight))
+	$script:irUiActive = $false
+}
+
+function Write-Host {
+	<#
+	.SYNOPSIS
+		Routes feature output through the active INTUNER Content pane.
+	.DESCRIPTION
+		Preserves the normal Write-Host behavior outside an INTUNER view and buffers styled output inside the centrally managed responsive layout.
+	.PARAMETER object
+		Text or objects to display.
+	.PARAMETER foregroundColor
+		Console color for the output.
+	.PARAMETER backgroundColor
+		Background color for the output.
+	.PARAMETER noNewline
+		Keep output on the current content line.
+	.PARAMETER separator
+		Text placed between values in an object collection.
+	.EXAMPLE
+		Write-Host 'Device lookup complete.' -ForegroundColor Green
+	.EXAMPLE
+		Write-Host 'Loading' -NoNewline
+	.NOTES
+		Internal UI adapter that keeps feature modules independent of terminal coordinates.
+	.LINK
+		https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/write-host
+	#>
+	[CmdletBinding()]
+	param(
+		[Parameter(Position = 0, ValueFromPipeline = $true)][AllowNull()][object]$object,
+		[ConsoleColor]$foregroundColor = [ConsoleColor]::White,
+		[ConsoleColor]$backgroundColor = [ConsoleColor]::Black,
+		[switch]$noNewline,
+		[string]$separator = ' '
+	)
+	process {
+		if (-not $script:irUiActive) {
+			Microsoft.PowerShell.Utility\Write-Host @PSBoundParameters
+			return
+		}
+		$text = if ($null -eq $object) { '' } elseif ($object -is [array]) { (@($object | ForEach-Object { [string]$_ }) -join $separator) } else { [string]$object }
+		$text = $text -replace "\x1b\[(?:0|1)m", ''
+		if (-not $script:irUiCapturingPrompt -and -not $script:irUiRenderingTable -and -not $noNewline -and $script:irUiCurrentLine.Count -eq 0 -and $text -match '^[-=]{6,}$') {
+			$background = if ($PSBoundParameters.ContainsKey('backgroundColor')) { [string]$backgroundColor } else { '' }
+			$script:irUiLines.Add([pscustomobject]@{ Kind = 'Separator'; Character = [string]$text[0]; Color = [string]$foregroundColor; Background = $background })
+			$script:irUiItemCounter++
+			$script:irUiLineItemIds.Add(('line:{0}' -f $script:irUiItemCounter))
+			return
+		}
+		if (-not $script:irUiCapturingPrompt -and $text -match '^[-=]{6,}$') {
+			$width = $Host.UI.RawUI.WindowSize.Width
+			$layout = Get-IntunerLayout -Width $width -Height $Host.UI.RawUI.WindowSize.Height
+			$text = ([string]$text[0]) * [math]::Max(1, $layout.ContentWidth - 2)
+		}
+		$bold = ([string]$object) -match '\x1b\[1m'
+		$background = if ($PSBoundParameters.ContainsKey('backgroundColor')) { [string]$backgroundColor } else { '' }
+		if ($script:irUiCapturingPrompt) {
+			if ($text.Length -gt 0) { $script:irUiPromptSegments.Add([pscustomobject]@{ Text = $text; Color = [string]$foregroundColor; Bold = $bold; Background = $background }) }
+			return
+		}
+		foreach ($character in $text.ToCharArray()) {
+			if ($character -eq "`r") { continue }
+			if ($character -eq "`n") {
+				$script:irUiLines.Add($script:irUiCurrentLine.ToArray())
+				$itemId = $script:irUiCurrentItemId
+				if (-not $itemId) { $script:irUiItemCounter++; $itemId = 'line:{0}' -f $script:irUiItemCounter }
+				$script:irUiLineItemIds.Add($itemId)
+				$script:irUiCurrentLine.Clear()
+				continue
+			}
+			$value = if ($character -eq "`t") { '    ' } else { [string]$character }
+			if ($script:irUiCurrentLine.Count -gt 0 -and $script:irUiCurrentLine[$script:irUiCurrentLine.Count - 1].Color -eq [string]$foregroundColor -and $script:irUiCurrentLine[$script:irUiCurrentLine.Count - 1].Bold -eq $bold -and $script:irUiCurrentLine[$script:irUiCurrentLine.Count - 1].Background -eq $background) {
+				$script:irUiCurrentLine[$script:irUiCurrentLine.Count - 1].Text += $value
+			}
+			else { $script:irUiCurrentLine.Add([pscustomobject]@{ Text = $value; Color = [string]$foregroundColor; Bold = $bold; Background = $background }) }
+		}
+		if (-not $noNewline) {
+			$script:irUiLines.Add($script:irUiCurrentLine.ToArray())
+			$itemId = $script:irUiCurrentItemId
+			if (-not $itemId) { $script:irUiItemCounter++; $itemId = 'line:{0}' -f $script:irUiItemCounter }
+			$script:irUiLineItemIds.Add($itemId)
+			$script:irUiCurrentLine.Clear()
+		}
+	}
+}

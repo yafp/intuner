@@ -1,0 +1,752 @@
+﻿#requires -Version 5.1
+
+# Global search and assignment inventory.
+if ($null -eq $script:irDeviceAssignmentCategorySnapshots) { $script:irDeviceAssignmentCategorySnapshots = @{} }
+
+function Get-IntunerSearchCategories {
+	<#
+	.SYNOPSIS
+	    Defines the category menu for Global-search.
+	.DESCRIPTION
+	    Covers common Intune inventories, including legacy and modern configuration policies and available settings catalog definitions. Searches object names and catalog-setting metadata, not configured policy instances, script contents, assignments, or Entra objects.
+	.EXAMPLE
+	    Get-IntunerSearchCategories
+	.EXAMPLE
+	    Get-Help Get-IntunerSearchCategories -Full
+	.NOTES
+	    Collections use Graph beta within a single batch API version. No write permissions are needed.
+	.LINK
+	    https://learn.microsoft.com/graph/api/overview?view=graph-rest-beta
+	#>
+	@(
+		@{ Name = 'Devices'; Scopes = $script:deviceReportScopes; Endpoints = @(@{ Path = 'deviceManagement/managedDevices'; Property = 'deviceName' }) }
+		@{ Name = 'Scripts'; Scopes = $script:scriptReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceManagementScripts'; Property = 'displayName' }, @{ Path = 'deviceManagement/deviceShellScripts'; Property = 'displayName' }) }
+		@{ Name = 'Remediations'; Scopes = $script:scriptReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceHealthScripts'; Property = 'displayName' }) }
+		@{ Name = 'Compliance Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceCompliancePolicies'; Property = 'displayName' }) }
+		@{ Name = 'Configuration Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceConfigurations'; Property = 'displayName' }, @{ Path = 'deviceManagement/configurationPolicies'; Property = 'name' }, @{ Path = 'deviceManagement/groupPolicyConfigurations'; Property = 'displayName' }) }
+		@{ Name = 'Available Catalog Settings'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/configurationSettings'; Property = 'displayName'; SearchProperties = @('name', 'displayName', 'description', 'helpText', 'keywords'); AllowPartialMatches = $true }) }
+		@{ Name = 'Apps'; Scopes = $script:appReportScopes; Endpoints = @(@{ Path = 'deviceAppManagement/mobileApps'; Property = 'displayName' }) }
+		@{ Name = 'App Configuration Policies'; Scopes = $script:appReportScopes; Endpoints = @(@{ Path = 'deviceAppManagement/mobileAppConfigurations'; Property = 'displayName' }, @{ Path = 'deviceAppManagement/targetedManagedAppConfigurations'; Property = 'displayName' }) }
+		@{ Name = 'App Protection Policies'; Scopes = $script:appReportScopes; Endpoints = @(@{ Path = 'deviceAppManagement/managedAppPolicies'; Property = 'displayName' }) }
+		@{ Name = 'Enrollment Configurations'; Scopes = $script:serviceConfigScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceEnrollmentConfigurations'; Property = 'displayName' }) }
+		@{ Name = 'Autopilot Profiles'; Scopes = $script:serviceConfigScopes; Endpoints = @(@{ Path = 'deviceManagement/windowsAutopilotDeploymentProfiles'; Property = 'displayName' }) }
+		@{ Name = 'Windows Update Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/windowsFeatureUpdateProfiles'; Property = 'displayName' }, @{ Path = 'deviceManagement/windowsQualityUpdateProfiles'; Property = 'displayName' }, @{ Path = 'deviceManagement/windowsDriverUpdateProfiles'; Property = 'displayName' }) }
+	)
+}
+
+function ConvertFrom-IntunerSearchQuery {
+	<#
+	.SYNOPSIS
+	    Splits a global-search query into words and quoted phrases.
+	.DESCRIPTION
+	    Unquoted words and double-quoted phrases become separate required search terms. Matching is case-insensitive; * matches any sequence.
+	.PARAMETER searchTerm
+	    User-entered search query.
+	.EXAMPLE
+	    ConvertFrom-IntunerSearchQuery -SearchTerm 'word1 "word2 phrase"'
+	.EXAMPLE
+	    Get-Help ConvertFrom-IntunerSearchQuery -Full
+	.NOTES
+	    PowerShell 5.1 or newer. Unmatched quote characters are treated as part of a word and ignored for matching.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_regular_expressions
+	#>
+	param([Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$searchTerm)
+
+	$terms = [System.Collections.Generic.List[object]]::new()
+	foreach ($match in [regex]::Matches($searchTerm, '"(?<phrase>[^"]+)"|(?<word>\S+)')) {
+		$isPhrase = $match.Groups['phrase'].Success
+		$text = if ($isPhrase) { $match.Groups['phrase'].Value } else { $match.Groups['word'].Value.Trim('"') }
+		if (-not [string]::IsNullOrWhiteSpace($text)) { $terms.Add([pscustomobject]@{ Text = $text; IsPhrase = $isPhrase }) }
+	}
+	return $terms.ToArray()
+}
+
+function Get-IntunerSearchRank {
+	<#
+	.SYNOPSIS
+	    Scores a result against parsed global-search terms.
+	.DESCRIPTION
+	    Awards 1000 points per matching term, 500 for complete coverage, 100 for a title match versus 20 for metadata only, and bounded occurrence bonuses. Exact and prefix titles receive additional weight. Requires every term unless partial matching is enabled.
+	.PARAMETER name
+	    Primary display name for the result.
+	.PARAMETER searchableText
+	    Combined text fields searched for the result.
+	.PARAMETER queryTerms
+	    Parsed words and quoted phrases from ConvertFrom-IntunerSearchQuery.
+	.PARAMETER allowPartialMatches
+	    Allow a result to match a subset of terms; each additional matching term increases its rank.
+	.EXAMPLE
+	    Get-IntunerSearchRank -Name 'Wi-Fi policy' -SearchableText 'Wi-Fi policy settings' -QueryTerms @((ConvertFrom-IntunerSearchQuery 'Wi-Fi policy'))
+	.EXAMPLE
+	    Get-Help Get-IntunerSearchRank -Full
+	.NOTES
+	    The integer score is intended for ordering within a category, not as a probability.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comparison_operators
+	#>
+	param([Parameter(Mandatory)][AllowEmptyString()][string]$name, [Parameter(Mandatory)][AllowEmptyString()][string]$searchableText, [Parameter(Mandatory)][object[]]$queryTerms, [switch]$allowPartialMatches)
+
+	$rank = 0
+	$matchedTermCount = 0
+	$nameText = [string]$name
+	if ($queryTerms.Count -eq 1 -and $queryTerms[0].Text -eq '*') { return 1 }
+	foreach ($term in $queryTerms) {
+		$text = [string]$term.Text
+		$irPattern = [regex]::Escape($text).Replace('\*', '.*?')
+		$irOptions = [System.Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [System.Text.RegularExpressions.RegexOptions]::Singleline
+		$irTextMatches = [regex]::Matches($searchableText, $irPattern, $irOptions)
+		if ($irTextMatches.Count -eq 0) {
+			if ($allowPartialMatches) { continue }
+			return 0
+		}
+		$matchedTermCount++
+		$rank += 1000
+		$rank += 2 * [Math]::Min(10, $irTextMatches.Count)
+		$irNameMatches = [regex]::Matches($nameText, $irPattern, $irOptions)
+		$nameIndex = if ($irNameMatches.Count -gt 0) { $irNameMatches[0].Index } else { -1 }
+		if ($nameIndex -ge 0) {
+			$rank += 100
+			$rank += 5 * [Math]::Min(10, $irNameMatches.Count)
+			if ($nameIndex -eq 0) { $rank += 25 }
+			if ($nameText.Equals($text, [StringComparison]::OrdinalIgnoreCase)) { $rank += 75 }
+		}
+		else { $rank += 20 }
+	}
+	if ($matchedTermCount -eq 0) { return 0 }
+	if ($matchedTermCount -eq $queryTerms.Count) { $rank += 500 }
+	$queryText = ($queryTerms | ForEach-Object { [string]$_.Text }) -join ' '
+	if ($nameText.Equals($queryText, [StringComparison]::OrdinalIgnoreCase)) { $rank += 500 }
+	elseif ($nameText.StartsWith($queryText, [StringComparison]::OrdinalIgnoreCase)) { $rank += 150 }
+	return $rank
+}
+
+function Format-IntunerCatalogDescription {
+	<#
+	.SYNOPSIS
+	    Cleans and shortens a settings-catalog description.
+	.DESCRIPTION
+	    Removes leading list items and blank lines, collapses repeated whitespace, retains at most the first two sentences, and caps the result at 240 characters.
+	.PARAMETER description
+	    Raw description text returned by the settings catalog.
+	.EXAMPLE
+	    Format-IntunerCatalogDescription -Description "- option one`n- option two`nFirst sentence. Second sentence."
+	.EXAMPLE
+	    Get-Help Format-IntunerCatalogDescription -Full
+	.NOTES
+	    Pure text formatting; does not alter source Graph data.
+	.LINK
+	    https://learn.microsoft.com/graph/api/resources/intune-deviceconfig-devicemanagementconfigurationsettingdefinition?view=graph-rest-beta
+	#>
+	param([AllowNull()][string]$description)
+
+	if ([string]::IsNullOrWhiteSpace($description)) { return '' }
+	$lines = @([regex]::Split($description.Trim(), '\r?\n') | ForEach-Object { $_.Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+	while ($lines.Count -gt 0 -and $lines[0] -match '^(?:[-*]|\u2022|\u25AA|\u25E6|\d+[.)]|[A-Za-z][.)])\s+') {
+		$lines = @($lines | Select-Object -Skip 1)
+	}
+	if ($lines.Count -eq 0) { return '' }
+	$text = (($lines -join ' ') -replace '\s{2,}', ' ').Trim()
+	$sentenceEnds = [regex]::Matches($text, '[.!?](?=\s|$)')
+	if ($sentenceEnds.Count -gt 2) { $text = $text.Substring(0, $sentenceEnds[1].Index + 1) }
+	if ($text.Length -gt 240) {
+		$text = $text.Substring(0, 237)
+		$lastSpace = $text.LastIndexOf(' ')
+		if ($lastSpace -gt 0) { $text = $text.Substring(0, $lastSpace) }
+		$text = $text.TrimEnd() + '...'
+	}
+	return $text.Trim()
+}
+
+function Get-IntunerSearchResults {
+	<#
+	.SYNOPSIS
+	    Searches selected Intune inventories by words and quoted phrases.
+	.DESCRIPTION
+	    Requests IDs and only the searchable display and catalog metadata, batches independent collection pages, and follows every nextLink. All terms must match except for catalog definitions, where matching subsets are ranked by the number and quality of matched terms. A failed category is explicitly incomplete, never shown as zero matches. Matching ignores case and supports * as a wildcard.
+	.PARAMETER categories
+	    Selected category definitions from Get-IntunerSearchCategories.
+	.PARAMETER searchTerm
+	    Non-empty query of required words and double-quoted phrases.
+	.EXAMPLE
+	    Get-IntunerSearchResults -Categories @(Get-IntunerSearchCategories) -SearchTerm '"BitLocker" recovery'
+	.EXAMPLE
+	    Get-Help Get-IntunerSearchResults -Full
+	.NOTES
+	    Caller must check selected permissions before invoking. Batch retries are bounded; incomplete categories remain explicit.
+	.LINK
+	    https://learn.microsoft.com/graph/json-batching
+	#>
+	param([Parameter(Mandatory)][object[]]$categories, [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$searchTerm)
+
+	$queryTerms = @(ConvertFrom-IntunerSearchQuery -SearchTerm $searchTerm)
+	if ($queryTerms.Count -eq 0) { throw 'Enter at least one search word or quoted phrase.' }
+	$results = @($categories | ForEach-Object { [pscustomobject]@{ Category = $_.Name; Matches = [System.Collections.Generic.List[object]]::new(); Errors = [System.Collections.Generic.List[string]]::new(); Seen = @{} } })
+	$pending = [System.Collections.Generic.List[object]]::new()
+	for ($categoryIndex = 0; $categoryIndex -lt $categories.Count; $categoryIndex++) {
+		foreach ($endpoint in $categories[$categoryIndex].Endpoints) {
+			$searchProperties = if ($endpoint.SearchProperties) { @($endpoint.SearchProperties) } else { @($endpoint.Property) }
+			$selectProperties = @('id') + @($searchProperties | Select-Object -Unique)
+			$pending.Add(@{ CategoryIndex = $categoryIndex; Endpoint = $endpoint.Path; Property = $endpoint.Property; SearchProperties = $searchProperties; AllowPartialMatches = [bool]$endpoint.AllowPartialMatches; Url = ('/{0}?$select={1}' -f $endpoint.Path, ($selectProperties -join ',')) })
+		}
+	}
+	foreach ($source in @(Get-IntunerBatchCollections -Collections $pending.ToArray())) {
+			$page = $source.Request
+			$result = $results[$page.CategoryIndex]
+			foreach ($detail in $source.Errors) { $result.Errors.Add(('{0}: {1}' -f $page.Endpoint, $detail)) }
+			foreach ($item in $source.Items) {
+				# The managedAppPolicies base collection also contains MAM configuration policies.
+				if ($page.Endpoint -eq 'deviceAppManagement/managedAppPolicies' -and $item.'@odata.type' -eq '#microsoft.graph.targetedManagedAppConfiguration') { continue }
+				$name = [string]$item.($page.Property)
+				if ([string]::IsNullOrWhiteSpace($name) -and $page.SearchProperties -contains 'name') { $name = [string]$item.name }
+				$searchText = @($page.SearchProperties | ForEach-Object { @($item.($_)) -join ' ' }) -join ' '
+				$itemKey = '{0}/{1}' -f $page.Endpoint, $item.id
+				$rank = Get-IntunerSearchRank -Name $name -SearchableText $searchText -QueryTerms $queryTerms -AllowPartialMatches:$page.AllowPartialMatches
+				if ($rank -gt 0 -and -not $result.Seen.ContainsKey($itemKey)) {
+					$result.Seen[$itemKey] = $true
+					$description = [string]$item.description
+					if ([string]::IsNullOrWhiteSpace($description)) { $description = [string]$item.helpText }
+					if ($page.AllowPartialMatches) { $description = Format-IntunerCatalogDescription -Description $description }
+					$result.Matches.Add([pscustomobject]@{ Rank = $rank; Name = $name; Id = $item.id; Type = $page.Endpoint.Split('/')[-1]; Description = $description })
+				}
+			}
+	}
+	return $results
+}
+
+function Write-IntunerCatalogSearchResults {
+	<#
+	.SYNOPSIS
+	    Displays available catalog settings as full-width result blocks.
+	.DESCRIPTION
+	    Shows rank and name, with endpoint type only when multiple types are present, followed by wrapped description and ID lines. Every matching query term is highlighted in descriptions.
+	.PARAMETER rows
+	    Ranked catalog-setting matches containing name, description, and ID.
+	.PARAMETER queryTerms
+	    Parsed words and quoted phrases to highlight in descriptions.
+	.EXAMPLE
+	    Write-IntunerCatalogSearchResults -Rows $matches -QueryTerms @(ConvertFrom-IntunerSearchQuery 'Defender')
+	.EXAMPLE
+	    Get-Help Write-IntunerCatalogSearchResults -Full
+	.NOTES
+	    Graph configuration-setting definitions do not expose a category property.
+	.LINK
+	    https://learn.microsoft.com/graph/api/overview?view=graph-rest-beta
+	#>
+	param([AllowEmptyCollection()][object[]]$rows = @(), [Parameter(Mandatory)][object[]]$queryTerms)
+
+	if ($rows.Count -eq 0) { Write-Host 'No matching results.' -ForegroundColor White; return }
+	if ($script:irUiActive -and -not $script:irUiRenderingTable) {
+		if ($script:irUiCurrentLine.Count -gt 0) { Write-Host }
+		$script:irUiLineItemIds.Add(('block:{0}' -f $script:irUiLines.Count))
+		$script:irUiLines.Add([pscustomobject]@{ Kind = 'Table'; Writer = 'Write-IntunerCatalogSearchResults'; Parameters = @{ Rows = @($rows); QueryTerms = @($queryTerms) }; CachedWidth = 0; CachedLines = @(); CachedLineItemIds = @() })
+		return
+	}
+	if ($script:irUiRenderingTable) { $script:irUiCurrentItemId = ('{0}:record:0' -f $script:irUiTableRecordPrefix) }
+	$layout = Get-IntunerLayout -Width $Host.UI.RawUI.WindowSize.Width -Height $Host.UI.RawUI.WindowSize.Height
+	$width = if ($script:irUiRenderingTable) { $script:irUiTableWidth } else { [math]::Max(20, $layout.ContentWidth - 2) }
+	$types = @($rows | ForEach-Object { [string]$_.Type } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
+	$showType = $types.Count -gt 1 -and $width -ge 52
+	$nameWidth = [math]::Max(8, $width - 6 - $(if ($showType) { 22 } else { 0 }))
+	$columnFormat = if ($showType) { '{0,-6} {1,-' + $nameWidth + '} {2,-20}' } else { '{0,-6} {1,-' + $nameWidth + '}' }
+	$header = if ($showType) { $columnFormat -f 'Rank', 'Name', 'Type' } else { $columnFormat -f 'Rank', 'Name' }
+	Write-IntunerBold -Text $header.TrimEnd() -ForegroundColor Cyan
+	Write-Host ('-' * $width) -ForegroundColor Cyan
+
+	$writeHighlighted = {
+		param([string]$text)
+		$offset = 0
+		while ($offset -lt $text.Length) {
+			$nextMatch = $null
+			foreach ($term in $queryTerms) {
+				$termText = [string]$term.Text
+				if ([string]::IsNullOrEmpty($termText) -or $termText -match '^\*+$') { continue }
+				$pattern = [regex]::Escape($termText).Replace('\*', '.*?')
+				$match = [regex]::Match($text.Substring($offset), $pattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+				$matchIndex = $offset + $match.Index
+				if ($match.Success -and $match.Length -gt 0 -and ($null -eq $nextMatch -or $matchIndex -lt $nextMatch.Index)) {
+					$nextMatch = [pscustomobject]@{ Index = $matchIndex; Length = $match.Length }
+				}
+			}
+			if ($null -eq $nextMatch) {
+				Write-Host $text.Substring($offset) -ForegroundColor White -NoNewline
+				break
+			}
+			if ($nextMatch.Index -gt $offset) { Write-Host $text.Substring($offset, $nextMatch.Index - $offset) -ForegroundColor White -NoNewline }
+			Write-Host $text.Substring($nextMatch.Index, $nextMatch.Length) -ForegroundColor Green -NoNewline
+			$offset = $nextMatch.Index + $nextMatch.Length
+		}
+	}
+	$writeWrapped = {
+		param([string]$label, [string]$text, [switch]$highlight)
+		$prefix = '  {0}: ' -f $label
+		$continuation = ' ' * $prefix.Length
+		$remaining = [string]$text
+		$firstLine = $true
+		while ($firstLine -or $remaining.Length -gt 0) {
+			$linePrefix = if ($firstLine) { $prefix } else { $continuation }
+			$available = [math]::Max(1, $width - $linePrefix.Length)
+			$take = [math]::Min($available, $remaining.Length)
+			if ($remaining.Length -gt $available) {
+				$spaceIndex = $remaining.LastIndexOf(' ', $available - 1, $available)
+				if ($spaceIndex -gt 0) { $take = $spaceIndex }
+			}
+			Write-Host $linePrefix -NoNewline
+			$lineText = $remaining.Substring(0, $take)
+			if ($highlight) { & $writeHighlighted $lineText }
+			else { Write-Host $lineText -ForegroundColor White -NoNewline }
+			Write-Host
+			$remaining = $remaining.Substring($take).TrimStart()
+			$firstLine = $false
+		}
+	}
+
+	$rowIndex = 0
+	foreach ($row in $rows) {
+		if ($script:irUiRenderingTable) { $script:irUiCurrentItemId = ('{0}:record:{1}' -f $script:irUiTableRecordPrefix, $rowIndex) }
+		$name = [string]$row.Name
+		if ($name.Length -gt $nameWidth) { $name = $name.Substring(0, $nameWidth - 3) + '...' }
+		if ($showType) {
+			$type = [string]$row.Type
+			if ($type.Length -gt 20) { $type = $type.Substring(0, 17) + '...' }
+			Write-Host (($columnFormat -f $row.Rank, $name, $type).TrimEnd()) -ForegroundColor White
+		}
+		else { Write-Host (($columnFormat -f $row.Rank, $name).TrimEnd()) -ForegroundColor White }
+		& $writeWrapped 'Description' ([string]$row.Description) -Highlight
+		& $writeWrapped 'ID' ([string]$row.Id)
+		Write-Host
+		$rowIndex++
+	}
+}
+
+function Show-IntunerGlobalSearch {
+	<#
+	.SYNOPSIS
+	    Runs the main-menu Global-search workflow.
+	.DESCRIPTION
+	    Accepts immediate category shortcuts, 0 for ALL or M for comma-separated numbers, then a query of words and quoted phrases. Checks only selected read scopes, uses the shared spinner, and ranks matches within each category. R retains the scope and term; S starts a new search with fresh inputs. N remains supported.
+	.EXAMPLE
+	    Invoke-IntunerReport -Action { Show-IntunerGlobalSearch }
+	.EXAMPLE
+	    Get-Help Show-IntunerGlobalSearch -Full
+	.NOTES
+	    PowerShell 5.1 or newer. Names only; coverage is the displayed category list, not every Graph resource.
+	.LINK
+	    https://learn.microsoft.com/graph/api/overview?view=graph-rest-beta
+	#>
+	Show-IntunerHeader -View 'Global Search'
+	$categories = @(Get-IntunerSearchCategories | Sort-Object @{ Expression = { [string]$_.Name } })
+	for ($categoryIndex = 0; $categoryIndex -lt $categories.Count; $categoryIndex++) {
+		$irKey = if ($categoryIndex -lt 9) { [string]($categoryIndex + 1) } else { [string][char](65 + $categoryIndex - 9) }
+		Write-IntunerMenuOption -Key $irKey -Text $categories[$categoryIndex].Name
+	}
+	Write-Host
+	Write-IntunerMenuOption -Key '0' -Text 'All listed categories'
+	Write-IntunerMenuOption -Key 'M' -Text 'Multiple categories by number'
+	$irSelectionPrompt = 'Select search categories (press a listed key, 0 for All, M for multiple): '
+	while ($true) {
+		$selection = Read-IntunerMenuSelection -Prompt $irSelectionPrompt -ChoiceCount $categories.Count
+		if ([string]::IsNullOrWhiteSpace($selection) -or $selection -eq 'ESC') { return }
+		if ($selection.Trim() -ieq 'ALL') { $selectedCategories = $categories; break }
+		$selectedNumbers = @($selection.Split(',') | ForEach-Object { $_.Trim() })
+		$invalid = @($selectedNumbers | Where-Object { $_ -notmatch '^\d{1,2}$' -or [int]$_ -lt 1 -or [int]$_ -gt $categories.Count })
+		if ($invalid.Count -eq 0) {
+			$selectedCategories = @($selectedNumbers | ForEach-Object { [int]$_ - 1 } | Sort-Object -Unique | ForEach-Object { $categories[$_] })
+			break
+		}
+		if ($null -ne $script:reportSelections) { $script:reportSelections.Remove($irSelectionPrompt) }
+		Write-Host 'Enter valid category numbers separated by commas, or ALL.' -ForegroundColor Yellow
+	}
+	$requiredScopes = @($selectedCategories | ForEach-Object { $_.Scopes } | Sort-Object -Unique)
+	$scopePath = @($selectedCategories | ForEach-Object { $_.Name }) -join ', '
+	Show-IntunerHeader -View ('Global Search -> {0}' -f $scopePath)
+	if (-not (Test-GraphAccess -RequiredScopes $requiredScopes)) { return }
+	$searchTerm = Read-IntunerInput -Prompt 'Search with words or double-quoted phrases (* = all records): '
+	if ([string]::IsNullOrWhiteSpace($searchTerm) -or $searchTerm -eq 'ESC') { return }
+	$queryTerms = @(ConvertFrom-IntunerSearchQuery -SearchTerm $searchTerm.Trim())
+	if ($queryTerms.Count -eq 0) { Write-Host 'Enter at least one search word or quoted phrase.' -ForegroundColor Yellow; return }
+	$highlightTerm = ($queryTerms | ForEach-Object { [string]$_.Text }) -join ' '
+	try { $results = @(Invoke-WithSpinner -Action { Get-IntunerSearchResults -Categories $selectedCategories -SearchTerm $searchTerm.Trim() }) }
+	catch {
+		Write-Host ('Global-search failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red
+		Wait-IntunerReport -ReturnMenu 'Main Menu' -AllowNextSearch
+		return
+	}
+	Show-IntunerHeader -View ('Global Search -> {0} -> {1}' -f $scopePath, $searchTerm.Trim())
+	Write-IntunerBold -Text ('Results for: {0}' -f $searchTerm.Trim()) -ForegroundColor Cyan
+	Write-Host
+	foreach ($result in $results) {
+		if ($result.Errors.Count -gt 0) {
+			Write-IntunerBold -Text ('{0}: incomplete (results withheld)' -f $result.Category) -ForegroundColor Yellow
+			foreach ($detail in @($result.Errors | Select-Object -Unique)) { Write-Host $detail -ForegroundColor Red }
+		}
+		else {
+			Write-IntunerBold -Text ('{0}: ' -f $result.Category) -ForegroundColor Cyan -NoNewline
+			$irCountColor = if ($result.Matches.Count -gt 0) { 'Green' } else { 'Yellow' }
+			Write-IntunerBold -Text ([string]$result.Matches.Count) -ForegroundColor $irCountColor -NoNewline
+			Write-IntunerBold -Text ' detected' -ForegroundColor Cyan
+			if ($result.Matches.Count -gt 0) {
+				$sortedMatches = @($result.Matches.ToArray() | Sort-Object @{ Expression = { $_.Rank }; Descending = $true }, Name, Type, Id)
+				if ($result.Category -eq 'Available Catalog Settings') { Write-IntunerCatalogSearchResults -Rows $sortedMatches -QueryTerms $queryTerms }
+				else { Write-IntunerTable -Rows $sortedMatches -Property @('Rank', 'Name', 'Type', 'Id') -SearchTerm $highlightTerm -SearchWildcard }
+			}
+		}
+		Write-Host
+	}
+	Wait-IntunerReport -ReturnMenu 'Main Menu' -AllowNextSearch
+}
+
+function Get-IntunerBatchCollections {
+	<#
+	.SYNOPSIS
+	    Loads multiple beta collections in batches of up to 20 requests.
+	.DESCRIPTION
+	    Follows each collection's nextLink, preserving request metadata and collecting source errors separately. Used for assignment inventories and their assignment subcollections; incomplete sources must not be interpreted as empty.
+	.PARAMETER collections
+	    Descriptors with a relative Url and caller metadata. Single=true reads an individual resource instead of a collection.
+	.PARAMETER apiVersion
+	    Shared Graph API version for the requests; defaults to beta.
+	.EXAMPLE
+	    Get-IntunerBatchCollections -Collections @(@{ Url = '/deviceAppManagement/mobileApps?$select=id,displayName' })
+	.EXAMPLE
+	    Get-Help Get-IntunerBatchCollections -Full
+	.NOTES
+	    Caller checks Graph permissions and runs the shared spinner. Throttled requests are retried twice.
+	.LINK
+	    https://learn.microsoft.com/graph/json-batching
+	#>
+	param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$collections, [ValidateSet('beta', 'v1.0')][string]$apiVersion = 'beta')
+	$results = @($collections | ForEach-Object { [pscustomobject]@{ Request = $_; Items = [System.Collections.Generic.List[object]]::new(); Errors = [System.Collections.Generic.List[string]]::new(); Links = @{} } })
+	$pending = [System.Collections.Generic.List[object]]::new()
+	for ($index = 0; $index -lt $collections.Count; $index++) { $pending.Add(@{ Index = $index; Url = $collections[$index].Url; Attempt = 0 }) }
+	while ($pending.Count -gt 0) {
+		$pages = $pending.ToArray(); $pending.Clear()
+		$retryDelay = 0
+		$requests = @(for ($index = 0; $index -lt $pages.Count; $index++) { @{ id = [string]$index; method = 'GET'; url = $pages[$index].Url } })
+		$responseIndex = @{}
+		$requestErrors = @{}
+		for ($offset = 0; $offset -lt $requests.Count; $offset += 20) {
+			$lastIndex = [math]::Min($offset + 19, $requests.Count - 1)
+			$batchRequests = @($requests[$offset..$lastIndex])
+			try {
+				foreach ($response in @(Invoke-GraphBatch -Requests $batchRequests -ApiVersion $apiVersion)) { $responseIndex[[string]$response.id] = $response }
+			}
+			catch {
+				$errorText = '{0} {1}' -f $_.Exception.Message, $_.ErrorDetails.Message
+				$status = $_.Exception.Response.StatusCode
+				$retryStatus = if ($status -eq 429 -or $errorText -match '(?i)\b429\b|TooManyRequests|Too Many Requests') { 429 } elseif ($status -eq 503 -or $errorText -match '(?i)\b503\b|ServiceUnavailable|Service Unavailable') { 503 } else { 0 }
+				if ($retryStatus) {
+					$retryAfter = [string]$_.Exception.Response.Headers.'Retry-After'
+					if (-not $retryAfter -and $errorText -match '(?im)^\s*Retry-After:\s*(\d+)') { $retryAfter = $Matches[1] }
+					foreach ($request in $batchRequests) { $responseIndex[[string]$request.id] = @{ id = $request.id; status = $retryStatus; headers = @{ 'Retry-After' = $retryAfter }; body = @{ error = @{ message = (Get-GraphErrorDetail -ErrorRecord $_) } } } }
+				}
+				else { foreach ($request in $batchRequests) { $requestErrors[[string]$request.id] = Get-GraphErrorDetail -ErrorRecord $_ } }
+			}
+		}
+		for ($index = 0; $index -lt $pages.Count; $index++) {
+			$page = $pages[$index]; $result = $results[$page.Index]; $response = $responseIndex[[string]$index]
+			if ($requestErrors.ContainsKey([string]$index)) { $result.Errors.Add($requestErrors[[string]$index]); continue }
+			if ($null -eq $response -or [int]$response.status -ne 200) {
+				$message = if ($null -eq $response) { 'Missing batch response' } else { 'HTTP {0}: {1}' -f $response.status, $response.body.error.message }
+				if ($null -ne $response -and [int]$response.status -in @(429, 503)) {
+					$retryAfter = [string]$response.headers.'Retry-After'
+					if ($page.Attempt -lt 2) {
+						$delay = 5 * [math]::Pow(2, $page.Attempt)
+						$seconds = 0
+						if ([int]::TryParse($retryAfter, [ref]$seconds)) { $delay = [math]::Max(1, $seconds) }
+						elseif ($retryAfter) {
+							$retryDate = [datetimeoffset]::MinValue
+							if ([datetimeoffset]::TryParse($retryAfter, [ref]$retryDate)) { $delay = [math]::Max(1, [math]::Ceiling(($retryDate - [datetimeoffset]::UtcNow).TotalSeconds)) }
+						}
+						if ($delay -le 60) {
+							$retryDelay = [math]::Max($retryDelay, $delay)
+							$pending.Add(@{ Index = $page.Index; Url = $page.Url; Attempt = $page.Attempt + 1 })
+							continue
+						}
+					}
+					$message += ('; Retry-After: {0}' -f $retryAfter)
+				}
+				$result.Errors.Add($message); continue
+			}
+			if ($result.Request.Single) { $result.Items.Add($response.body) }
+			else {
+				if (-not (Test-IntunerGraphCollectionResponse -Response $response.body)) { $result.Errors.Add('Invalid collection response: missing or invalid value array'); continue }
+				foreach ($item in $response.body.value) { $result.Items.Add($item) }
+			}
+			$nextLink = [string]$response.body.'@odata.nextLink'
+			if ($nextLink) {
+				$prefix = (Get-IntunerGraphEndpoint) + '/' + $apiVersion
+				if (-not $nextLink.StartsWith($prefix + '/', [StringComparison]::OrdinalIgnoreCase) -or $result.Links.ContainsKey($nextLink)) { $result.Errors.Add('Unexpected or repeated paging URL'); continue }
+				$result.Links[$nextLink] = $true
+				$pending.Add(@{ Index = $page.Index; Url = $nextLink.Substring($prefix.Length); Attempt = 0 })
+			}
+		}
+		if ($retryDelay -gt 0) { Start-Sleep -Seconds $retryDelay }
+	}
+	return $results
+}
+
+function Get-IntunerAssignmentRequiredScopes {
+	<#
+	.SYNOPSIS
+	    Determines permissions required for assignment lookup.
+	.DESCRIPTION
+	    Adds the application-only directory permission for application and managed-identity sessions.
+	.PARAMETER additionalScopes
+	    Feature-specific permissions required alongside assignment permissions.
+	.EXAMPLE
+	    Get-IntunerAssignmentRequiredScopes -AdditionalScopes @('DeviceManagementApps.Read.All')
+	.EXAMPLE
+	    Get-Help Get-IntunerAssignmentRequiredScopes -Full
+	.NOTES
+	    Permission checks remain the caller's responsibility; this does not request consent.
+	.LINK
+	    https://learn.microsoft.com/graph/api/user-list-memberof
+	#>
+	param([string[]]$additionalScopes = @())
+	$context = if (Get-Command Get-MgContext -ErrorAction SilentlyContinue) { Get-MgContext -ErrorAction SilentlyContinue }
+	@($script:assignmentLookupScopes + $additionalScopes + $(if (Test-IntunerApplicationAuth -Context $context) { $script:appOnlyAssignmentScopes }) | Sort-Object -Unique)
+}
+
+function Resolve-IntunerAssignmentTargets {
+	<#
+	.SYNOPSIS
+	    Matches Intune assignment targets to device and user contexts.
+	.DESCRIPTION
+	    Handles allDevices, allLicensedUsers, included groups and excluded groups. Exclusions apply within the same device/user context and app intent. Filters, unknown target types, and incomplete group membership are explicitly unresolved; platform and licensing applicability are not inferred.
+	.PARAMETER assignments
+	    Complete assignment collection for one Intune object.
+	.PARAMETER contexts
+	    Device/user contexts with Kind, Label, Groups dictionary, and Complete flag.
+	.PARAMETER requireKnownTarget
+	    Exclude unknown target types and groups whose membership is not established.
+	.EXAMPLE
+	    Resolve-IntunerAssignmentTargets -Assignments @() -Contexts @()
+	.EXAMPLE
+	    Get-Help Resolve-IntunerAssignmentTargets -Full
+	.NOTES
+	    Pure offline helper. Target matches are not proof of deployment or device applicability.
+	.LINK
+	    https://learn.microsoft.com/intune/intune-service/configuration/device-profile-assign
+	#>
+	param([AllowEmptyCollection()][object[]]$assignments = @(), [AllowEmptyCollection()][object[]]$contexts = @(), [switch]$requireKnownTarget)
+	foreach ($assignment in $assignments) {
+		$target = $assignment.target
+		$type = ([string]$target.'@odata.type').TrimStart('#').Split('.')[-1]
+		if ($type -eq 'exclusionGroupAssignmentTarget') { continue }
+		if ($type -notin @('allDevicesAssignmentTarget', 'allLicensedUsersAssignmentTarget', 'groupAssignmentTarget')) {
+			if (-not $requireKnownTarget) { [pscustomobject]@{ Context = 'Unknown'; Intent = $assignment.intent; Target = $type; Evaluation = 'Unresolved target type' } }
+			continue
+		}
+		foreach ($context in $contexts) {
+			$matches = ($type -eq 'allDevicesAssignmentTarget' -and $context.Kind -eq 'Device') -or ($type -eq 'allLicensedUsersAssignmentTarget' -and $context.Kind -eq 'User') -or ($type -eq 'groupAssignmentTarget' -and ($context.Groups.ContainsKey([string]$target.groupId) -or (-not $requireKnownTarget -and -not $context.Complete)))
+			if (-not $matches) { continue }
+			$excluded = @($assignments | Where-Object { ([string]$_.target.'@odata.type').EndsWith('exclusionGroupAssignmentTarget') -and $context.Groups.ContainsKey([string]$_.target.groupId) -and ([string]$_.intent -eq [string]$assignment.intent) })
+			$evaluation = 'Target match; verify platform/licensing'
+			if ($excluded.Count -gt 0) {
+				if (@($excluded | Where-Object { $_.target.deviceAndAppManagementAssignmentFilterId }).Count -gt 0) { $evaluation = 'Exclusion filter unresolved' }
+				else { continue }
+			}
+			if (-not $context.Complete) { $evaluation = 'Group membership/exclusions incomplete' }
+			if ($target.deviceAndAppManagementAssignmentFilterId) { $evaluation += ('; filter {0}: {1} unresolved' -f $target.deviceAndAppManagementAssignmentFilterType, $target.deviceAndAppManagementAssignmentFilterId) }
+			$targetLabel = if ($target.groupId) { [string]$target.groupId } else { $type }
+			[pscustomobject]@{ Context = $context.Label; Intent = $assignment.intent; Target = $targetLabel; Evaluation = $evaluation }
+		}
+	}
+}
+
+function Get-IntunerAssignmentCollectionUri {
+	<#
+	.SYNOPSIS
+	    Builds a supported relative assignment collection URI.
+	.DESCRIPTION
+	    Uses the normal object collection for most Intune inventories. Resolves managedAppPolicies to its concrete protection/configuration collection because the base resource does not expose assignments.
+	.PARAMETER collectionPath
+	    Relative inventory path without API version or leading slash.
+	.PARAMETER item
+	    Graph object with id and, for managedAppPolicies, @odata.type.
+	.EXAMPLE
+	    Get-IntunerAssignmentCollectionUri -CollectionPath 'deviceAppManagement/managedAppPolicies' -Item @{ id = 'policy'; '@odata.type' = '#microsoft.graph.iosManagedAppProtection' }
+	.EXAMPLE
+	    Get-Help Get-IntunerAssignmentCollectionUri -Full
+	.NOTES
+	    Unknown managed-policy types are errors, never silently treated as unassigned.
+	.LINK
+	    https://learn.microsoft.com/graph/api/intune-mam-targetedmanagedapppolicyassignment-list?view=graph-rest-beta
+	#>
+	param([Parameter(Mandatory)][string]$collectionPath, [Parameter(Mandatory)][object]$item)
+	if ($collectionPath -eq 'deviceAppManagement/managedAppPolicies') {
+		$type = ([string]$item.'@odata.type').TrimStart('#').Split('.')[-1]
+		$collections = @{
+			iosManagedAppProtection = 'iosManagedAppProtections'
+			androidManagedAppProtection = 'androidManagedAppProtections'
+			windowsManagedAppProtection = 'windowsManagedAppProtections'
+			windowsInformationProtectionPolicy = 'windowsInformationProtectionPolicies'
+			mdmWindowsInformationProtectionPolicy = 'mdmWindowsInformationProtectionPolicies'
+			targetedManagedAppConfiguration = 'targetedManagedAppConfigurations'
+		}
+		if (-not $collections.ContainsKey($type)) { throw ('Cannot resolve assignment endpoint for app policy type: {0}' -f $type) }
+		$collectionPath = 'deviceAppManagement/' + $collections[$type]
+	}
+	'/{0}/{1}/assignments' -f $collectionPath, [uri]::EscapeDataString([string]$item.id)
+}
+
+function Get-IntunerDeviceAssignments {
+	<#
+	.SYNOPSIS
+	    Collects assignment target matches for a loaded Intune device.
+	.DESCRIPTION
+	    Loads direct device and associated-user group memberships, then batches either all searchable inventories or the selected app/script inventories and their explicit assignment collections. Apps are limited to known platform and target matches. Inaccessible sources are warnings, never proof of no assignments.
+	.PARAMETER device
+	    Managed device with id, azureADDeviceId, operatingSystem, and optional userId.
+	.PARAMETER category
+	    Optional assignment category to load: All, Apps, or Scripts.
+	.EXAMPLE
+	    Get-IntunerDeviceAssignments -Device @{ id = 'MANAGED-ID'; azureADDeviceId = 'ENTRA-DEVICE-ID' }
+	.EXAMPLE
+	    Get-IntunerDeviceAssignments -Device $device -Category Apps
+	.NOTES
+	    Caller checks inventory and directory scopes. Direct memberships avoid incorrectly treating nested groups as supported Intune assignments. This is a targeting snapshot, not the Intune applicability engine.
+	.LINK
+	    https://learn.microsoft.com/graph/api/device-list-memberof
+	#>
+	param([Parameter(Mandatory)][object]$device, [ValidateSet('All', 'Apps', 'Scripts')][string]$category = 'All')
+	$warnings = [System.Collections.Generic.List[string]]::new()
+	$contexts = [System.Collections.Generic.List[object]]::new()
+	$deviceContext = @{ Kind = 'Device'; Label = 'Device'; Groups = @{}; Complete = $false }
+	$contexts.Add($deviceContext)
+	$entraId = [guid]::Empty
+	if ([guid]::TryParse([string]$device.azureADDeviceId, [ref]$entraId) -and $entraId -ne [guid]::Empty) {
+		try {
+			foreach ($group in @(Get-GraphCollection -Uri "https://graph.microsoft.com/v1.0/devices(deviceId='$entraId')/memberOf")) { if ($group.'@odata.type' -eq '#microsoft.graph.group') { $deviceContext.Groups[[string]$group.id] = $true } }
+			$deviceContext.Complete = $true
+		}
+		catch { $warnings.Add(('Device group membership unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_))) }
+	}
+	else { $warnings.Add('No valid Entra device ID; device-group targeting cannot be confirmed.') }
+	$users = @{}
+	try { foreach ($user in @(Get-GraphCollection -Uri ('https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/{0}/users' -f [uri]::EscapeDataString([string]$device.id)))) { $users[[string]$user.id] = $user } }
+	catch { $warnings.Add(('Associated users unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_))) }
+	if ($device.userId -and -not $users.ContainsKey([string]$device.userId)) { $users[[string]$device.userId] = @{ id = $device.userId; userPrincipalName = $device.userPrincipalName } }
+	foreach ($user in $users.Values) {
+		$userContext = @{ Kind = 'User'; Label = $(if ($user.userPrincipalName) { $user.userPrincipalName } else { [string]$user.id }); Groups = @{}; Complete = $false }
+		try {
+			foreach ($group in @(Get-GraphCollection -Uri ('https://graph.microsoft.com/v1.0/users/{0}/memberOf' -f [uri]::EscapeDataString([string]$user.id)))) { if ($group.'@odata.type' -eq '#microsoft.graph.group') { $userContext.Groups[[string]$group.id] = $true } }
+			$userContext.Complete = $true
+		}
+		catch { $warnings.Add(('User group membership unavailable for {0}: {1}' -f $userContext.Label, (Get-GraphErrorDetail -ErrorRecord $_))) }
+		$contexts.Add($userContext)
+	}
+	$inventorySnapshot = if ($category -eq 'All') { $script:irDeviceAssignmentSnapshot } else { $script:irDeviceAssignmentCategorySnapshots[$category] }
+	if ($null -eq $inventorySnapshot -or ([datetime]::UtcNow - $inventorySnapshot.CreatedAtUtc).TotalMinutes -ge 5) {
+		$snapshotWarnings = [System.Collections.Generic.List[string]]::new()
+		$searchCategories = @(Get-IntunerSearchCategories | Where-Object {
+			if ($category -eq 'All') { $_.Name -notin @('Devices', 'Available Catalog Settings') }
+			elseif ($category -eq 'Scripts') { $_.Name -in @('Scripts', 'Remediations') }
+			else { $_.Name -eq $category }
+		})
+		$collections = @(foreach ($searchCategory in $searchCategories) {
+			foreach ($endpoint in $searchCategory.Endpoints) { @{ Category = $searchCategory.Name; Endpoint = $endpoint.Path; Property = $endpoint.Property; Url = ('/{0}?$select=id,{1}' -f $endpoint.Path, $endpoint.Property) } }
+		})
+		$assignmentRequests = [System.Collections.Generic.List[object]]::new()
+		foreach ($inventory in @(Get-IntunerBatchCollections -Collections $collections)) {
+			if ($inventory.Errors.Count) { $snapshotWarnings.Add(('{0} inventory incomplete: {1}' -f $inventory.Request.Endpoint, ($inventory.Errors -join '; '))); continue }
+			foreach ($item in $inventory.Items) {
+				if ($inventory.Request.Endpoint -eq 'deviceAppManagement/managedAppPolicies' -and $item.'@odata.type' -eq '#microsoft.graph.targetedManagedAppConfiguration') { continue }
+				try {
+					$assignmentUri = Get-IntunerAssignmentCollectionUri -CollectionPath $inventory.Request.Endpoint -Item $item
+					$platforms = if ($inventory.Request.Category -eq 'Apps') { @(Get-IntunerAppPlatforms -App $item) } else { @() }
+					$assignmentRequests.Add(@{ Category = $inventory.Request.Category; Name = $item.($inventory.Request.Property); Id = $item.id; Url = $assignmentUri; Platforms = $platforms })
+				}
+				catch { $snapshotWarnings.Add(('Assignments unavailable for {0}: {1}' -f $item.($inventory.Request.Property), $_.Exception.Message)) }
+			}
+		}
+		$inventorySnapshot = [pscustomobject]@{
+			CreatedAtUtc = [datetime]::UtcNow
+			Warnings = @($snapshotWarnings.ToArray())
+			Sources = @(Get-IntunerBatchCollections -Collections $assignmentRequests.ToArray())
+		}
+		$incompleteSources = @($inventorySnapshot.Sources | Where-Object { $_.Errors.Count -gt 0 })
+		if ($inventorySnapshot.Warnings.Count -eq 0 -and $incompleteSources.Count -eq 0) {
+			if ($category -eq 'All') { $script:irDeviceAssignmentSnapshot = $inventorySnapshot }
+			else { $script:irDeviceAssignmentCategorySnapshots[$category] = $inventorySnapshot }
+		}
+		elseif ($category -eq 'All') { $script:irDeviceAssignmentSnapshot = $null }
+		else { $script:irDeviceAssignmentCategorySnapshots.Remove($category) }
+	}
+	foreach ($warning in $inventorySnapshot.Warnings) { $warnings.Add($warning) }
+	$rows = [System.Collections.Generic.List[object]]::new()
+	$devicePlatform = ([string]$device.operatingSystem).Trim()
+	if ($devicePlatform -ieq 'iPadOS') { $devicePlatform = 'iOS' }
+	if ($category -eq 'Apps' -and $devicePlatform -notin @('Windows', 'iOS', 'Android', 'macOS', 'Linux')) {
+		$warnings.Add('Device platform is unavailable or unsupported; app platform matches cannot be determined.')
+	}
+	$unknownPlatformCount = 0
+	$unknownTargetCount = 0
+	foreach ($source in $inventorySnapshot.Sources) {
+		if ($source.Errors.Count) { $warnings.Add(('{0} assignments incomplete: {1}' -f $source.Request.Name, ($source.Errors -join '; '))); continue }
+		$matches = @(Resolve-IntunerAssignmentTargets -Assignments $source.Items.ToArray() -Contexts $contexts.ToArray() -RequireKnownTarget:($category -eq 'Apps'))
+		if ($category -eq 'Apps') {
+			$platforms = @($source.Request.Platforms)
+			if ('Unknown' -in $platforms -and $matches.Count -gt 0) { $unknownPlatformCount++ }
+			if ($devicePlatform -notin @('Windows', 'iOS', 'Android', 'macOS', 'Linux') -or $devicePlatform -notin $platforms) { continue }
+			if (@($source.Items | Where-Object { ([string]$_.target.'@odata.type').TrimStart('#').Split('.')[-1] -notin @('allDevicesAssignmentTarget', 'allLicensedUsersAssignmentTarget', 'groupAssignmentTarget', 'exclusionGroupAssignmentTarget') }).Count -gt 0) { $unknownTargetCount++ }
+		}
+		foreach ($match in $matches) {
+			$rows.Add([pscustomobject]@{ Category = $source.Request.Category; Name = $source.Request.Name; Context = $match.Context; Intent = $match.Intent; Target = $match.Target; Evaluation = $match.Evaluation; Id = $source.Request.Id })
+		}
+	}
+	if ($unknownPlatformCount -gt 0) { $warnings.Add(('{0} targeted app(s) omitted because their platform could not be determined.' -f $unknownPlatformCount)) }
+	if ($unknownTargetCount -gt 0) { $warnings.Add(('{0} platform-matching app(s) have unsupported assignment targets that could not be evaluated.' -f $unknownTargetCount)) }
+	[pscustomobject]@{ Rows = @($rows.ToArray() | Sort-Object Category, Name, Context, Intent, Id, Target, Evaluation -Unique); Warnings = @($warnings.ToArray() | Select-Object -Unique) }
+}
+
+function Show-DeviceAssignments {
+	<#
+	.SYNOPSIS
+	    Appends reported policy states and current assignment target matches.
+	.DESCRIPTION
+	    Runs only after A is pressed in Device Lookup. Checks the inventory/directory scopes, fetches current targets with the shared spinner, and displays them beneath the device record without changing views. Unresolved applicability and source failures remain visible.
+	.PARAMETER device
+	    Loaded managed-device record.
+	.PARAMETER compliancePolicies
+	    Already loaded compliance policy states.
+	.PARAMETER configurationPolicies
+	    Already loaded configuration policy states.
+	.EXAMPLE
+	    Show-DeviceAssignments -Device @{ id = 'MANAGED-ID' }
+	.EXAMPLE
+	    Get-Help Show-DeviceAssignments -Full
+	.NOTES
+	    Intune has no single universal effective-assignment collection. Filters, licensing, platform applicability, and other signed-in users cannot be conclusively evaluated by this inventory snapshot.
+	.LINK
+	    https://learn.microsoft.com/intune/intune-service/configuration/device-profile-assign
+	#>
+	param([Parameter(Mandatory)][object]$device, [object[]]$compliancePolicies = @(), [object[]]$configurationPolicies = @())
+	$requiredScopes = @(Get-IntunerAssignmentRequiredScopes -AdditionalScopes @($script:deviceReportScopes + @(Get-IntunerSearchCategories | Where-Object { $_.Name -ne 'Devices' } | ForEach-Object { $_.Scopes })))
+	if (-not (Test-GraphAccess -RequiredScopes $requiredScopes -NoWaitOnMissingScopes)) { return }
+	try {
+		$data = Invoke-WithSpinner -Action { Get-IntunerDeviceAssignments -Device $device }
+		Write-Host
+		Write-IntunerBold -Text ('Assignments for {0} - {1}' -f $device.deviceName, (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')) -ForegroundColor Cyan
+		Write-IntunerBold -Text 'Device-reported policy states (may reflect earlier assignments)' -ForegroundColor Cyan
+		$states = @(
+			foreach ($policy in $compliancePolicies) { [pscustomobject]@{ Category = 'Compliance'; Name = $policy.displayName; State = $policy.state } }
+			foreach ($policy in $configurationPolicies) { [pscustomobject]@{ Category = 'Configuration'; Name = $policy.displayName; State = $policy.state } }
+		)
+		Write-IntunerTable -Rows $states -Property @('Category', 'Name', 'State')
+		Write-Host
+		Write-IntunerBold -Text ('Current assignment target matches / unresolved: {0}' -f $data.Rows.Count) -ForegroundColor Cyan
+		Write-IntunerTable -Rows $data.Rows -Property @('Category', 'Name', 'Context', 'Intent', 'Target', 'Evaluation')
+		Write-Host 'Target matches are not deployment proof. Verify platform/licensing and unresolved filters in Intune.' -ForegroundColor Yellow
+		Write-Host 'User targets cover associated/primary users only; other device sign-in users cannot be inferred.' -ForegroundColor Yellow
+		Write-IntunerReportWarnings -Warnings $data.Warnings
+	}
+	catch { Write-Host ('Assignment lookup failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
+}
+
+
+
+
+
+
