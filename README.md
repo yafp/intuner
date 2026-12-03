@@ -6,6 +6,10 @@ a consolidated administrative and reporting interface for Microsoft Intune throu
 with a strong focus on EUC/Service Desk usability, least-privilege Graph permissions, 
 and a consistent responsive console UI.
 
+## PREVIEW
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_UI.png)
+
+
 ## VERSION
 0.4.20261203-132427
 
@@ -64,42 +68,3 @@ Contextual actions appear in the sidebar when space permits. The same shortcuts 
 - `Organization.Read.All`
 - `ServiceHealth.Read.All`
 - `User.Read.All`
-
-
-
-
-
-
-
-
-########################################################################################################
-# UNSORTED
-
-## WINDOWS APP UPDATES
-Open **Reports > Application Reports > App updates - Windows only**. Configure explicit mappings in [AppUpdateMappings.psd1](src/AppUpdateMappings.psd1); an entry can map an Intune Win32 app ID, a discovered app name and publisher, or both to a winget package ID. Names and publishers must match the discovered inventory exactly (case-insensitive). For example:
-
-```powershell
-@{
-    Mappings = @(
-        @{
-            WingetId = 'Example.Product'
-            IntuneAppId = '00000000-0000-0000-0000-000000000000'
-            DetectedName = 'Example Product'
-            DetectedPublisher = 'Example Publisher'
-        }
-    )
-}
-```
-
-The report lists Intune Win32 packages and Windows discovered apps, including device names for mapped discoveries. Unmapped items and nonnumeric versions are `Unknown`; version comparisons do not infer approval or compatibility. Device inventory can be delayed or incomplete, particularly for personal devices. Win32 package `displayVersion` uses Graph beta; the MSI product version is used when it is absent.
-
-With at least one mapping, the report downloads the complete signed public winget index and compares it locally; Intune inventory and mapping identifiers are not sent to winget. Windows, network access and the built-in Windows SQLite library are required. No apps or devices are changed.
-
-
-## REPORT CSV EXPORT
-On a report screen with structured rows, press **C** to export its tables and count summaries as UTF-8 CSV files. Files are saved directly in your configured **Downloads** folder (including redirected Downloads folders); multiple tables are written as separate files, and existing files are not overwritten.
-The export result screen shows the saved paths or an error. Press **ENTER** or **ESC** to return to the same report page.
-
-Exports use the already-loaded structured rows, including all pages and configured table columns, not just the visible terminal page. They do not issue new Graph requests. Report-list subviews export their own records. Plain-text output and warnings are not exported; CSV availability does not imply every metric on a screen is included.
-
-Filenames include the report breadcrumb and timestamp; multiple tables receive numbered files, with count summaries stored separately. Treat downloaded reports as tenant data and handle them according to your organization's data policies.
