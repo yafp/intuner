@@ -1,0 +1,528 @@
+﻿
+try {
+	& {
+		Add-Type -AssemblyName System.Net.Http -ErrorAction Stop
+		$irReportBody = '{"Schema":[{"Column":"DeviceId"}],"Values":[["device-1"]],"TotalRowCount":1}'
+		$irDefinition = $functions | Where-Object { $_.Name -eq 'Get-IntunerReportRows' }
+		Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
+		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) return $Uri }
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $Body, $ContentType, $OutputType, $ErrorAction)
+			if ($OutputType -ne 'HttpResponseMessage') { throw 'Report requests must bypass automatic binary-file handling.' }
+			$irResponse = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::OK)
+			$irResponse.Content = [System.Net.Http.StringContent]::new($irReportBody, [System.Text.Encoding]::UTF8, 'application/octet-stream')
+			return $irResponse
+		}
+		$irRows = @(Get-IntunerReportRows -Action 'mockReport' -Name 'mockDataset' -Select @('DeviceId'))
+		if ($irRows.Count -ne 1 -or $irRows[0].DeviceId -ne 'device-1') { throw 'Octet-stream report JSON was not parsed.' }
+		$probe = @{ Calls = 0; Delays = [collections.generic.list[int]]::new(); Failure = '429' }
+		function Start-Sleep { param($Seconds) $probe.Delays.Add([int]$Seconds) }
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $Body, $ContentType, $OutputType, $ErrorAction)
+			$probe.Calls++
+			if ($probe.Failure -eq '403' -or $probe.Calls -eq 1) { throw ('HTTP {0}' -f $probe.Failure) }
+			return @{ Schema = @(@{ Column = 'DeviceId' }); Values = @(@('device-1')); TotalRowCount = 1 }
+		}
+		$irRows = @(Get-IntunerReportRows -Action 'mockReport' -Name 'mockDataset' -Select @('DeviceId'))
+		if ($irRows.Count -ne 1 -or $probe.Calls -ne 2 -or ($probe.Delays -join ',') -ne '5') { throw 'Read-only report requests must retry transient failures.' }
+		$probe.Calls = 0; $probe.Delays.Clear(); $probe.Failure = '403'; $failed = $false
+		try { [void](Get-IntunerReportRows -Action 'mockReport' -Name 'mockDataset' -Select @('DeviceId')) } catch { $failed = $true }
+		if (-not $failed -or $probe.Calls -ne 1 -or $probe.Delays.Count) { throw 'Permanent report request failures must not be retried.' }
+	}
+}
+catch { $failures.Add(('Raw report response core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerGraphEndpoint', 'Resolve-IntunerGraphUri', 'Get-GraphCollection', 'Invoke-GraphBatch', 'Get-IntunerBatchCollections')) {
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
+		}
+		$irProbe = @{ Environment = 'USGov'; Requests = [collections.generic.list[string]]::new(); BadNext = $false }
+		function Get-MgContext { param($ErrorAction) return @{ Environment = $irProbe.Environment } }
+		function Get-MgEnvironment {
+			param($Name, $ErrorAction)
+			return @{ GraphEndpoint = $(switch ($Name) { 'USGov' { 'https://graph.microsoft.us' } 'China' { 'https://microsoftgraph.chinacloudapi.cn' } default { 'https://graph.microsoft.com' } }) }
+		}
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $Body, $ContentType, $ErrorAction)
+			$irProbe.Requests.Add([string]$Uri)
+			if ($Method -eq 'POST') { return @{ responses = @(@{ id = '1'; status = 200 }) } }
+			if ($Uri -match 'page=2') { return @{ value = @('second') } }
+			$next = if ($irProbe.BadNext) { 'https://graph.microsoft.com/v1.0/users?page=2' } else { 'https://graph.microsoft.us/v1.0/users?page=2' }
+			return @{ value = @('first'); '@odata.nextLink' = $next }
+		}
+		if ((@(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/users') -join ',') -ne 'first,second' -or ($irProbe.Requests -join ',') -ne 'https://graph.microsoft.us/v1.0/users,https://graph.microsoft.us/v1.0/users?page=2') { throw 'Collection and pagination must use the active cloud.' }
+		[void](Invoke-GraphBatch -Requests @(@{ id = '1'; method = 'GET'; url = '/users' }))
+		if ($irProbe.Requests[-1] -ne 'https://graph.microsoft.us/v1.0/$batch') { throw 'Batch requests must use the active cloud.' }
+		$irProbe.Requests.Clear(); $irProbe.BadNext = $true
+		try { [void](Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/users'); throw 'Expected paging origin rejection.' }
+		catch { if ($_.Exception.Message -notmatch 'active cloud endpoint') { throw } }
+		if ($irProbe.Requests.Count -ne 1) { throw 'An unexpected paging origin must not be requested.' }
+		function Invoke-GraphBatch {
+			param($Requests, $ApiVersion)
+			foreach ($request in $Requests) {
+				if ($request.url -eq '/first') { @{ id = $request.id; status = 200; body = @{ value = @('first'); '@odata.nextLink' = 'https://graph.microsoft.us/beta/next' } } }
+				else { @{ id = $request.id; status = 200; body = @{ value = @('second') } } }
+			}
+		}
+		$irBatch = @(Get-IntunerBatchCollections -Collections @(@{ Url = '/first' }))
+		if (($irBatch[0].Items -join ',') -ne 'first,second' -or $irBatch[0].Errors.Count) { throw 'Batch pagination must accept next links from the active cloud.' }
+		$irProbe.Environment = 'Global'
+		if ((Resolve-IntunerGraphUri -Uri 'https://graph.microsoft.com/v1.0/users' -AllowGlobalTemplate) -ne 'https://graph.microsoft.com/v1.0/users') { throw 'Global cloud routing must remain unchanged.' }
+		$irProbe.Environment = 'China'
+		if ((Resolve-IntunerGraphUri -Uri 'https://graph.microsoft.com/v1.0/users' -AllowGlobalTemplate) -ne 'https://microsoftgraph.chinacloudapi.cn/v1.0/users') { throw 'China cloud routing must use the SDK environment.' }
+		try { [void](Resolve-IntunerGraphUri -Uri 'https://microsoftgraph.chinacloudapi.cn@invalid.example/v1.0/users'); throw 'Expected invalid origin rejection.' }
+		catch { if ($_.Exception.Message -notmatch 'active cloud endpoint') { throw } }
+		$irProbe.Environment = ''
+		try { [void](Get-IntunerGraphEndpoint); throw 'Expected missing environment failure.' }
+		catch { if ($_.Exception.Message -notmatch 'environment is unavailable') { throw } }
+	}
+}
+catch { $failures.Add(('Graph cloud routing core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($name in @('Test-IntunerGraphCollectionResponse', 'Get-GraphCollection')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $definition.Name) -Value ($definition.Body.GetScriptBlock())
+		}
+		$probe = @{ Mode = 'Throttle'; Calls = 0; Delays = [collections.generic.list[int]]::new() }
+		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) $Uri }
+		function Start-Sleep { param($Seconds) $probe.Delays.Add([int]$Seconds) }
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $ErrorAction)
+			$probe.Calls++
+			if ($probe.Mode -eq 'Forbidden') { throw 'HTTP 403' }
+			if ($probe.Mode -eq 'Repeated') { return @{ value = @('first'); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/first' } }
+			if ($Uri -like '*first') { return @{ value = @('first'); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/next' } }
+			if ($probe.Mode -eq 'Invalid') { return @{ value = $null } }
+			if ($probe.Calls -eq 2) { throw "HTTP 429`nRetry-After: 3" }
+			return @{ value = @('second') }
+		}
+		$items = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/first')
+		if (($items -join ',') -ne 'first,second' -or $probe.Calls -ne 3 -or ($probe.Delays -join ',') -ne '3') { throw 'Collection pagination must retry a throttled page using Retry-After.' }
+		foreach ($mode in @('Forbidden', 'Repeated', 'Invalid')) {
+			$probe.Mode = $mode; $probe.Calls = 0; $probe.Delays.Clear()
+			$items = @(); $failed = $false
+			try { $items = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/first') } catch { $failed = $true }
+			if (-not $failed -or $items.Count -ne 0 -or $probe.Delays.Count -ne 0 -or ($mode -eq 'Forbidden' -and $probe.Calls -ne 1)) { throw ('{0} must fail without retries or partial collection output.' -f $mode) }
+		}
+	}
+}
+catch { $failures.Add(('Graph collection pagination and retry core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($irName in @('Get-IntunerLayout', 'Format-EndpointAnalyticsScore', 'Write-EndpointAnalyticsScore', 'Write-IntunerPrompt')) {
+			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
+		}
+		$irLines = [collections.generic.list[object]]::new()
+		function Write-Host { param($Object, $ForegroundColor, [switch]$NoNewline) $irLines.Add(@{ Text = [string]$Object; Color = [string]$ForegroundColor }) }
+		function Write-IntunerBold { param($Text, $ForegroundColor, [switch]$NoNewline) $irLines.Add(@{ Text = [string]$Text; Color = [string]$ForegroundColor }) }
+		Write-EndpointAnalyticsScore -Label 'Battery health' -Score 25.5
+		if ($irLines.Count -ne 2 -or $irLines[0].Color -ne 'White' -or $irLines[0].Text -notmatch 'Battery health' -or $irLines[1].Color -ne 'Red' -or $irLines[1].Text -match 'Battery health') { throw 'Endpoint Analytics must color only the score value.' }
+		$irLines.Clear()
+		Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER or ESC to return.'
+		if ($irLines.Count -eq 0 -or $irLines[0].Text -ne '') { throw 'Navigation tips must start after a blank line.' }
+	}
+}
+catch { $failures.Add(('Shared UI formatting core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($irName in @('Test-GraphAccess', 'Test-IntunerApplicationAuth', 'Get-IntunerAssignmentRequiredScopes')) {
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
+		}
+		$script:assignmentLookupScopes = @('User.Read.All', 'Device.Read.All')
+		$script:appOnlyAssignmentScopes = @('Directory.Read.All')
+		$irProbe = @{ Context = @{ TenantId = 'tenant-a'; ClientId = 'client'; AuthType = 'Delegated'; Account = 'user-a'; Environment = 'Global'; Scopes = @('User.Read.All', 'Device.Read.All') } }
+		function Get-MgContext { return $irProbe.Context }
+		function Invoke-MgGraphRequest { throw 'Unexpected Graph request' }
+		$irAccessMessages = [System.Collections.Generic.List[string]]::new()
+		$irAcknowledgements = [System.Collections.Generic.List[string]]::new()
+		function Write-Host { param($Object, $ForegroundColor) $irAccessMessages.Add([string]$Object) }
+		function Read-IntunerInput { param($Prompt) $irAcknowledgements.Add([string]$Prompt); return '' }
+		$script:irGraphCacheIdentity = $null
+		if (-not (Test-GraphAccess -RequiredScopes @('User.Read.All') -NoWaitOnMissingScopes)) { throw 'Delegated access should succeed.' }
+		$script:irLookupInventoryCache['users'] = 'cached'
+		$script:irLookupSummaryCache['users'] = 'cached'
+		$script:irSearchInventoryCache['apps'] = 'cached'
+		$script:irDeviceAssignmentSnapshot = 'cached'
+		$script:irDeviceAssignmentCategorySnapshots['Apps'] = 'cached'
+		$script:irDeviceMembershipCache = 'cached'
+		$script:irDeviceAppStateCache = 'cached'
+		[void](Test-GraphAccess -RequiredScopes @('User.Read.All') -NoWaitOnMissingScopes)
+		if ($script:irLookupInventoryCache['users'] -ne 'cached' -or $script:irSearchInventoryCache['apps'] -ne 'cached') { throw 'The same Graph identity must retain caches.' }
+		foreach ($field in @('Account', 'TenantId', 'ClientId', 'Environment', 'Scopes', 'AuthType')) {
+			$irProbe.Context[$field] = switch ($field) { 'Scopes' { @('User.Read.All', 'Device.Read.All', 'new-scope') } 'AuthType' { 'AppOnly' } default { 'changed-' + $field } }
+			[void](Test-GraphAccess -RequiredScopes @('User.Read.All') -NoWaitOnMissingScopes)
+			if ($script:irLookupInventoryCache.Count -or $script:irLookupSummaryCache.Count -or $script:irSearchInventoryCache.Count -or $script:irDeviceAssignmentSnapshot -or $script:irDeviceAssignmentCategorySnapshots.Count -or $script:irDeviceMembershipCache -or $script:irDeviceAppStateCache) { throw ('Changing {0} must clear all session caches.' -f $field) }
+			$script:irLookupInventoryCache['users'] = 'cached'
+			$script:irLookupSummaryCache['users'] = 'cached'
+			$script:irSearchInventoryCache['apps'] = 'cached'
+			$script:irDeviceAssignmentSnapshot = 'cached'
+			$script:irDeviceAssignmentCategorySnapshots['Apps'] = 'cached'
+			$script:irDeviceMembershipCache = 'cached'
+			$script:irDeviceAppStateCache = 'cached'
+		}
+		$irProbe.Context.Scopes = @('User.Read.All', 'Device.Read.All', 'DeviceManagementApps.Read.All')
+		$irAppScopes = @(Get-IntunerAssignmentRequiredScopes -AdditionalScopes @('DeviceManagementApps.Read.All'))
+		if ('Directory.Read.All' -notin $irAppScopes -or (Test-GraphAccess -RequiredScopes $irAppScopes -NoWaitOnMissingScopes)) { throw 'App-only assignment lookup must fail before Graph access when Directory.Read.All is missing.' }
+		$irProbe.Context.Scopes += 'Directory.Read.All'
+		if (-not (Test-GraphAccess -RequiredScopes $irAppScopes -NoWaitOnMissingScopes)) { throw 'App-only assignment lookup should accept its complete permissions.' }
+		foreach ($irAuthType in @('ManagedIdentity', 'EnvironmentVariable', 'UserProvidedAccessToken')) {
+			$irProbe.Context.AuthType = $irAuthType
+			$irProbe.Context.Account = ''
+			if ('Directory.Read.All' -notin @(Get-IntunerAssignmentRequiredScopes -AdditionalScopes @())) { throw ('{0} must require application directory permission.' -f $irAuthType) }
+		}
+		[void](Test-GraphAccess -RequiredScopes @('User.Read.All') -NoWaitOnMissingScopes)
+		$script:irLookupInventoryCache['users'] = 'cached'
+		[void](Test-GraphAccess -RequiredScopes @('User.Read.All') -NoWaitOnMissingScopes)
+		if ($script:irLookupInventoryCache.Count) { throw 'Supplied tokens without an identifiable account must not reuse cached data.' }
+		$irProbe.Context.AuthType = 'Delegated'
+		$irProbe.Context.Account = 'user'
+		if ('Directory.Read.All' -in @(Get-IntunerAssignmentRequiredScopes -AdditionalScopes @())) { throw 'Delegated assignment lookup must not require Directory.Read.All.' }
+		$irProbe.Context.TenantId = ''
+		[void](Test-GraphAccess -RequiredScopes @('User.Read.All') -NoWaitOnMissingScopes)
+		$script:irLookupInventoryCache['users'] = 'cached'
+		[void](Test-GraphAccess -RequiredScopes @('User.Read.All') -NoWaitOnMissingScopes)
+		if ($script:irLookupInventoryCache.Count) { throw 'An incomplete session identity must not reuse cached data.' }
+		$irProbe.Context.TenantId = 'tenant-a'
+		$irProbe.Context.Scopes = @('User.Read.All')
+		$irAccessMessages.Clear()
+		$irAcknowledgements.Clear()
+		if (Test-GraphAccess -RequiredScopes @('User.Read.All', 'Device.Read.All', 'Group.Read.All')) { throw 'Missing permissions must block access.' }
+		$irText = $irAccessMessages -join ' '
+		if ($irText -notmatch 'Device\.Read\.All' -or $irText -notmatch 'Group\.Read\.All' -or $irText -match 'User\.Read\.All' -or $irText -notmatch 'About Intuner' -or $irText -notmatch 'all missing listed' -or $irText -notmatch 'R to reconnect' -or $irAcknowledgements.Count -ne 1) { throw 'Delegated missing-scope feedback must identify only missing scopes and explain the explicit About workflow.' }
+		$irProbe.Context.AuthType = 'AppOnly'
+		$irAccessMessages.Clear()
+		if (Test-GraphAccess -RequiredScopes @('Device.Read.All')) { throw 'Missing application permissions must block access.' }
+		$irText = $irAccessMessages -join ' '
+		if ($irText -notmatch 'application permissions' -or $irText -notmatch 'administrator' -or $irText -match 'About Intuner') { throw 'Application permission feedback must direct the user to an administrator, not delegated consent.' }
+		$irProbe.Context.AuthType = 'UserProvidedAccessToken'
+		$irAccessMessages.Clear()
+		if (Test-GraphAccess -RequiredScopes @('Device.Read.All')) { throw 'Missing token permissions must block access.' }
+		if (($irAccessMessages -join ' ') -notmatch 'new token') { throw 'Supplied-token feedback must explain that a new token is needed.' }
+		$irAccessMessages.Clear()
+		$irAcknowledgements.Clear()
+		if (Test-GraphAccess -RequiredScopes @('Device.Read.All') -NoWaitOnMissingScopes) { throw 'Background permission checks must still block access.' }
+		if (($irAccessMessages -join ' ') -notmatch 'Device\.Read\.All' -or $irAcknowledgements.Count -ne 0) { throw 'Background missing-scope checks must report the scope without waiting.' }
+	}
+}
+catch { $failures.Add(('Graph session cache and assignment permissions core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-GraphCollection', 'Get-IntunerLookupInventory', 'Find-IntunerLookupMatches')) {
+			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
+		}
+		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) return $Uri }
+		$script:irLookupInventoryCache = @{}
+		$irTest = @{ FailPage = $false; Uris = [collections.generic.list[string]]::new() }
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $ErrorAction)
+			$irTest.Uris.Add($Uri)
+			if ($Uri -match 'skiptoken=next') {
+				if ($irTest.FailPage) { throw 'Mock next-page failure' }
+				if ($Uri -match '/users') { return @{ value = @(@{ id = '2'; displayName = 'Florian Other'; userPrincipalName = 'other@contoso.com' }, @{ id = '3'; displayName = 'Literal'; mailNickname = "o'brien[*]" }, @{ id = '4'; displayName = 'Unrelated'; mail = 'middle@example.com' }) } }
+				return @{ value = @(@{ id = '2'; deviceName = 'CHAR_HOSTNAME-02' }, @{ id = '3'; deviceName = "o'brien[*]" }) }
+			}
+			if ($Uri -match '/users') { return @{ value = @(@{ id = '1'; displayName = 'Florian Test'; userPrincipalName = 'florian@contoso.com'; mail = 'florian@contoso.com'; mailNickname = 'florian' }); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/users?$skiptoken=next' } }
+			if ($Uri -notmatch '/deviceManagement/managedDevices') { throw 'Device search must query only Intune-managed devices.' }
+			return @{ value = @(@{ id = '1'; deviceName = 'CHAR_HOSTNAME-01' }); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/deviceManagement/managedDevices?$skiptoken=next' }
+		}
+		foreach ($irCollection in @('users', 'devices')) {
+			$irSelect = if ($irCollection -eq 'users') { 'id,displayName,userPrincipalName,mail,mailNickname' } else { 'id,deviceName' }
+			$irTerm = if ($irCollection -eq 'users') { ' LORIAN ' } else { ' HAR_HOSTNAME ' }
+			$irMatches = @(Find-IntunerLookupMatches -Collection $irCollection -SearchTerm $irTerm -Select $irSelect)
+			if (($irMatches.id -join ',') -ne '1,2') { throw 'Substring, case, pagination or duplicate suppression failed.' }
+			$irRequestCountAfterFirstSearch = $irTest.Uris.Count
+			foreach ($irLiteral in @("o'brien", '[*]')) {
+				if (@(Find-IntunerLookupMatches -Collection $irCollection -SearchTerm $irLiteral -Select $irSelect).Count -ne 1) { throw 'Literal punctuation search failed.' }
+			}
+			if ($irCollection -eq 'devices') {
+				$irWildcard = @(Find-IntunerLookupMatches -Collection devices -SearchTerm 'CHAR*02' -Select $irSelect)
+				$irAllDevices = @(Find-IntunerLookupMatches -Collection devices -SearchTerm '*' -Select $irSelect)
+				if ($irWildcard.Count -ne 1 -or $irWildcard[0].id -ne '2' -or $irAllDevices.Count -ne 3) { throw 'Device * wildcards must match ordered substrings and * must include every managed device.' }
+			}
+			if ($irTest.Uris.Count -ne $irRequestCountAfterFirstSearch) { throw 'Repeated substring searches must reuse the short-lived inventory snapshot.' }
+			if (@(Find-IntunerLookupMatches -Collection $irCollection -SearchTerm 'nomatch' -Select $irSelect).Count -ne 0) { throw 'No-match search failed.' }
+		}
+		if (@(Find-IntunerLookupMatches -Collection users -SearchTerm 'DDLE@' -Select 'id,displayName,userPrincipalName,mail,mailNickname').Count -ne 1) { throw 'Email substring search failed.' }
+		$irTest.Uris.Clear()
+		if (@(Find-IntunerLookupMatches -Collection users -SearchTerm '  ' -Select 'id,displayName').Count -ne 0 -or $irTest.Uris.Count -ne 0) { throw 'Blank query fetched inventory.' }
+		$script:irLookupInventoryCache.Remove('users')
+		$irTest.FailPage = $true
+		$irPartial = @(); $irFailed = $false
+		try { $irPartial = @(Find-IntunerLookupMatches -Collection users -SearchTerm 'lorian' -Select 'id,displayName') } catch { $irFailed = $true }
+		if (-not $irFailed -or $irPartial.Count -ne 0) { throw 'Failed pagination yielded partial matches.' }
+		if ($functionBodies['Invoke-UserLookup'] -notmatch 'Find-IntunerLookupMatches -Collection users -SearchTerm \$identity' -or
+			$functionBodies['Invoke-UserLookup'] -match 'startswith\(' -or
+			$functionBodies['Invoke-DeviceLookup'] -notmatch 'Find-IntunerLookupMatches -Collection devices -SearchTerm \$deviceName' -or
+			$functionBodies['Find-IntunerLookupMatches'] -match 'deviceName eq') { throw 'Inventory searches must retain substring matching rather than an exact Graph filter.' }
+		if ($functionBodies['Invoke-UserLookup'] -notmatch 'if \(\$users.Count -gt 1\)' -or $functionBodies['Invoke-UserLookup'] -notmatch 'Write-IntunerSearchMatch') { throw 'User substring matches must retain explicit multiple-result selection.' }
+		if ($functionBodies['Show-DeviceLookupMenu'] -notmatch '\* = wildcard' -or
+			$functionBodies['Get-IntunerUserDevices'] -notmatch 'serialNumber' -or
+			$functionBodies['Get-IntunerUserDevices'] -notmatch 'Serial = \$device\.serialNumber' -or
+			$functionBodies['Invoke-UserLookup'] -notmatch "'Name', 'Serial'") { throw 'Device Lookup must explain * wildcards and user device results must include serial numbers.' }
+	}
+}
+catch { $failures.Add(('Substring lookup core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($irName in @('Get-IntunerSearchCategories', 'Get-IntunerDeviceAssignments', 'Get-IntunerAppPlatforms')) {
+			$irDefinition = $functions | Where-Object { $_.Name -eq $irName } | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
+		}
+		$script:deviceReportScopes = @('DeviceManagementManagedDevices.Read.All')
+		$script:scriptReportScopes = @('DeviceManagementScripts.Read.All')
+		$script:policyReportScopes = @('DeviceManagementConfiguration.Read.All')
+		$script:appReportScopes = @('DeviceManagementApps.Read.All')
+		$script:serviceConfigScopes = @('DeviceManagementServiceConfig.Read.All')
+		$script:irDeviceAssignmentSnapshot = $null
+		$script:irDeviceAssignmentCategorySnapshots = @{}
+		$script:irGraphCacheIdentity = 'test-identity'
+		$script:irDeviceMembershipCache = $null
+		$irAssignmentTest = @{ Urls = [collections.generic.list[string]]::new(); Failure = '' }
+		function Get-GraphCollection { param($Uri) return @() }
+		function Get-IntunerBatchCollections {
+			param($Collections)
+			foreach ($request in $Collections) {
+				$irAssignmentTest.Urls.Add([string]$request.Url)
+				$items = [collections.generic.list[object]]::new()
+				if ($request.Endpoint) {
+					$itemId = ([string]$request.Endpoint -replace '/', '-') + '-item'
+					$items.Add([pscustomobject]@{ id = $itemId; displayName = 'Mock item'; name = 'Mock item'; '@odata.type' = '#microsoft.graph.win32LobApp' })
+				}
+				$errors = [collections.generic.list[string]]::new()
+				if (($irAssignmentTest.Failure -eq 'inventory' -and $request.Endpoint) -or ($irAssignmentTest.Failure -eq 'assignments' -and -not $request.Endpoint)) { $errors.Add('HTTP 429') }
+				[pscustomobject]@{ Request = $request; Items = $items; Errors = $errors }
+			}
+		}
+		function Get-IntunerAssignmentCollectionUri { param($CollectionPath, $Item) return ('/{0}/{1}/assignments' -f $CollectionPath, $Item.id) }
+		function Resolve-IntunerAssignmentTargets { param($Assignments, $Contexts, [switch]$RequireKnownTarget) return @() }
+		$irDevice = @{ id = 'managed-device'; azureADDeviceId = ''; userId = ''; operatingSystem = 'Windows' }
+		[void](Get-IntunerDeviceAssignments -Device $irDevice -Category Apps)
+		if ($irAssignmentTest.Urls.Count -ne 2 -or @($irAssignmentTest.Urls | Where-Object { $_ -notmatch 'deviceAppManagement/mobileApps' }).Count -gt 0) { throw 'Apps action must load only mobile-app inventory and its assignments.' }
+		$irAssignmentTest.Urls.Clear()
+		[void](Get-IntunerDeviceAssignments -Device $irDevice -Category Scripts)
+		if ($irAssignmentTest.Urls.Count -ne 6 -or @($irAssignmentTest.Urls | Where-Object { $_ -notmatch 'deviceManagement/(deviceManagementScripts|deviceShellScripts|deviceHealthScripts)' }).Count -gt 0) { throw 'Scripts action must load only script and remediation inventories and their assignments.' }
+		foreach ($irFailure in @('inventory', 'assignments')) {
+			$script:irDeviceAssignmentCategorySnapshots = @{}
+			$irAssignmentTest.Failure = $irFailure
+			[void](Get-IntunerDeviceAssignments -Device $irDevice -Category Apps)
+			if ($script:irDeviceAssignmentCategorySnapshots.ContainsKey('Apps:windows')) { throw 'Incomplete snapshots must not be cached.' }
+			$irAssignmentTest.Urls.Clear()
+			$irAssignmentTest.Failure = ''
+			[void](Get-IntunerDeviceAssignments -Device $irDevice -Category Apps)
+			if ($irAssignmentTest.Urls.Count -ne 2 -or -not $script:irDeviceAssignmentCategorySnapshots.ContainsKey('Apps:windows')) { throw 'A later lookup must retry incomplete sources and cache the complete result.' }
+		}
+	}
+}
+catch { $failures.Add(('Device assignment category core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($irName in @('Get-IntunerSearchCategories', 'Get-IntunerDeviceAssignments', 'Get-IntunerAppPlatforms', 'Resolve-IntunerAssignmentTargets', 'Get-IntunerAssignmentCollectionUri')) {
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
+		}
+		$script:irDeviceAssignmentCategorySnapshots = @{}
+		$script:irGraphCacheIdentity = 'test-identity'
+		$script:irDeviceMembershipCache = $null
+		$irProbe = @{ FailMembership = $false; BatchCount = 0; MembershipBatches = 0; AssignmentIds = [collections.generic.list[string]]::new() }
+		function Get-GraphCollection {
+			param($Uri)
+			if ($Uri -match '/managedDevices/.*/users$') { return @(@{ id = 'user'; userPrincipalName = 'user@example.test' }) }
+			return @()
+		}
+		function Get-GraphErrorDetail { param($ErrorRecord) return $ErrorRecord.Exception.Message }
+		function Get-IntunerBatchCollections {
+			param($Collections, $ApiVersion)
+			if ($ApiVersion -eq 'v1.0') { $irProbe.MembershipBatches++ } else { $irProbe.BatchCount++ }
+			foreach ($request in $Collections) {
+				$items = [collections.generic.list[object]]::new()
+				$errors = [collections.generic.list[string]]::new()
+				if ($request.Context) {
+					if ($request.Context.Kind -eq 'Device' -and $irProbe.FailMembership) { $errors.Add('Device membership unavailable') }
+					else {
+						$groupId = if ($request.Context.Kind -eq 'Device') { 'device-group' } else { 'user-group' }
+						$items.Add(@{ id = $groupId; '@odata.type' = '#microsoft.graph.group' })
+					}
+				}
+				elseif ($request.Endpoint) {
+					foreach ($app in @(
+						@{ id = 'windows'; displayName = 'Windows'; '@odata.type' = '#microsoft.graph.win32LobApp' },
+						@{ id = 'ios'; displayName = 'iOS'; '@odata.type' = '#microsoft.graph.iosStoreApp' },
+						@{ id = 'web'; displayName = 'Web'; '@odata.type' = '#microsoft.graph.webApp' },
+						@{ id = 'other'; displayName = 'Unlinked'; '@odata.type' = '#microsoft.graph.win32LobApp' },
+						@{ id = 'user'; displayName = 'User group'; '@odata.type' = '#microsoft.graph.win32LobApp' },
+						@{ id = 'excluded'; displayName = 'Excluded'; '@odata.type' = '#microsoft.graph.win32LobApp' },
+						@{ id = 'unresolved'; displayName = 'Unsupported target'; '@odata.type' = '#microsoft.graph.win32LobApp' },
+						@{ id = 'unknown'; displayName = 'Unknown'; '@odata.type' = '#microsoft.graph.newAppType' }
+					)) { $items.Add($app) }
+				}
+				else {
+					$irProbe.AssignmentIds.Add([string]$request.Id)
+					$target = switch ($request.Id) {
+						'windows' { @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'device-group' } }
+						'ios' { @{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget' } }
+						'web' { @{ '@odata.type' = '#microsoft.graph.allLicensedUsersAssignmentTarget' } }
+						'other' { @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'other-group' } }
+						'user' { @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'user-group' } }
+						'excluded' { @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'device-group' } }
+						'unresolved' { @{ '@odata.type' = '#microsoft.graph.futureAssignmentTarget' } }
+						'unknown' { @{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget' } }
+					}
+					$items.Add(@{ intent = 'required'; target = $target })
+					if ($request.Id -eq 'excluded') { $items.Add(@{ intent = 'required'; target = @{ '@odata.type' = '#microsoft.graph.exclusionGroupAssignmentTarget'; groupId = 'device-group' } }) }
+				}
+				[pscustomobject]@{ Request = $request; Items = $items; Errors = $errors }
+			}
+		}
+		$device = @{ id = 'device'; azureADDeviceId = '11111111-1111-1111-1111-111111111111'; operatingSystem = 'Windows' }
+		$windows = Get-IntunerDeviceAssignments -Device $device -Category Apps
+		if ((@($windows.Rows | ForEach-Object Id | Sort-Object) -join ',') -ne 'user,web,windows' -or @($windows.Warnings | Where-Object { $_ -match 'platform could not be determined' }).Count -ne 1 -or @($windows.Warnings | Where-Object { $_ -match 'unsupported assignment targets' }).Count -ne 1) { throw 'Windows results must contain only known platform and user/device target matches, with unresolved-source warnings.' }
+		if ('ios' -in $irProbe.AssignmentIds -or 'unknown' -notin $irProbe.AssignmentIds) { throw 'Incompatible apps must be skipped before assignment requests, while unknown platforms remain evaluable.' }
+		$irProbe.AssignmentIds.Clear()
+		$device.operatingSystem = 'iOS'
+		$ios = Get-IntunerDeviceAssignments -Device $device -Category Apps
+		if ((@($ios.Rows | ForEach-Object Id | Sort-Object) -join ',') -ne 'ios,web' -or $irProbe.BatchCount -ne 4 -or $irProbe.MembershipBatches -ne 1 -or 'windows' -in $irProbe.AssignmentIds) { throw 'Platform snapshots must be isolated and complete memberships reused.' }
+		$script:irDeviceMembershipCache.LoadedAtUtc = [datetime]::UtcNow.AddMinutes(-3)
+		$device.operatingSystem = 'Windows'; $irProbe.FailMembership = $true
+		$incomplete = Get-IntunerDeviceAssignments -Device $device -Category Apps
+		if ((@($incomplete.Rows | ForEach-Object Id | Sort-Object) -join ',') -ne 'user,web' -or @($incomplete.Warnings | Where-Object { $_ -match 'Device group membership unavailable' }).Count -ne 1 -or $null -ne $script:irDeviceMembershipCache) { throw 'Incomplete group membership must not invent matches or be cached.' }
+		$device.operatingSystem = ''
+		$unknown = Get-IntunerDeviceAssignments -Device $device -Category Apps
+		if ($unknown.Rows.Count -ne 0 -or @($unknown.Warnings | Where-Object { $_ -match 'Device platform is unavailable' }).Count -ne 1) { throw 'Unknown device platform must not display unrelated apps.' }
+	}
+}
+catch { $failures.Add(('Device app platform and target core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerLayout', 'Get-GraphCollection', 'Get-IntunerLookupInventory', 'Find-IntunerLookupMatches', 'Show-IntunerLookupSummary', 'Show-DeviceLookupMenu', 'Show-UserLookupMenu')) {
+			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
+		}
+		$script:irLookupInventoryCache = @{}
+		$script:irLookupSummaryCache = @{}
+		$script:irDeviceLookupSelect = 'id,deviceName,azureADDeviceId,userId,complianceState,model,manufacturer,operatingSystem,osVersion,userDisplayName,userPrincipalName,serialNumber,lastSyncDateTime,physicalMemoryInBytes,totalStorageSpaceInBytes,freeStorageSpaceInBytes'
+		$irTest = @{ Allowed = $true; Mode = 'Normal'; Requests = [collections.generic.list[object]]::new(); Rows = [collections.generic.list[object]]::new(); Events = [collections.generic.list[string]]::new(); Messages = [collections.generic.list[string]]::new() }
+		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) return $Uri }
+		function Test-GraphAccess { param($RequiredScopes, [switch]$NoWaitOnMissingScopes) $irTest.Scope = $RequiredScopes[0]; return $irTest.Allowed }
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $Headers, $OutputType, $ErrorAction)
+			$irTest.Requests.Add($PSBoundParameters)
+			if ($irTest.Mode -eq 'Failure') { throw 'Mock forbidden' }
+			if ($Uri -match '/deviceManagement/managedDevices') {
+				if ($irTest.Mode -eq 'Empty') { return @{ value = @() } }
+				if ($Uri -match 'skiptoken=next') {
+					if ($irTest.Mode -eq 'PageFailure') { throw 'Mock next-page failure' }
+					return @{ value = @(@{ id = '4'; operatingSystem = 'Windows' }, @{ id = '5'; operatingSystem = 'iOS' }, @{ id = '6'; operatingSystem = $null }) }
+				}
+				return @{ value = @(@{ id = '1'; operatingSystem = 'Windows' }, @{ id = '2'; operatingSystem = 'Windows' }, @{ id = '3'; operatingSystem = 'iOS' }); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/deviceManagement/managedDevices?$skiptoken=next' }
+			}
+			if ($irTest.Mode -eq 'Empty') { return 0 }
+			if ($irTest.Mode -eq 'Invalid') { return 'invalid' }
+			if ($Uri -match '%20true') { return '8' }
+			if ($Uri -match '%20false') { return '2' }
+			if ($irTest.Mode -eq 'Changing') { return '11' }
+			return '10'
+		}
+		function Write-IntunerCountHeader { param($ItemName, [switch]$ShortPercent) if (-not $ShortPercent) { throw 'Lookup percentage header must be short.' } }
+		function Write-IntunerBold { param($Text, $ForegroundColor) }
+		function Write-IntunerReportCount {
+			param($Label, $Count, $Total, $Color, [switch]$Bold)
+			$irTest.Rows.Add($PSBoundParameters)
+			$irTest.Events.Add('row')
+		}
+		function Write-Host { param($Object, $ForegroundColor, [switch]$NoNewline) if ($Object) { $irTest.Messages.Add([string]$Object) } }
+		function Show-IntunerHeader { param($View) $irTest.View = $View }
+		function Read-IntunerInput { param($Prompt) $irTest.Events.Add('prompt'); return 'ESC' }
+		foreach ($irCollection in @('users')) {
+			$irTest.Requests.Clear(); $irTest.Rows.Clear(); $irTest.Events.Clear()
+			if ($irCollection -eq 'users') { Show-UserLookupMenu } else { Show-DeviceLookupMenu }
+			if (($irTest.Events -join ',') -ne 'row,row,row,prompt') { throw 'Lookup totals must appear before the search prompt.' }
+			$irExpectedScope = 'User.Read.All'
+			if ($irTest.Scope -ne $irExpectedScope -or $irTest.Requests.Count -ne 3) { throw 'Wrong lookup scope or number of queries.' }
+			if ($irTest.Rows[0].Count -ne 10 -or $irTest.Rows[1].Count -ne 8 -or $irTest.Rows[2].Count -ne 2 -or -not $irTest.Rows[0].Bold) { throw 'Wrong all/enabled/disabled counts or baseline emphasis.' }
+			foreach ($irRow in $irTest.Rows) { if ($irRow.Total -ne 10) { throw 'Wrong percentage denominator.' } }
+			foreach ($irRequest in $irTest.Requests) {
+				if ($irRequest.Headers.ConsistencyLevel -ne 'eventual' -or $irRequest.Method -ne 'GET' -or $irRequest.Uri -notlike "*/$irCollection/`$count*") { throw 'Wrong directory query or consistency header.' }
+			}
+		}
+		$irTest.Requests.Clear(); $irTest.Rows.Clear(); $irTest.Events.Clear()
+		Show-DeviceLookupMenu
+		if ($irTest.View -ne 'Device Lookup (only Intune-managed devices)') { throw 'Device Lookup must identify the managed-device scope in its heading.' }
+		if (($irTest.Events -join ',') -ne 'row,row,row,row,prompt') { throw 'Managed-device totals and platforms must appear before search.' }
+		if ($irTest.Scope -ne 'DeviceManagementManagedDevices.Read.All' -or $irTest.Requests.Count -ne 2) { throw 'Managed-device summary must use Intune permission and follow pagination.' }
+		[void](Find-IntunerLookupMatches -Collection devices -SearchTerm '*' -Select $script:irDeviceLookupSelect)
+		if ($irTest.Requests.Count -ne 2) { throw 'The first device search must reuse the inventory loaded for the summary.' }
+		if ($irTest.Rows[0].Label -ne 'All managed devices' -or $irTest.Rows[0].Count -ne 6 -or -not $irTest.Rows[0].Bold) { throw 'Wrong managed-device baseline.' }
+		if ($irTest.Rows[1].Label -ne 'Windows' -or $irTest.Rows[1].Count -ne 3 -or $irTest.Rows[2].Label -ne 'iOS' -or $irTest.Rows[2].Count -ne 2 -or $irTest.Rows[3].Label -ne 'Unknown' -or $irTest.Rows[3].Count -ne 1) { throw 'Wrong managed-device platform breakdown.' }
+		foreach ($irRow in $irTest.Rows) { if ($irRow.Total -ne 6 -or $irRow.Label -match 'Enabled|Disabled') { throw 'Managed-device percentages must use the inventory total, not Entra account status.' } }
+		foreach ($irRequest in $irTest.Requests) { if ($irRequest.Method -ne 'GET' -or $irRequest.Uri -notmatch '/deviceManagement/managedDevices') { throw 'Device summary queried an inventory outside Intune.' } }
+		foreach ($irMode in @('Empty', 'Failure', 'PageFailure')) {
+			$irTest.Mode = $irMode; $irTest.Rows.Clear(); $irTest.Messages.Clear()
+			$script:irLookupInventoryCache.Remove('devices')
+			Show-IntunerLookupSummary -Collection devices
+			if ($irMode -eq 'Empty' -and ($irTest.Rows.Count -ne 1 -or $irTest.Rows[0].Count -ne 0)) { throw 'Empty managed-device inventory failed.' }
+			if ($irMode -ne 'Empty' -and ($irTest.Rows.Count -ne 0 -or ($irTest.Messages -join ' ') -notmatch 'unavailable')) { throw 'Failed inventory pages must not display partial managed-device totals.' }
+		}
+		foreach ($irMode in @('Empty', 'Failure', 'Invalid', 'Changing')) {
+			$irTest.Mode = $irMode; $irTest.Rows.Clear(); $irTest.Messages.Clear()
+			$script:irLookupSummaryCache.Remove('users')
+			Show-IntunerLookupSummary -Collection users
+			if ($irMode -eq 'Empty' -and ($irTest.Rows.Count -ne 3 -or $irTest.Rows[0].Total -ne 0)) { throw 'Empty-directory totals failed.' }
+			if ($irMode -in @('Failure', 'Invalid') -and ($irTest.Rows.Count -ne 0 -or ($irTest.Messages -join ' ') -notmatch 'unavailable')) { throw 'Failed count query must warn without rendering fabricated totals.' }
+			if ($irMode -eq 'Changing' -and ($irTest.Messages -join ' ') -notmatch 'do not reconcile') { throw 'Inconsistent counts must warn.' }
+			if ($irMode -eq 'Changing') {
+				$irRequestCountAfterSummary = $irTest.Requests.Count
+				$irTest.Mode = 'Failure'
+				Show-IntunerLookupSummary -Collection users
+				if ($irTest.Requests.Count -ne $irRequestCountAfterSummary) { throw 'Repeated lookup visits must reuse cached summary counts.' }
+			}
+		}
+		$irTest.Allowed = $false; $irTest.Requests.Clear(); $irTest.Events.Clear()
+		Show-DeviceLookupMenu
+		if ($irTest.Requests.Count -ne 0 -or ($irTest.Events -join ',') -ne 'prompt') { throw 'Missing count permission must skip queries but preserve the search prompt.' }
+		# Exercise the real shared formatter for percentages and the zero denominator.
+		$irDefinition = $functions | Where-Object { $_.Name -eq 'Write-IntunerReportCount' }
+		Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
+		$irTest.Messages.Clear()
+		Write-IntunerReportCount -Label 'Enabled users' -Count 8 -Total 10
+		Write-IntunerReportCount -Label 'Disabled users' -Count 2 -Total 10
+		Write-IntunerReportCount -Label 'All users' -Count 0 -Total 0
+		$irOutput = $irTest.Messages -join ' '
+		if ($irOutput -notmatch '80[.,]00%' -or $irOutput -notmatch '20[.,]00%' -or $irOutput -notmatch '\s0[.,]00%') { throw 'Lookup percentages or zero denominator failed.' }
+	}
+}
+catch { $failures.Add(('Lookup summary core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($irName in @('Write-IntunerReportCount', 'Write-IntunerCountHeader')) {
+			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
+		}
+		$irCountOutput = [System.Text.StringBuilder]::new()
+		function Get-IntunerLayout { param($Width, $Height) return @{ ContentWidth = $irContentWidth } }
+		function Write-Host { param($Object, $ForegroundColor, [switch]$NoNewline) [void]$irCountOutput.Append([string]$Object) }
+		function Write-IntunerBold { param($Text, $ForegroundColor, [switch]$NoNewline) [void]$irCountOutput.Append($Text) }
+		foreach ($irContentWidth in @(38, 62, 94)) {
+			foreach ($irLabel in @('All users', 'All managed devices')) {
+				[void]$irCountOutput.Clear()
+				Write-IntunerReportCount -Label $irLabel -Count 123456 -Total 123456 -Bold
+				if ($irCountOutput.Length -ne ($irContentWidth - 2) -or $irCountOutput.ToString() -notmatch '100[.,]00%$') { throw 'Count rows must keep the percentage sign within Content width.' }
+			}
+			[void]$irCountOutput.Clear()
+			Write-IntunerCountHeader -ItemName 'users'
+			if ($irCountOutput.Length -ne (2 * ($irContentWidth - 2))) { throw 'Count header and separator must match count-row width.' }
+		}
+	}
+}
+catch { $failures.Add(('Count row width core regression: {0}' -f $_.Exception.Message)) }

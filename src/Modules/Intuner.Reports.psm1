@@ -456,18 +456,31 @@ function Write-IntunerTable {
 		if ($property[$index] -eq 'Number') { $irColumn.Alignment = 'Left' }
 		$irColumn
 	}
-	$tableOutput = ($rows | Format-Table -Property $columns -Wrap | Out-String -Width $width).TrimEnd()
-	$tableLines = @($tableOutput -split '\r?\n' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-	$irRowLineCounts = [System.Collections.Generic.List[int]]::new()
-	foreach ($row in $rows) {
-		$singleTableOutput = ($row | Format-Table -Property $columns -Wrap | Out-String -Width $width).TrimEnd()
-		$singleTableLines = @($singleTableOutput -split '\r?\n' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-		$irRowLineCounts.Add([math]::Max(1, $singleTableLines.Count - 2))
-	}
+	do {
+		$irMarker = '~' + [guid]::NewGuid().ToString('N').Substring(0, 4) + '~'
+		$irMarkerExists = ($property -join ' ').Contains($irMarker)
+		foreach ($row in $rows) {
+			foreach ($name in $property) {
+				if (([string]$row.$name).Contains($irMarker)) { $irMarkerExists = $true; break }
+			}
+			if ($irMarkerExists) { break }
+		}
+	} while ($irMarkerExists)
+	$irMarkerFields = @{}
+	foreach ($name in $property) { $irMarkerFields[$name] = $null }
+	$irMarkerFields[$property[0]] = $irMarker
+	$irMarkerRow = [pscustomobject]$irMarkerFields
+	$tableOutput = (& { foreach ($row in $rows) { $row; $irMarkerRow } } | Format-Table -Property $columns -Wrap | Out-String -Width $width).TrimEnd()
+	$tableLines = [System.Collections.Generic.List[string]]::new()
 	$irLineRowIndexes = [System.Collections.Generic.List[int]]::new()
-	$irLineRowIndexes.Add(0)
-	$irLineRowIndexes.Add(0)
-	for ($irRowIndex = 0; $irRowIndex -lt $rows.Count; $irRowIndex++) { for ($irRowLineIndex = 0; $irRowLineIndex -lt $irRowLineCounts[$irRowIndex]; $irRowLineIndex++) { $irLineRowIndexes.Add($irRowIndex) } }
+	$irRowIndex = 0
+	foreach ($line in ($tableOutput -split '\r?\n')) {
+		if ([string]::IsNullOrWhiteSpace($line)) { continue }
+		if ($line.Trim() -ceq $irMarker) { $irRowIndex++; continue }
+		$tableLines.Add($line)
+		$irLineRowIndexes.Add([math]::Min($irRowIndex, $rows.Count - 1))
+	}
+	if ($irRowIndex -ne $rows.Count) { throw 'Could not identify all formatted table records.' }
 	if ($script:irUiRenderingTable) { $script:irUiCurrentItemId = ('{0}:record:0' -f $script:irUiTableRecordPrefix) }
 	Write-IntunerBold -Text $tableLines[0] -ForegroundColor Cyan
 	if ($tableLines.Count -gt 1) {

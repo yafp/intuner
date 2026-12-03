@@ -28,6 +28,7 @@
   - [#9](https://github.com/yafp/intuner/issues/9) - Cleanup
   - [#16](https://github.com/yafp/intuner/issues/16) - Improvement to Device Sync Age Report
   - [#1](https://github.com/yafp/intuner/issues/1) - Improvement to Proactive Remediation overview report
+  - [#26](https://github.com/yafp/intuner/issues/26) - Improving table formater
 
 - **Audit:** 
   - Changes during last x days: Audit events now begin on the summary page; use PgDn for more.
@@ -42,7 +43,7 @@
   - Review text now appears only for findings. Incomplete or contradictory app-assignment responses are no longer treated as proof an app is unassigned.
 
 - **General/Misc:**
-  - [#10](https://github.com/yafp/intuner/issues/10) - Implemented some graph query improvement
+  
   - Improved responsive UI
   - Sessions - Implemented session-aware cache clearing
   - Staged Device Lookup permissions, app-only assignment permission checks, and bounded Global Search retries.
@@ -56,6 +57,9 @@
   - Device app states: No documented device-specific filter was verified. The existing beta path remains unchanged and may still fail; live-tenant investigation is needed.
   - Consolidated sidebar actions and responsive fallback; removed duplicate prompts.
   - Global Search now offers S for a new search; N still works.
+  - [#10](https://github.com/yafp/intuner/issues/10) - Implemented some graph query improvement
+  - [#25](https://github.com/yafp/intuner/issues/25) - Improving grahp/scope handling
+  - [#27](https://github.com/yafp/intuner/issues/27) - Improving dev tests
 
 
 

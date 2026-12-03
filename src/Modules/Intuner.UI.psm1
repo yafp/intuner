@@ -189,6 +189,7 @@ function Write-IntunerScreen {
 		$height = [int]$window.Height
 	}
 	catch {
+		# RawUI is unavailable in some hosts; Console is the supported fallback.
 		$width = [Console]::WindowWidth
 		$height = [Console]::WindowHeight
 	}
@@ -198,7 +199,7 @@ function Write-IntunerScreen {
 	$irAnsiColors = @(30, 34, 32, 36, 31, 35, 33, 37, 90, 94, 92, 96, 91, 95, 93, 97)
 	$irFlushFrame = {
 		$irCursorVisible = $true
-		try { $irCursorVisible = [Console]::CursorVisible } catch { }
+		try { $irCursorVisible = [Console]::CursorVisible } catch { $irCursorVisible = $true }
 		$irCursorState = if ($irCursorVisible) { "$escape[?25h" } else { "$escape[?25l" }
 		[Console]::Write("$escape[?2026h$escape[?25l$escape[?7l" + $irFrame.ToString() + "$escape[0m$escape[?7h$irCursorState$escape[?2026l")
 	}

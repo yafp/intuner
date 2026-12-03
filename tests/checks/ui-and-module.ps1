@@ -1,0 +1,522 @@
+﻿try {
+	$moduleInfo = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
+	if ($moduleInfo.ExportedCommands.Count -ne 1 -or -not $moduleInfo.ExportedCommands.ContainsKey('Start-Intuner')) {
+		throw 'The root module must export only Start-Intuner.'
+	}
+	$moduleProbe = [scriptblock]::Create(@'
+(Get-Command Show-IntunerHeader -CommandType Function -ErrorAction Stop).Name
+(Get-Command Write-IntunerMenuOption -CommandType Function -ErrorAction Stop).Name
+(Get-Command Connect-IntunerGraph -CommandType Function -ErrorAction Stop).Name
+$script:intunerName
+$script:intunerDescription
+$script:intunerVersion
+'@)
+	$boundProbe = $moduleInfo.NewBoundScriptBlock($moduleProbe)
+	$irProbeResults = @(& $boundProbe)
+	$irExpectedMetadata = @(Import-PowerShellDataFile -Path (Join-Path $irSourcePath 'Intuner.psd1'))
+	$irModuleVersion = [version]$irExpectedMetadata.ModuleVersion
+	$irExpectedVersion = if ($irModuleVersion.Revision -ge 0) { '{0}.{1}.{2:D8}-{3:D6}' -f $irModuleVersion.Major, $irModuleVersion.Minor, $irModuleVersion.Build, $irModuleVersion.Revision } else { $irModuleVersion.ToString() }
+	$irExpectedValues = @('Show-IntunerHeader', 'Write-IntunerMenuOption', 'Connect-IntunerGraph', $irExpectedMetadata.PrivateData.Intuner.Name, $irExpectedMetadata.PrivateData.Intuner.Description, $irExpectedVersion)
+	if (($irProbeResults -join '|') -ne ($irExpectedValues -join '|')) {
+		throw 'The root module cannot resolve helpers or manifest app metadata.'
+	}
+	$irVersionProbe = [scriptblock]::Create(@'
+$versions = @(
+	Format-IntunerVersion -ModuleVersion ([version]'0.5.0')
+	Format-IntunerVersion -ModuleVersion ([version]'0.4.20261202.1')
+	Format-IntunerVersion -ModuleVersion ([version]'0.4.20261202.235959')
+)
+$invalidRejected = $false
+try { Format-IntunerVersion -ModuleVersion ([version]'0.4.20260230.240000') }
+catch { $invalidRejected = $true }
+if (-not $invalidRejected) { throw 'Invalid build timestamps must be rejected.' }
+$versions
+'@)
+	$irVersions = @(& $moduleInfo.NewBoundScriptBlock($irVersionProbe))
+	if (($irVersions -join '|') -ne '0.5.0|0.4.20261202-000001|0.4.20261202-235959') { throw 'Milestone and development versions must retain their intended display format.' }
+	$irIsolatedProbe = [scriptblock]::Create("`$command = Get-Command Compare-IntunerAppVersion -CommandType Function; @(`$command.ModuleName, (Compare-IntunerAppVersion -Installed '1.0' -Latest '2.0'))")
+	$irIsolatedResults = @(& $moduleInfo.NewBoundScriptBlock($irIsolatedProbe))
+	if (($irIsolatedResults -join ',') -ne 'Intuner.AppUpdateData,Outdated') { throw 'App update data helpers must resolve from their isolated module.' }
+	$irCsvTestDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ('IntunerCsvTest-{0}' -f [guid]::NewGuid().ToString('N'))
+	try {
+		$irCsvProbe = [scriptblock]::Create(@'
+param($directory)
+$tables = @(
+	[pscustomobject]@{ Rows = @([pscustomobject]@{ Name = 'Device, One'; Status = 'Ready' }); Property = @('Name', 'Status') }
+	[pscustomobject]@{ Rows = @([pscustomobject]@{ Label = 'Compliant'; Count = 2; Total = 4; Percent = 50 }); Property = @('Label', 'Count', 'Total', 'Percent') }
+)
+Export-IntunerReportCsv -Tables $tables -View 'Reports -> Device Reports' -ExportDirectory $directory -WarningAction Stop
+'@)
+		$irCsvPaths = @(& $moduleInfo.NewBoundScriptBlock($irCsvProbe) $irCsvTestDirectory)
+		if ($irCsvPaths.Count -ne 2) { throw 'CSV export must create one file for each report table.' }
+		$irCsvRows = @(Import-Csv -LiteralPath $irCsvPaths[0])
+		if ($irCsvRows.Count -ne 1 -or $irCsvRows[0].Name -ne 'Device, One' -or $irCsvRows[0].Status -ne 'Ready') { throw 'CSV export must preserve displayed column names and values.' }
+		$irCountCsvRows = @(Import-Csv -LiteralPath $irCsvPaths[1])
+		if ($irCountCsvRows.Count -ne 1 -or $irCountCsvRows[0].Count -ne '2' -or $irCountCsvRows[0].Percent -ne '50') { throw 'CSV export must preserve count-summary fields.' }
+		$irFormulaProbe = [scriptblock]::Create(@'
+param($directory)
+$rows = @([pscustomobject]@{ Text = '=1+1'; Number = -3 }, [pscustomobject]@{ Text = " `t@cmd"; Number = 4 }, [pscustomobject]@{ Text = "`nhello"; Number = 5 }, [pscustomobject]@{ Text = 'safe, "quoted"'; Number = 6 }, [pscustomobject]@{ Text = "$([char]0xff1d)1+1"; Number = 7 })
+$paths = @(Export-IntunerReportCsv -Tables @([pscustomobject]@{ Rows = $rows; Property = @('Text', 'Number') }) -View 'Formula test' -ExportDirectory $directory)
+[pscustomobject]@{ Paths = $paths; Original = $rows[0].Text }
+'@)
+		$irFormulaResult = & $moduleInfo.NewBoundScriptBlock($irFormulaProbe) $irCsvTestDirectory
+		$irFormulaRows = @(Import-Csv -LiteralPath $irFormulaResult.Paths[0])
+		if ($irFormulaResult.Original -ne '=1+1' -or $irFormulaRows[0].Text -ne "'=1+1" -or $irFormulaRows[0].Number -ne '-3' -or $irFormulaRows[1].Text -ne "' `t@cmd" -or $irFormulaRows[2].Text -ne "'`nhello" -or $irFormulaRows[3].Text -ne 'safe, "quoted"' -or $irFormulaRows[4].Text -ne "'$([char]0xff1d)1+1") { throw 'CSV must neutralize formula-like text without altering source rows, numeric values or ordinary text.' }
+		$irDownloadsProbe = [scriptblock]::Create(@'
+param($directory)
+function Get-ItemPropertyValue {
+	param($LiteralPath, $Name, $ErrorAction)
+	if ($LiteralPath -ne 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -or $Name -ne '{374DE290-123F-4565-9164-39C4925E467B}') { throw 'Expected the configured Downloads folder.' }
+	return $directory
+}
+Export-IntunerReportCsv -Tables @([pscustomobject]@{ Rows = @([pscustomobject]@{ Name = 'PC-1' }); Property = @('Name') }) -View 'Reports -> Downloads test' -WarningAction Stop
+'@)
+		$irDownloadsPaths = @(& $moduleInfo.NewBoundScriptBlock($irDownloadsProbe) $irCsvTestDirectory)
+		if ($irDownloadsPaths.Count -ne 1 -or (Split-Path -Parent $irDownloadsPaths[0]) -ne $irCsvTestDirectory -or -not (Test-Path -LiteralPath $irDownloadsPaths[0] -PathType Leaf)) { throw 'CSV exports must be saved directly in the configured Downloads folder without a subfolder.' }
+	}
+	finally {
+		if (Test-Path -LiteralPath $irCsvTestDirectory) { Remove-Item -LiteralPath $irCsvTestDirectory -Recurse -Force }
+	}
+	$irReportExportProbe = [scriptblock]::Create(@'
+$script:irWaitPrompts = [System.Collections.Generic.List[string]]::new()
+$script:irWaitAnswers = [System.Collections.Generic.Queue[string]]::new()
+$script:irWaitAnswers.Enqueue('C')
+$script:irWaitAnswers.Enqueue('ESC')
+$script:irWaitAnswers.Enqueue('ESC')
+$script:irExportResultText = [System.Collections.Generic.List[string]]::new()
+$script:irUiView = 'Reports -> Test Report'
+$script:irUiActive = $true
+$script:irUiRenderingTable = $false
+$script:irUiCurrentLine = [System.Collections.Generic.List[object]]::new()
+$script:irUiLineItemIds = [System.Collections.Generic.List[object]]::new()
+$script:irUiLines = [System.Collections.Generic.List[object]]::new()
+function Read-IntunerInput {
+	param([string]$Prompt, [switch]$SingleKey)
+	$script:irWaitPrompts.Add($Prompt)
+	if ($script:irUiView -like '* -> CSV export') {
+		$script:irExportResultText.Add(($script:irUiLines | ForEach-Object { ($_ | ForEach-Object { $_.Text }) -join '' }) -join "`n")
+		if ($script:irUiPageIndex -ne 0) { throw 'Export results must start on the first page.' }
+	}
+	return $script:irWaitAnswers.Dequeue()
+}
+function Export-IntunerReportCsv {
+	param([object[]]$Tables, [string]$View)
+	if ($script:irExportShouldFail) { throw 'Test export access denied.' }
+	$script:irWaitExportView = $View
+	$script:irWaitExportTables = @($Tables)
+	return 'test.csv'
+}
+Invoke-IntunerReport -Action {
+	Write-IntunerReportCount -Label 'Compliant' -Count 2 -Total 4
+	Write-IntunerTable -Rows @([pscustomobject]@{ Device = 'PC-1'; Status = 'Ready' }) -Property @('Device', 'Status')
+	$script:irUiPageIndex = 5
+	$irOriginalLines = $script:irUiLines
+	Wait-IntunerReport -ReturnMenu 'Device Reports'
+	if ($script:irUiPageIndex -ne 5 -or $script:irUiView -ne 'Reports -> Test Report' -or -not [object]::ReferenceEquals($irOriginalLines, $script:irUiLines)) { throw 'Export must restore the report page and content.' }
+}
+$script:irExportShouldFail = $true
+$script:irWaitAnswers.Enqueue('ESC')
+Invoke-IntunerReportCsvExport -Tables @([pscustomobject]@{ Rows = @(); Property = @('Name') }) -View 'Reports -> Test Report'
+if ($script:irExportResultText.Count -ne 2 -or $script:irExportResultText[0] -notmatch 'CSV export complete: 1 file\(s\)' -or $script:irExportResultText[0] -notmatch 'test.csv' -or $script:irExportResultText[1] -notmatch 'CSV export failed: Test export access denied') { throw 'Export results must visibly show saved paths and errors before returning.' }
+[pscustomobject]@{ Prompts = @($script:irWaitPrompts.ToArray()); View = $script:irWaitExportView; Tables = @($script:irWaitExportTables) }
+'@)
+	$irReportExportResults = @(& $moduleInfo.NewBoundScriptBlock($irReportExportProbe))
+	if ($irReportExportResults.Count -ne 1 -or $irReportExportResults[0].Prompts[0] -notmatch 'C to export CSV') { throw 'Report prompts must expose the CSV action when structured rows are available.' }
+	if ($irReportExportResults[0].View -ne 'Reports -> Test Report' -or $irReportExportResults[0].Tables.Count -ne 2) { throw 'CSV action must export both report tables and captured count summaries.' }
+	$irDocumentationProbe = [scriptblock]::Create(@'
+@(Get-Variable -Scope Script -Name '*Scopes' | ForEach-Object { $_.Value } | Sort-Object -Unique)
+'@)
+	$irDocumentedScopes = @(& $moduleInfo.NewBoundScriptBlock($irDocumentationProbe))
+	$irDocumentation = Get-Content -LiteralPath (Join-Path $irProjectPath 'README.md') -Raw
+	$irScopeSection = [regex]::Match($irDocumentation, '(?m)^## GRAPH SCOPES\r?\n(?<body>(?:- `[^\r\n]+`\r?\n)+)').Groups['body'].Value.Trim()
+	$irExpectedScopeSection = ($irDocumentedScopes | ForEach-Object { '- `{0}`' -f $_ }) -join "`n"
+	if (($irScopeSection -replace '\r\n', "`n") -ne $irExpectedScopeSection) { throw 'README scopes must be minimal, sorted, unique and match the implemented scope groups.' }
+	$irMainMenu = $functions | Where-Object Name -eq 'Start-Intuner' | Select-Object -First 1
+	$irMenuCommands = $irMainMenu.Body.FindAll({ param($irNode) $irNode -is [System.Management.Automation.Language.CommandAst] -and $irNode.GetCommandName() -eq 'Write-IntunerMenuOption' }, $true)
+	$irFeatureNames = @(foreach ($irCommand in $irMenuCommands) {
+		for ($irIndex = 0; $irIndex -lt ($irCommand.CommandElements.Count - 1); $irIndex++) {
+			$irElement = $irCommand.CommandElements[$irIndex]
+			if ($irElement -is [System.Management.Automation.Language.CommandParameterAst] -and $irElement.ParameterName -eq 'Text') {
+				$irMenuText = $irCommand.CommandElements[$irIndex + 1].SafeGetValue()
+				if ($irMenuText -ne 'About Intuner') { $irMenuText }
+			}
+		}
+	})
+	$irFeatureSection = [regex]::Match($irDocumentation, '(?ms)^## FUNCTIONS\r?\n(?<body>.*?)(?=^## |\z)').Groups['body'].Value.Trim()
+	$irDocumentedFeatures = @([regex]::Matches($irFeatureSection, '(?m)^- ([^\r\n]+)') | ForEach-Object { $_.Groups[1].Value.Trim().Trim('*') })
+	if (($irDocumentedFeatures -join '|') -ne ($irFeatureNames -join '|')) { throw 'README features must match the user-triggered Main Menu actions, excluding About.' }
+	$irLauncher = Get-Content -LiteralPath $appPath -Raw
+	if ($irLauncher -notmatch ('(?m)^# - INTUNER {0}:' -f [regex]::Escape($irExpectedVersion))) { throw 'Launcher header version must match the displayed application version.' }
+}
+catch {
+	$failures.Add(('Root module load regression: {0}' -f $_.Exception.Message))
+}
+finally {
+	if ($null -ne $moduleInfo) {
+		Remove-Module -ModuleInfo $moduleInfo -Force -ErrorAction SilentlyContinue
+	}
+}
+
+try {
+	& {
+		$irLayoutDefinition = $functions | Where-Object { $_.Name -eq 'Get-IntunerLayout' }
+		Set-Item -LiteralPath ('Function:\' + $irLayoutDefinition.Name) -Value ($irLayoutDefinition.Body.GetScriptBlock())
+		$irFullLayout = Get-IntunerLayout -Width 150 -Height 40
+		$irCompactLayout = Get-IntunerLayout -Width 90 -Height 24
+		$irMinimalLayout = Get-IntunerLayout -Width 64 -Height 18
+		$irSmallLayout = Get-IntunerLayout -Width 55 -Height 11
+		if ($irFullLayout.Mode -ne 'FULL' -or -not $irFullLayout.HasSidebar -or $irFullLayout.ContentWidth -lt 100) { throw 'FULL layout must retain an approximately 80/20 Content/Sidebar split.' }
+		if ($irCompactLayout.Mode -ne 'COMPACT' -or -not $irCompactLayout.HasSidebar -or $irCompactLayout.SidebarWidth -lt 18) { throw 'COMPACT layout must retain a usable minimum Sidebar.' }
+		if ($irMinimalLayout.Mode -ne 'MINIMAL' -or $irMinimalLayout.HasSidebar -or $irMinimalLayout.ContentWidth -ne 62) { throw 'MINIMAL layout must use the available width without a Sidebar.' }
+		if (-not $irSmallLayout.TooSmall -or $irSmallLayout.MinimumWidth -ne 56 -or $irSmallLayout.MinimumHeight -ne 12) { throw 'Minimum terminal dimensions must be centrally enforced.' }
+	}
+}
+catch { $failures.Add(('Responsive UI layout core regression: {0}' -f $_.Exception.Message)) }
+
+# Core behavior checks run entirely inside isolated mock scopes.
+try {
+	& {
+		foreach ($irName in @('Show-IntunerHeader', 'Write-Host', 'Write-IntunerBold', 'Write-IntunerMenuOption', 'Write-IntunerPrompt')) {
+			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
+		}
+		$irDraws = [collections.generic.list[string]]::new()
+		function Write-IntunerScreen { $irDraws.Add('draw') }
+		$irPreviousActive = $script:irUiActive
+		try {
+			Show-IntunerHeader -View 'Main Menu'
+			Write-IntunerMenuOption -Key '1' -Text 'Reports'
+			Write-IntunerMenuOption -Key '2' -Text 'Device Lookup'
+			Write-IntunerPrompt -Prompt 'Select an option or ESC to return: '
+			if ($irDraws.Count -ne 0) { throw 'View construction must buffer output without drawing incomplete frames.' }
+			if ($script:irUiLines.Count -ne 2 -or $script:irUiActions.Count -ne 0 -or $script:irUiPromptSegments.Count -eq 0) { throw 'Deferred drawing must preserve content without registering menu options or footer navigation as Sidebar actions.' }
+			Write-IntunerScreen
+			if ($irDraws.Count -ne 1) { throw 'A completed menu must require only one draw.' }
+			$irSpinnerBody = $functionBodies['Invoke-WithSpinner']
+			$irActivityDrawIndex = $irSpinnerBody.IndexOf('if ($script:irUiActive) { Write-IntunerScreen }')
+			if ($irActivityDrawIndex -lt 0 -or $irActivityDrawIndex -gt $irSpinnerBody.IndexOf('$spinner = [IntunerSpinnerLoadingMagentaV2]::new')) { throw 'Buffered content must be drawn before the activity indicator starts.' }
+			if ($functionBodies['Exit-Intuner'] -notmatch 'if \(\$script:irUiActive\) \{ Write-IntunerScreen \}') { throw 'Exit must draw buffered disconnect messages before returning.' }
+		}
+		finally { $script:irUiActive = $irPreviousActive }
+	}
+}
+catch { $failures.Add(('Buffered menu drawing core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($irName in @('Get-IntunerLayout', 'Get-IntunerDisplayedPrompt', 'Get-IntunerActionRows', 'Show-IntunerHeader', 'Write-Host', 'Write-IntunerBold', 'Write-IntunerMenuOption', 'Write-IntunerPrompt', 'Write-IntunerScreen', 'Stop-IntunerScreen')) {
+			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
+		}
+		$irPreviousActive = $script:irUiActive
+		$irPreviousName = $script:intunerName
+		$irPreviousTenantName = $script:irTenantDisplayName
+		$irPreviousLoadDuration = $script:irUiLastLoadDurationSeconds
+		$irPreviousLoadView = $script:irUiLastLoadView
+		$irConsoleOutput = [Console]::Out
+		$irCapture = [System.IO.StringWriter]::new()
+		try {
+			$script:intunerName = 'INTUNER'
+			$script:irTenantDisplayName = 'Example Tenant'
+			Show-IntunerHeader -View 'Main Menu'
+			Write-IntunerMenuOption -Key '1' -Text 'Reports'
+			Write-IntunerPrompt -Prompt 'Select an option: '
+			[Console]::SetOut($irCapture)
+			Write-IntunerScreen
+			$irFrameText = $irCapture.ToString()
+			$irEscape = [string][char]27
+			if (-not $irFrameText.StartsWith("$irEscape[?2026h$irEscape[?25l$irEscape[?7l") -or -not $irFrameText.EndsWith("$irEscape[?2026l")) { throw 'Frames must synchronize output, hide the cursor during drawing and prevent bottom-right wrapping.' }
+			if ($irFrameText -notmatch 'Reports' -or $irFrameText -notmatch 'Select an option:' -or $irFrameText -notmatch '\[0;96m' -or $irFrameText -notmatch 'Tenant: Example Tenant') { throw 'Frame buffering must preserve content, prompts, colors, and the tenant label.' }
+			if ($irFrameText -notmatch '\[1;96mINTUNE' -or $irFrameText -notmatch '\[1;95mR') { throw 'The app name must be bold cyan with its final character bold magenta.' }
+			[void]$irCapture.GetStringBuilder().Clear()
+			Show-IntunerHeader -View 'Device detail'
+			Write-Host ' Compliance ' -ForegroundColor White -BackgroundColor Green
+			Write-Host ' Noncompliant ' -ForegroundColor White -BackgroundColor Red
+			Write-IntunerScreen
+			if ($irCapture.ToString() -notmatch '\[0;97;102m Compliance ' -or $irCapture.ToString() -notmatch '\[0;97;101m Noncompliant ') { throw 'Buffered colored backgrounds must reach the rendered frame with padding.' }
+			if ([regex]::Matches($irFrameText, 'Reports').Count -ne 1 -or $irFrameText -match 'ACTIONS|Use Sidebar actions|ESC to return' -or $irFrameText -notmatch 'E to exit') { throw 'Main Menu must retain content without mirroring options into the Sidebar or advertising return navigation.' }
+			$irLayout = Get-IntunerLayout -Width $Host.UI.RawUI.WindowSize.Width -Height $Host.UI.RawUI.WindowSize.Height
+			if ($irLayout.HasSidebar -and -not $irFrameText.Contains(("{0}[6;{1}H{0}[0;90m|" -f $irEscape, (2 + $irLayout.ContentWidth)))) { throw 'An empty Main Menu Sidebar must retain its template divider.' }
+			foreach ($irMenuView in @('Global Search', 'Device Lookup', 'User Lookup', 'Reports -> Report Categories', 'Reports -> Device Reports', 'Audit & Change History', 'Hygiene Scanner')) {
+				[void]$irCapture.GetStringBuilder().Clear()
+				Show-IntunerHeader -View $irMenuView
+				Write-IntunerMenuOption -Key '1' -Text 'Menu item'
+				Write-IntunerScreen
+				$irSubmenuFrame = $irCapture.ToString()
+				if ([regex]::Matches($irSubmenuFrame, 'Menu item').Count -ne 1 -or $irSubmenuFrame -match 'ACTIONS|Use Sidebar actions' -or $script:irUiActions.Count -ne 0) { throw ('Menu options must appear only in content: {0}.' -f $irMenuView) }
+				if ($irLayout.HasSidebar -and -not $irSubmenuFrame.Contains(("{0}[6;{1}H{0}[0;90m|" -f $irEscape, (2 + $irLayout.ContentWidth)))) { throw 'Menu Sidebar cleanup must preserve the shared frame.' }
+				[void]$irCapture.GetStringBuilder().Clear()
+				Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER or ESC to return: '
+				Write-IntunerScreen
+				$irActionFrame = $irCapture.ToString()
+				if (($script:irUiActions.Key -join ',') -ne 'R') { throw 'Only contextual reload, not ENTER/ESC navigation, belongs in Sidebar actions.' }
+				if ($irMenuView -ne 'Reports -> Device Reports' -and $irActionFrame -match 'ACTIONS') { throw 'Entry-view Sidebars must stay empty even when prompt actions are registered.' }
+				if ($irActionFrame -notmatch '\[1;95mESC') { throw 'Footer ESC must be bold magenta.' }
+			}
+			foreach ($irPlainPrompt in @('Enter hostname or part of hostname: ', 'Enter part of a user name, login, UPN, or email: ', 'Select a category: ')) {
+				Write-IntunerPrompt -Prompt $irPlainPrompt
+				if (@($script:irUiPromptSegments | Where-Object { $_.Color -ne 'White' -or $_.Bold }).Count) { throw 'Ordinary prompt words such as Enter and a must stay white.' }
+			}
+			foreach ($irCase in @(
+				@{ Prompt = 'Press S for a new search, R to reload, or ENTER or ESC to return: '; Keys = @('S', 'R'); Expected = 'Press ENTER or ESC to return: ' }
+				@{ Prompt = 'Press L to list unlinked, R to reload, or ENTER or ESC to return, C to export CSV: '; Keys = @('L', 'R', 'C'); Expected = 'Press ENTER or ESC to return: ' }
+				@{ Prompt = 'Press ENTER or ESC to return to Main Menu, M to request missing scopes, R to reconnect after approval: '; Keys = @('M', 'R'); Expected = 'Press ENTER or ESC to return to Main Menu: ' }
+				@{ Prompt = 'Press C to export CSV, or ENTER or ESC to return: '; Keys = @('C'); Expected = 'Press ENTER or ESC to return: ' }
+				@{ Prompt = 'Press R to reload: '; Keys = @('1', '2', '3', '4', 'R'); Expected = '' }
+				@{ Prompt = 'Press L to list devices without user, R to reload: '; Keys = @('L'); Expected = 'Press R to reload: ' }
+			)) {
+				Show-IntunerHeader -View 'Test detail'
+				Write-IntunerPrompt -Prompt $irCase.Prompt
+				$irOriginalPrompt = ($script:irUiPromptSegments | ForEach-Object { $_.Text }) -join ''
+				$irDisplayedPrompt = (Get-IntunerDisplayedPrompt -Segments $script:irUiPromptSegments.ToArray() -VisibleKeys $irCase.Keys | ForEach-Object { $_.Text }) -join ''
+				$irHiddenSidebarPrompt = (Get-IntunerDisplayedPrompt -Segments $script:irUiPromptSegments.ToArray() -VisibleKeys @() | ForEach-Object { $_.Text }) -join ''
+				if ($irDisplayedPrompt -cne $irCase.Expected -or $irHiddenSidebarPrompt -cne $irOriginalPrompt) { throw ('Responsive prompt projection failed: {0}' -f $irCase.Prompt) }
+			}
+			Show-IntunerHeader -View 'Platform selection'
+			Write-IntunerPrompt -Prompt 'Select a platform (1-5, 6 for All, M for multiple): '
+			if ($script:irUiActions.Count -ne 0) { throw 'Platform menu options must not be duplicated as contextual actions.' }
+			$irFallbackActions = @(1..8 | ForEach-Object { [pscustomobject]@{ Key = [string]$_; Text = "Filter action $_" } })
+			$irFallbackRows = @(Get-IntunerActionRows -Actions $irFallbackActions -Width 52 -MaximumRows 2 | ForEach-Object { $_.Rows })
+			$irFallbackKeys = @($irFallbackRows | ForEach-Object { $_.Segments } | Where-Object { $_.Bold } | ForEach-Object { $_.Text.Trim('[', ']') })
+			if ($irFallbackRows.Count -gt 2 -or ($irFallbackKeys -join ',') -ne '1,2,3,4,5,6,7,8') { throw 'Hidden or overflowing Sidebar actions must retain every key in the available rows.' }
+			foreach ($irFallbackRow in $irFallbackRows) {
+				if ((($irFallbackRow.Segments | ForEach-Object { $_.Text }) -join '').Length -gt 52) { throw 'Fallback actions must fit inside the content width.' }
+			}
+			$irRealLayout = (Get-Command Get-IntunerLayout -CommandType Function).ScriptBlock
+			function Get-IntunerLayout {
+				param([int]$width, [int]$height)
+				& $irRealLayout -Width $irTestWidth -Height $height
+			}
+			try {
+				Show-IntunerHeader -View 'Device detail'
+				foreach ($irAction in @(@('S', 'Sync'), @('C', 'Compliance policies'), @('P', 'Configuration policies'), @('A', 'Apps'), @('T', 'Scripts'))) {
+					$script:irUiActions.Add([pscustomobject]@{ Key = $irAction[0]; Text = $irAction[1] })
+				}
+				Write-IntunerPrompt -Prompt 'Press ENTER for another device, or ESC to return: '
+				$irTestWidth = 64
+				[void]$irCapture.GetStringBuilder().Clear()
+				Write-IntunerScreen
+				$irMinimalFrame = $irCapture.ToString()
+				foreach ($irKey in @('S', 'C', 'P', 'A', 'T')) {
+					if (-not $irMinimalFrame.Contains(("[1;95m[{0}]" -f $irKey))) { throw 'Minimal layout must expose all device actions.' }
+				}
+				if ($irMinimalFrame -match 'ACTIONS') { throw 'Minimal layout must not draw a Sidebar.' }
+				$irTestWidth = 110
+				[void]$irCapture.GetStringBuilder().Clear()
+				Write-IntunerScreen
+				$irResizedFrame = $irCapture.ToString()
+				if ($irResizedFrame -notmatch 'ACTIONS' -or [regex]::Matches($irResizedFrame, 'Compliance policies').Count -ne 1) { throw 'Resizing must restore the Sidebar without duplicating its actions.' }
+				Show-IntunerHeader -View 'Reports -> Example'
+				Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER or ESC to return, C to export CSV: '
+				foreach ($irTestWidth in @(110, 64)) {
+					[void]$irCapture.GetStringBuilder().Clear()
+					Write-IntunerScreen
+					$irReportFrame = $irCapture.ToString()
+					if ([regex]::Matches($irReportFrame, 'reload').Count -ne 1 -or [regex]::Matches($irReportFrame, 'export CSV').Count -ne 1 -or $irReportFrame -notmatch '\[1;95mENTER' -or $irReportFrame -notmatch '\[1;95mESC') { throw 'Report actions must be displayed once while return keys remain visible after resizing.' }
+				}
+			}
+			finally { Set-Item -Path Function:\Get-IntunerLayout -Value $irRealLayout }
+			foreach ($irLookupType in @('device', 'user')) {
+				foreach ($irPaginated in @($false, $true)) {
+					[void]$irCapture.GetStringBuilder().Clear()
+					Show-IntunerHeader -View 'Lookup results'
+					if ($irPaginated) { for ($irIndex = 0; $irIndex -lt ($irLayout.BodyHeight + 2); $irIndex++) { Write-Host "Result $irIndex" } }
+					Write-IntunerPrompt -Prompt ('Select a {0} number: ' -f $irLookupType)
+					Write-IntunerScreen
+					$irLookupFrame = $irCapture.ToString()
+					if ($irLookupFrame -notmatch 'ENTER (?:for )?new search' -or $irLookupFrame -notmatch '\[1;95mENTER' -or $irLookupFrame -notmatch '\[1;95mESC') { throw 'Lookup footers must retain magenta ENTER and ESC on single and multiple pages.' }
+				}
+			}
+			foreach ($irConfirmation in @('Connect to Microsoft Graph now? (Y/n): ', 'Disconnect Microsoft Graph before exiting? (y/N): ')) {
+				Write-IntunerPrompt -Prompt $irConfirmation
+				$irKeys = @($script:irUiPromptSegments | Where-Object { $_.Color -eq 'Magenta' -and $_.Bold })
+				if ($irKeys.Count -ne 2 -or ($irKeys.Text -join '') -cnotin @('Yn', 'yN')) { throw 'Both confirmation keys must be bold magenta, preserving their case.' }
+				if (-not @($script:irUiPromptSegments | Where-Object { $_.Text -eq '/' -and $_.Color -eq 'White' -and -not $_.Bold }).Count) { throw 'Confirmation slash must stay white.' }
+			}
+			$irNavigationKeys = @('PAGE UP', 'PAGE DOWN', 'PGUP', 'PGDN', 'ENTER', 'ESC', 'R', 'E', 'S', 'A', 'B', 'C', 'D', 'F', 'G', 'M', 'ALL', 'L', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9')
+			Write-IntunerPrompt -Prompt ('Press {0}: ' -f ($irNavigationKeys -join ', '))
+			$irHighlightedKeys = @($script:irUiPromptSegments | Where-Object { $_.Color -eq 'Magenta' -and $_.Bold } | ForEach-Object { $_.Text })
+			if (($irHighlightedKeys -join '|') -ne ($irNavigationKeys -join '|')) { throw 'Navigation keys must be individually highlighted in bold magenta.' }
+			Show-IntunerHeader -View 'Reports -> Device Reports -> OS Versions -> Windows'
+			Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER or ESC to return to Device Reports: '
+			if ($script:irUiPromptSegments.Count -eq 0 -or $script:irUiCapturingPrompt -or ($script:irUiActions.Key -join ',') -ne 'R') { throw 'OS Versions must retain its prompt and Reload action for responsive rendering.' }
+			[void]$irCapture.GetStringBuilder().Clear()
+			Show-IntunerHeader -View 'Intune Service Health'
+			Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER or ESC to return to Main Menu: '
+			if ($script:irUiPromptSegments.Count -eq 0 -or $script:irUiCapturingPrompt -or ($script:irUiActions.Key -join ',') -ne 'R') { throw 'Service Health must retain its prompt and Reload action for responsive rendering.' }
+			for ($irLineIndex = 0; $irLineIndex -lt ($irLayout.BodyHeight + 2); $irLineIndex++) { Write-Host ('Health item {0}' -f $irLineIndex) }
+			Write-IntunerScreen
+			$irHealthFrame = $irCapture.ToString()
+			if ($irHealthFrame -notmatch 'PgDn.*ESC to return' -or $irHealthFrame -notmatch '\[1;95mESC' -or $irHealthFrame -match 'Press R|\[ENTER\]|\[ESC\]') { throw 'Paginated Service Health must expose magenta ESC after pagination without duplicate return actions.' }
+			$script:irUiLastLoadDurationSeconds = 4
+			$script:irUiLastLoadView = 'Intune Service Health'
+			[void]$irCapture.GetStringBuilder().Clear()
+			Write-IntunerScreen
+			if ($irCapture.ToString() -notmatch '4 sec') { throw 'Elapsed query time must appear in the report footer.' }
+			[void]$irCapture.GetStringBuilder().Clear()
+			Show-IntunerHeader -View 'Main Menu'
+			Write-IntunerScreen
+			if ($irCapture.ToString() -match '4 sec') { throw 'Elapsed query time must not appear in menus.' }
+			[void]$irCapture.GetStringBuilder().Clear()
+			Stop-IntunerScreen
+			$irExitText = $irCapture.ToString()
+			if ($script:irUiActive -or -not $irExitText.EndsWith(("{0}[{1};1H`r`n`r`n" -f $irEscape, $Host.UI.RawUI.WindowSize.Height))) { throw 'Exit must release UI buffering and place a blank line below the frame before the shell prompt.' }
+			if ($functionBodies['Exit-Intuner'].IndexOf('Stop-IntunerScreen') -lt $functionBodies['Exit-Intuner'].IndexOf('if ($script:irUiActive) { Write-IntunerScreen }')) { throw 'Exit must release the terminal only after drawing final messages.' }
+			if ([regex]::Matches($functionBodies['Write-IntunerScreen'], '\[Console\]::Write\(').Count -ne 1 -or $functionBodies['Write-IntunerScreen'] -match '\[Console\]::Clear\(') { throw 'Each frame must use one console write without visibly clearing the screen first.' }
+		}
+		finally {
+			[Console]::SetOut($irConsoleOutput)
+			$irCapture.Dispose()
+			$script:irUiActive = $irPreviousActive
+			$script:intunerName = $irPreviousName
+			$script:irTenantDisplayName = $irPreviousTenantName
+			$script:irUiLastLoadDurationSeconds = $irPreviousLoadDuration
+			$script:irUiLastLoadView = $irPreviousLoadView
+		}
+	}
+}
+catch { $failures.Add(('Atomic frame output core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($irName in @('Get-IntunerDisplayedPrompt', 'Get-IntunerActionRows', 'Show-IntunerHeader', 'Write-Host', 'Write-IntunerBold', 'Write-IntunerPrompt', 'Write-IntunerScreen', 'Write-IntunerTable', 'Write-IntunerSearchMatch', 'Write-IntunerReportCount', 'Write-IntunerCountHeader', 'Write-IntunerCatalogSearchResults')) {
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
+		}
+		$irContentWidth = 42
+		function Get-IntunerLayout {
+			param($Width, $Height)
+			return @{ ContentWidth = $irContentWidth + 2; HasSidebar = $false; TooSmall = $false; BodyHeight = [math]::Max(1, $Height - 8); MinimumWidth = 56; MinimumHeight = 12 }
+		}
+		$irOriginalOutput = [Console]::Out
+		$irCapture = [System.IO.StringWriter]::new()
+		$irPreviousActive = $script:irUiActive
+		$irPreviousName = $script:intunerName
+		try {
+			$script:intunerName = 'INTUNER'
+			Show-IntunerHeader -View 'User Lookup -> Test'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Property = 'Account enabled'; Value = $true }, [pscustomobject]@{ Property = 'Account enabled'; Value = $false }, [pscustomobject]@{ Property = 'Other'; Value = $false }) -Property @('Property', 'Value') -HighlightFalseValue
+			Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'A very long device name for testing'; OS = 'Windows'; Relationship = 'owned'; Management = 'Intune'; Compliance = 'compliant'; LastSync = '2026-11-12' }) -Property @('Name', 'OS', 'Relationship', 'Management', 'Compliance', 'LastSync') -ColorCompliance -ColorManagement
+			Write-IntunerSearchMatch -Rows @([pscustomobject]@{ Number = 1; Name = 'Long name'; UPN = 'person.long.email.address@example.com'; State = 'enabled' }) -SearchTerm 'person'
+			Write-IntunerCountHeader -ItemName 'devices'
+			Write-IntunerReportCount -Label 'A long device label to test resizing' -Count 1 -Total 2
+			Write-IntunerCatalogSearchResults -Rows @([pscustomobject]@{ Rank = 1; Name = 'A long catalog setting for testing resize behavior'; Type = 'settings'; Description = 'Setting description'; Id = 'setting' }) -QueryTerms @(@{ Text = 'setting' })
+			Write-IntunerPrompt -Prompt 'Select a user number: '
+			$irBlocks = @($script:irUiLines | Where-Object { $_ -is [pscustomobject] -and $_.Kind -eq 'Table' })
+			if ($irBlocks.Count -ne 6) { throw 'Tables and summaries must remain structured in the view buffer.' }
+			[Console]::SetOut($irCapture)
+			Write-IntunerScreen -InputText 'typed'
+			$irProfileSegments = @($irBlocks[0].CachedLines | ForEach-Object { $_ })
+			if (@($irProfileSegments | Where-Object { $_.Text -ceq ' True ' -and $_.Color -eq 'Black' -and $_.Background -eq 'Green' }).Count -ne 1 -or @($irProfileSegments | Where-Object { $_.Text -ceq ' False ' -and $_.Color -eq 'Black' -and $_.Background -eq 'Red' }).Count -ne 1) { throw 'Account enabled True/False must have padded black-on-green/red badges.' }
+			$irSmallHeader = ($irBlocks[1].CachedLines[0] | ForEach-Object { $_.Text }) -join ''
+			$irSmallUser = ($irBlocks[2].CachedLines | ForEach-Object { $_ } | ForEach-Object { $_.Text }) -join ''
+			if ($irSmallHeader -match 'LastSync' -or $irSmallUser -notmatch '\.\.\.') { throw 'Narrow tables must reduce columns and truncate long user results.' }
+			$irContentWidth = 100
+			[void]$irCapture.GetStringBuilder().Clear()
+			Write-IntunerScreen -InputText 'typed'
+			$irWideHeader = ($irBlocks[1].CachedLines[0] | ForEach-Object { $_.Text }) -join ''
+			$irWideUser = ($irBlocks[2].CachedLines | ForEach-Object { $_ } | ForEach-Object { $_.Text }) -join ''
+			$irWideCount = ($irBlocks[4].CachedLines | ForEach-Object { $_ } | ForEach-Object { $_.Text }) -join ''
+			$irWideCatalog = ($irBlocks[5].CachedLines | ForEach-Object { $_ } | ForEach-Object { $_.Text }) -join ''
+			if ($irWideHeader -notmatch 'LastSync' -or $irWideUser -notmatch 'person.long.email.address@example.com' -or $irWideCount -notmatch 'A long device label to test resizing' -or $irWideCatalog -notmatch 'A long catalog setting for testing resize behavior' -or $irBlocks[1].CachedWidth -ne 100 -or $irCapture.ToString() -notmatch 'typed') { throw 'A wider redraw must restore columns, labels and full search values without losing input.' }
+			$irContentWidth = 42
+			Write-IntunerScreen -InputText 'typed'
+			if ($irBlocks[1].CachedWidth -ne 42 -or $irBlocks[1].Parameters.Rows[0].Name -ne 'A very long device name for testing') { throw 'Shrinking must reflow without changing fetched records.' }
+			Show-IntunerHeader -View 'Table row mapping'
+			Write-IntunerTable -Rows @(
+				[pscustomobject]@{ Name = 'First event with a long wrapped description'; Result = 'success' }
+				[pscustomobject]@{ Name = ''; Result = '' }
+				[pscustomobject]@{ Name = 'Third event'; Result = 'failed' }
+			) -Property @('Name', 'Result') -ColorResult
+			Write-IntunerScreen
+			$irTable = $script:irUiLines[0]
+			$irSuccess = @(); $irFailure = @()
+			for ($irIndex = 0; $irIndex -lt $irTable.CachedLines.Count; $irIndex++) {
+				foreach ($irSegment in $irTable.CachedLines[$irIndex]) {
+					if ($irSegment.Text.Trim() -eq 'success') { $irSuccess += @{ Id = $irTable.CachedLineItemIds[$irIndex]; Color = $irSegment.Color } }
+					if ($irSegment.Text.Trim() -eq 'failed') { $irFailure += @{ Id = $irTable.CachedLineItemIds[$irIndex]; Color = $irSegment.Color } }
+				}
+			}
+			if ($irSuccess.Count -ne 1 -or $irSuccess[0].Id -notmatch ':record:0$' -or $irSuccess[0].Color -ne 'Green' -or $irFailure.Count -ne 1 -or $irFailure[0].Id -notmatch ':record:2$' -or $irFailure[0].Color -ne 'Red') { throw 'Wrapped and empty records must retain their own pagination identity and result color.' }
+			Show-IntunerHeader -View ('Main Menu -> ' + ('Long breadcrumb -> ' * 20) + 'Current view')
+			Write-Host '------' -ForegroundColor Cyan
+			[void]$irCapture.GetStringBuilder().Clear()
+			Write-IntunerScreen
+			$irEscape = [char]27
+			$irSeparatorPrefix = [regex]::Escape(("{0}[6;3H{0}[0;96m" -f $irEscape))
+			if ($script:irUiLines[0].Kind -ne 'Separator' -or $irCapture.ToString() -notmatch ($irSeparatorPrefix + '-{42}' + [regex]::Escape([string]$irEscape))) { throw 'A content separator must use the current content width.' }
+			$irTerminalWidth = $Host.UI.RawUI.WindowSize.Width
+			$irBreadcrumbDraws = [regex]::Matches($irCapture.ToString(), ([regex]::Escape([string]$irEscape) + '\[4;(\d+)H' + [regex]::Escape([string]$irEscape) + '\[[0-9;]+m([^\x1b]*)'))
+			foreach ($irDraw in $irBreadcrumbDraws) {
+				if ([int]$irDraw.Groups[1].Value -ge 9 -and [int]$irDraw.Groups[1].Value -lt $irTerminalWidth -and ([int]$irDraw.Groups[1].Value - 1 + $irDraw.Groups[2].Value.Length) -gt ($irTerminalWidth - 1)) { throw 'Breadcrumbs must not overwrite the right border.' }
+			}
+			$irContentWidth = 100
+			[void]$irCapture.GetStringBuilder().Clear()
+			Write-IntunerScreen
+			if ($irCapture.ToString() -notmatch ($irSeparatorPrefix + '-{100}' + [regex]::Escape([string]$irEscape))) { throw 'A separator must expand after resize.' }
+			$irContentWidth = 42
+			Show-IntunerHeader -View 'Audit & Change History -> Changes during last x days'
+			Write-Host 'UTC period: test; 281 matching events'
+			Write-IntunerTable -Rows @(1..281 | ForEach-Object { [pscustomobject]@{ Name = ('EVENT-{0}' -f $_); Value = if ($_ -eq 1) { 'Long event detail ' * 100 } else { 'Event detail' } } }) -Property @('Name', 'Value')
+			[void]$irCapture.GetStringBuilder().Clear()
+			Write-IntunerScreen
+			if ($irCapture.ToString() -notmatch 'UTC period:' -or $irCapture.ToString() -notmatch 'EVENT-1' -or $irCapture.ToString() -notmatch 'of 281' -or $script:irUiPageCount -le 1 -or 1 -notin $script:irUiPageItemNumbers) { throw 'An oversized first audit event must start on the summary page and preserve all 281 records in pagination.' }
+			Show-IntunerHeader -View 'Pagination test'
+			Write-IntunerTable -Rows @(1..40 | ForEach-Object { [pscustomobject]@{ Name = ('Device {0}' -f $_); Value = if ($_ -eq 40) { 'Long detail ' * 1000 } else { 'Long detail ' * 8 } } }) -Property @('Name', 'Value')
+			Write-Host 'After table'
+			Write-IntunerScreen
+			$irPagerRecordIds = @($script:irUiLines[0].CachedLineItemIds | Select-Object -Unique)
+			if ($irPagerRecordIds.Count -ne 40 -or $irCapture.ToString() -notmatch 'of 40') { throw 'Pagination totals must count 40 table records, not trailing content or wrapped lines.' }
+			$tallRecordPages = 0
+			for ($irPageIndex = 0; $irPageIndex -lt $script:irUiPageCount; $irPageIndex++) {
+				$script:irUiPageIndex = $irPageIndex
+				Write-IntunerScreen
+				if (40 -in $script:irUiPageItemNumbers) { $tallRecordPages++ }
+			}
+			if ($tallRecordPages -lt 2) { throw 'A record taller than one page must continue across pages without becoming multiple items.' }
+			$script:irUiPageIndex = 1
+			[void]$irCapture.GetStringBuilder().Clear()
+			Write-IntunerScreen
+			if ($script:irUiPageIndex -ne 1 -or $irCapture.ToString() -notmatch 'Page 2 of') { throw 'Pagination navigation must advance by logical pages.' }
+			$script:irUiPageIndex = 0
+			$script:irUiPageStartLine = [math]::Max(1, [int]($script:irUiWrappedAnchors.Count / 2))
+			Write-IntunerScreen
+			$irOldAnchor = $script:irUiWrappedAnchors[$script:irUiPageStartLine]
+			$irContentWidth = 100
+			Write-IntunerScreen
+			$irPageEnd = [math]::Min($script:irUiWrappedAnchors.Count - 1, $script:irUiPageStartLine + [math]::Max(1, $Host.UI.RawUI.WindowSize.Height - 9) - 1)
+			if (-not @($script:irUiWrappedAnchors[$script:irUiPageStartLine..$irPageEnd] | Where-Object { $_.Block -eq $irOldAnchor.Block -and $_.Offset -ge $irOldAnchor.Offset }).Count -and $irOldAnchor.Offset -lt ($script:irUiLines[0].CachedLines.Count - 1)) { throw 'Resizing must retain the visible table position when possible.' }
+			Show-IntunerHeader -View 'Text-only pages'
+			1..100 | ForEach-Object { Write-Host ('Note {0}' -f $_) }
+			[void]$irCapture.GetStringBuilder().Clear()
+			Write-IntunerScreen
+			if ($script:irUiPageCount -le 1 -or $script:irUiPageItemNumbers.Count -ne 0 -or $irCapture.ToString() -match 'Items \d') { throw 'Text-only pages must not report item counts.' }
+		}
+		finally { [Console]::SetOut($irOriginalOutput); $irCapture.Dispose(); $script:irUiActive = $irPreviousActive; $script:intunerName = $irPreviousName }
+	}
+}
+catch { $failures.Add(('Resizable table and account badge core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		$irDefinition = $functions | Where-Object Name -eq 'Read-IntunerInput' | Select-Object -First 1
+		Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
+		function Write-IntunerPrompt { param($Prompt) }
+		function Write-IntunerScreen { param($Prompt, $InputText) }
+		function Get-IntunerLayout { param($Width, $Height) throw 'Mock layout failure' }
+		$oldView = $script:irUiView; $oldSelections = $script:reportSelections
+		try {
+			$script:irUiView = ''; $script:reportSelections = $null
+			$irFailure = $null
+			try { Read-IntunerInput -Prompt 'Test: ' } catch { $irFailure = $_ }
+			if ($null -eq $irFailure -or $irFailure.Exception.Message -notmatch 'Mock layout failure') { throw 'Input must not swallow unexpected layout errors.' }
+			if ([Console]::IsInputRedirected) {
+				function Get-IntunerLayout { param($Width, $Height) @{ TooSmall = $false } }
+				$irFailure = $null
+				try { Read-IntunerInput -Prompt 'Test: ' } catch { $irFailure = $_ }
+				if ($null -eq $irFailure -or $irFailure.Exception.Message -notmatch 'interactive terminal') { throw 'Redirected keyboard input must fail with actionable feedback.' }
+			}
+		}
+		finally { $script:irUiView = $oldView; $script:reportSelections = $oldSelections }
+	}
+}
+catch { $failures.Add(('Interactive input error handling core regression: {0}' -f $_.Exception.Message)) }

@@ -1,0 +1,451 @@
+﻿
+try {
+	& {
+		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
+		$irProbe = @{ Calls = 0; Urls = [collections.generic.list[string]]::new(); Delays = [collections.generic.list[int]]::new() }
+		function Start-Sleep { param($Seconds) $irProbe.Delays.Add([int]$Seconds) }
+		function Get-GraphErrorDetail { param($ErrorRecord) $ErrorRecord.Exception.Message }
+		function Get-IntunerGraphEndpoint { return 'https://graph.microsoft.com' }
+		function Invoke-GraphBatch {
+			param($Requests, $ApiVersion)
+			$irProbe.Calls++
+			foreach ($request in $Requests) {
+				$irProbe.Urls.Add($request.url)
+				if ($request.url -eq '/throttled' -and $irProbe.Calls -eq 1) { @{ id = $request.id; status = 429; headers = @{ 'Retry-After' = '7' }; body = @{ error = @{ message = 'throttled' } } } }
+				elseif ($request.url -eq '/exhausted') { @{ id = $request.id; status = 503; headers = @{}; body = @{ error = @{ message = 'unavailable' } } } }
+				elseif ($request.url -eq '/forbidden') { @{ id = $request.id; status = 403; body = @{ error = @{ message = 'denied' } } } }
+				elseif ($request.url -eq '/first') { @{ id = $request.id; status = 200; body = @{ value = @('first'); '@odata.nextLink' = 'https://graph.microsoft.com/beta/next' } } }
+				else { @{ id = $request.id; status = 200; body = @{ value = @($request.url) } } }
+			}
+		}
+		$irResult = @(Get-IntunerBatchCollections -Collections @(@{ Url = '/first' }, @{ Url = '/throttled' }, @{ Url = '/exhausted' }, @{ Url = '/forbidden' }))
+		if (($irResult[0].Items -join ',') -ne 'first,/next' -or ($irResult[1].Items -join ',') -ne '/throttled' -or $irResult[1].Errors.Count -ne 0) { throw 'Batch retry must retain successful pages and recover throttled requests.' }
+		if ($irResult[2].Errors.Count -ne 1 -or $irResult[3].Errors.Count -ne 1 -or @($irProbe.Urls | Where-Object { $_ -eq '/exhausted' }).Count -ne 3 -or @($irProbe.Urls | Where-Object { $_ -eq '/forbidden' }).Count -ne 1 -or ($irProbe.Delays -join ',') -ne '5,2,8') { throw 'Batch retry must honor independent Retry-After delays, back off, and surface exhausted or non-retryable errors.' }
+		$irProbe.Calls = 0; $irProbe.Urls.Clear(); $irProbe.Delays.Clear()
+		function Invoke-GraphBatch {
+			param($Requests, $ApiVersion)
+			$irProbe.Calls++
+			foreach ($request in $Requests) { $irProbe.Urls.Add($request.url) }
+			if ($irProbe.Calls -eq 2) { throw "HTTP 429`nRetry-After: 3" }
+			foreach ($request in $Requests) { @{ id = $request.id; status = 200; body = @{ value = @($request.url) } } }
+		}
+		$irResult = @(Get-IntunerBatchCollections -Collections @(1..21 | ForEach-Object { @{ Url = ('/item{0}' -f $_) } }))
+		if ($irResult.Count -ne 21 -or $irResult[20].Items[0] -ne '/item21' -or @($irProbe.Urls | Where-Object { $_ -eq '/item1' }).Count -ne 1 -or @($irProbe.Urls | Where-Object { $_ -eq '/item21' }).Count -ne 2 -or ($irProbe.Delays -join ',') -ne '3') { throw 'A throttled outer batch must retry only its failed chunk and retain earlier successes.' }
+	}
+}
+catch { $failures.Add(('Batch throttling core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($name in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections', 'Get-CompliancePolicyPlatform', 'Show-CompliancePoliciesReport')) {
+			$irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
+		}
+		$probe = @{ Urls = [collections.generic.list[string]]::new(); Rows = @(); Delays = [collections.generic.list[int]]::new(); Attempts = 0 }
+		function Get-IntunerGraphEndpoint { 'https://graph.microsoft.com' }
+		function Start-Sleep { param($Seconds) $probe.Delays.Add([int]$Seconds) }
+		function Invoke-GraphBatch {
+			param($Requests, $ApiVersion)
+			foreach ($request in $Requests) {
+				$probe.Urls.Add($request.url)
+				if ($request.url -eq '/first') { @{ id = $request.id; status = 200; body = @{ value = @(@{ id = 'member' }); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/next' } } }
+				elseif ($request.url -like '*/ok/deviceStatusOverview') {
+					$probe.Attempts++
+					if ($probe.Attempts -eq 1) { @{ id = $request.id; status = 429; headers = @{ 'Retry-After' = '1' }; body = @{ error = @{ message = 'throttled' } } } }
+					else { @{ id = $request.id; status = 200; body = @{ failedCount = 2 } } }
+				}
+			}
+		}
+		$first = @(Get-IntunerBatchCollections -Collections @(@{ Url = '/first'; FirstPageOnly = $true }) -ApiVersion 'v1.0')
+		if ($first[0].Items.Count -ne 1 -or -not $first[0].HasNext -or $probe.Urls.Count -ne 1) { throw 'First-page probes must not request the next page.' }
+		function Test-GraphAccess { param($RequiredScopes) $true }
+		function Read-IntunerPlatformSelection { param($ReportName, $ReturnMenu, $ViewName) 'Windows' }
+		function Get-IntunerReportDevices { param($Platforms, $Select) @(@{ id = 'device'; operatingSystem = 'Windows' }) }
+		function Get-GraphCollection { param($Uri) @(@{ id = 'ok'; displayName = 'OK'; '@odata.type' = '#microsoft.graph.windows10CompliancePolicy' }, @{ id = 'missing'; displayName = 'Missing'; '@odata.type' = '#microsoft.graph.windows10CompliancePolicy' }) }
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Show-IntunerHeader { param($View) }
+		function Write-IntunerTable { param($Rows, $Property, [switch]$BoldFirstRow) $probe.Rows = @($Rows) }
+		function Write-Host { param($Object, $ForegroundColor) }
+		function Wait-IntunerReport { param($ReturnMenu) }
+		Show-CompliancePoliciesReport
+		$missing = @($probe.Rows | Where-Object Policy -eq 'Missing')
+		$ok = @($probe.Rows | Where-Object Policy -eq 'OK')
+		if ($missing.Count -ne 1 -or $missing[0].NonCompliantDevices -ne 'Unavailable' -or $ok.Count -ne 1 -or $ok[0].NonCompliantDevices -ne 2 -or ($probe.Delays -join ',') -ne '1') { throw 'Missing policy responses must remain unavailable and throttled reads must retry.' }
+	}
+}
+catch { $failures.Add(('Policy response and first-page batch core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($name in @('Get-IntunerReportDevices', 'Invoke-IntunerReport')) { $irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
+		$script:irGraphCacheIdentity = 'identity'
+		$script:irReportForceDeviceRefresh = $false
+		$script:irLookupInventoryCache = @{ devices = @{ LoadedAtUtc = [datetime]::UtcNow; Fields = @('id', 'operatingSystem', 'model'); Items = @(@{ id = 'win'; operatingSystem = 'Windows'; model = 'M' }, @{ id = 'ios'; operatingSystem = 'iOS'; model = 'I' }) } }
+		$probe = @{ Reads = 0; Iterations = 0; Seen = [collections.generic.list[string]]::new() }
+		function New-ManagedDeviceCollectionUri { param($Platforms, $Select) 'devices' }
+		function Get-GraphCollection { param($Uri) $probe.Reads++; @{ id = 'fresh'; operatingSystem = 'Windows'; model = 'M' } }
+		if ((@(Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem').id -join ',') -ne 'win' -or $probe.Reads) { throw 'Report must reuse only compatible cached platform records.' }
+		[void](Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,missing')
+		if ($probe.Reads -ne 1) { throw 'Missing fields must trigger a Graph read.' }
+		Invoke-IntunerReport -Action {
+			$probe.Iterations++
+			$probe.Seen.Add((@(Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem').id -join ','))
+			if ($probe.Iterations -eq 1) { $script:reloadReport = $true }
+		}
+		if (($probe.Seen -join ',') -ne 'win,fresh' -or $probe.Reads -ne 2 -or $script:irReportForceDeviceRefresh) { throw 'Report reload must bypass the device cache and restore prior state.' }
+	}
+}
+catch { $failures.Add(('Report inventory reuse and reload core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections', 'ConvertFrom-IntunerSearchQuery', 'Get-IntunerSearchRank', 'Format-IntunerCatalogDescription', 'Get-IntunerSearchResults')) {
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
+		}
+		$irProbe = @{ Events = [collections.generic.list[string]]::new(); SlowAttempts = 0; FailNext = $false }
+		function Get-IntunerGraphEndpoint { 'https://graph.microsoft.com' }
+		function Get-GraphErrorDetail { param($ErrorRecord) $ErrorRecord.Exception.Message }
+		function Start-Sleep { param($Seconds) $irProbe.Events.Add(('sleep:{0}' -f $Seconds)) }
+		function Invoke-GraphBatch {
+			param($Requests, $ApiVersion)
+			foreach ($request in $Requests) {
+				$irProbe.Events.Add(('request:{0}' -f $request.url))
+				if ($request.url -eq '/slow') {
+					$irProbe.SlowAttempts++
+					if ($irProbe.SlowAttempts -eq 1) { @{ id = $request.id; status = 429; headers = @{ 'Retry-After' = '2' }; body = @{ error = @{ message = 'throttled' } } }; continue }
+				}
+				if ($request.url -eq '/fast' -or $request.url -like '/devices?*') {
+					@{ id = $request.id; status = 200; body = @{ value = @(@{ id = '1'; deviceName = 'Alpha' }); '@odata.nextLink' = 'https://graph.microsoft.com/beta/next' } }
+				}
+				elseif ($request.url -eq '/next' -and $irProbe.FailNext) {
+					@{ id = $request.id; status = 403; body = @{ error = @{ message = 'denied' } } }
+				}
+				else { @{ id = $request.id; status = 200; body = @{ value = @(@{ id = '2'; deviceName = 'Beta' }) } } }
+			}
+		}
+		$metrics = @{}
+		$irPages = @(Get-IntunerBatchCollections -Collections @(@{ Url = '/fast' }, @{ Url = '/slow' }) -Metrics $metrics -OnPage { param($request, $items) $irProbe.Events.Add(('page:{0}' -f $request.Url)) })
+		if ($irProbe.Events.IndexOf('request:/next') -ge $irProbe.Events.IndexOf('sleep:2') -or $irProbe.Events.IndexOf('page:/fast') -ge $irProbe.Events.IndexOf('request:/next') -or $irPages[0].Items.Count -ne 0 -or $metrics.Requests -ne 4 -or $metrics.Pages -ne 3 -or $metrics.Retries -ne 1 -or $metrics.Throttles -ne 1) { throw 'Healthy pages must be streamed before waiting for a throttled source; metrics must count requests and retries.' }
+
+		$script:irGraphCacheIdentity = 'identity-a'; $script:irSearchInventoryCache = @{}; $irProbe.Events.Clear()
+		$categories = @(@{ Name = 'Devices'; Endpoints = @(@{ Path = 'devices'; Property = 'deviceName' }) })
+		$first = @(Get-IntunerSearchResults -Categories $categories -SearchTerm 'Alpha')
+		$second = @(Get-IntunerSearchResults -Categories $categories -SearchTerm 'Beta')
+		if ($first[0].Matches.Count -ne 1 -or $second[0].Matches.Count -ne 1 -or $second[0].Matches[0].Name -ne 'Beta' -or @($irProbe.Events | Where-Object { $_ -like 'request:*' }).Count -ne 2 -or $script:irSearchInventoryCache.Count -ne 1) { throw 'A complete inventory must be reused for a different search term.' }
+		$cacheKey = @($script:irSearchInventoryCache.Keys)[0]
+		$script:irSearchInventoryCache[$cacheKey].LoadedAtUtc = [datetime]::UtcNow.AddMinutes(-3)
+		$irProbe.Events.Clear(); $irProbe.FailNext = $true
+		$partial = @(Get-IntunerSearchResults -Categories $categories -SearchTerm '*')
+		if ($partial[0].Errors.Count -ne 1 -or $script:irSearchInventoryCache.Count -ne 0 -or @($irProbe.Events | Where-Object { $_ -like 'request:*' }).Count -ne 2) { throw 'Expired or incomplete inventories must not be cached.' }
+		$irProbe.FailNext = $false; $irProbe.Events.Clear()
+		[void](Get-IntunerSearchResults -Categories $categories -SearchTerm '*')
+		if (@($irProbe.Events | Where-Object { $_ -like 'request:*' }).Count -ne 2 -or $script:irSearchInventoryCache.Count -ne 1) { throw 'An incomplete inventory must be fetched again.' }
+		$script:irGraphCacheIdentity = $null; $irProbe.Events.Clear()
+		[void](Get-IntunerSearchResults -Categories $categories -SearchTerm '*')
+		if (@($irProbe.Events | Where-Object { $_ -like 'request:*' }).Count -ne 2) { throw 'An unidentified session must not reuse cached inventories.' }
+	}
+}
+catch { $failures.Add(('Search streaming and inventory cache core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		$irParsedFunction = ($functions | Where-Object Name -eq 'Show-IntunerGlobalSearch' | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
+		$irProbe = @{ Choice = ''; Fail = $false }
+		function Show-IntunerHeader { param($View) }
+		function Get-IntunerSearchCategories { return @{ Name = 'Devices'; Scopes = @('read') } }
+		function Write-IntunerMenuOption { param($Key, $Text) }
+		function Write-Host { param($Object, $ForegroundColor, [switch]$NoNewline) }
+		function Write-IntunerBold { param($Text, $ForegroundColor, [switch]$NoNewline) }
+		function Read-IntunerMenuSelection { param($Prompt, $ChoiceCount) return '1' }
+		function Test-GraphAccess { param($RequiredScopes) return $true }
+		function Read-IntunerInput { param($Prompt) return 'Alpha' }
+		function ConvertFrom-IntunerSearchQuery { param($SearchTerm) return @{ Text = 'Alpha' } }
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Get-IntunerSearchResults {
+			param($Categories, $SearchTerm)
+			if ($irProbe.Fail) { throw 'Search failed' }
+			return [pscustomobject]@{ Category = 'Devices'; Matches = [collections.generic.list[object]]::new(); Errors = [collections.generic.list[string]]::new() }
+		}
+		function Get-GraphErrorDetail { param($ErrorRecord) return $ErrorRecord.Exception.Message }
+		function Wait-IntunerReport { param($ReturnMenu, [switch]$AllowNextSearch, [ref]$NavigationChoice) $NavigationChoice.Value = $irProbe.Choice }
+		foreach ($irCase in @(@{ Choice = 'R'; Fail = $false; Retained = $false }, @{ Choice = 'S'; Fail = $false; Retained = $true }, @{ Choice = 'R'; Fail = $true; Retained = $false })) {
+			$irProbe.Choice = $irCase.Choice; $irProbe.Fail = $irCase.Fail; $script:irSearchInventoryCache = @{ cached = 'value' }
+			Show-IntunerGlobalSearch
+			if ([bool]$script:irSearchInventoryCache.Count -ne $irCase.Retained) { throw 'R must clear search inventories after success or failure; S must retain them.' }
+		}
+	}
+}
+catch { $failures.Add(('Search refresh navigation core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($name in @('Get-IntunerSearchCategories', 'Show-IntunerGlobalSearch', 'Read-IntunerMenuSelection', 'ConvertFrom-IntunerSearchQuery')) {
+			$irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
+		}
+		$probe = @{ Inputs = [collections.generic.queue[string]]::new(); Options = [collections.generic.list[string]]::new(); Headings = [collections.generic.list[string]]::new(); Selected = @(); Scopes = @() }
+		function Show-IntunerHeader { param($View) }
+		function Write-IntunerMenuOption { param($Key, $Text) $probe.Options.Add("$Key`:$Text") }
+		function Write-IntunerBold { param($Text, $ForegroundColor, [switch]$NoNewline) $probe.Headings.Add($Text) }
+		function Write-Host { param($Object, $ForegroundColor) }
+		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $probe.Inputs.Dequeue() }
+		function Test-GraphAccess { param($RequiredScopes) $probe.Scopes = @($RequiredScopes); $true }
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Get-IntunerSearchResults { param($Categories, $SearchTerm) $probe.Selected = @($Categories | ForEach-Object Name) }
+		function Wait-IntunerReport { param($ReturnMenu, [switch]$AllowNextSearch, [ref]$NavigationChoice) }
+		$expectedNames = @('Apps', 'App Configuration Policies', 'App Protection Policies', 'Devices', 'Autopilot Profiles', 'Enrollment Configurations', 'Configuration Policies', 'Compliance Policies', 'Available Catalog Settings', 'Windows Update Policies', 'Scripts', 'Remediations')
+		$keys = @('1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C')
+		$previousSelections = $script:reportSelections
+		try {
+			$script:reportSelections = @{}
+			foreach ($index in 0..11) {
+				$probe.Options.Clear(); $probe.Headings.Clear()
+				$probe.Inputs.Enqueue($keys[$index]); $probe.Inputs.Enqueue('test')
+				Show-IntunerGlobalSearch
+				if (($probe.Selected -join ',') -ne $expectedNames[$index]) { throw "Shortcut $($keys[$index]) selected the wrong category." }
+				if ($index -eq 0) {
+					$expectedOptions = @(for ($i = 0; $i -lt $keys.Count; $i++) { "$($keys[$i]):$($expectedNames[$i])" }) + @('0:All categories', 'M:Select multiple categories')
+					if (($probe.Options -join '|') -ne ($expectedOptions -join '|') -or (($probe.Headings | Select-Object -First 4) -join '|') -ne 'APPLICATIONS|DEVICES & ENROLLMENT|POLICIES & CONFIGURATION|SCRIPTS & REMEDIATIONS') { throw 'Global Search groups, order, shortcuts or actions do not match the menu.' }
+				}
+			}
+			$probe.Inputs.Enqueue('0'); $probe.Inputs.Enqueue('test')
+			Show-IntunerGlobalSearch
+			if (($probe.Selected -join '|') -ne ($expectedNames -join '|')) { throw 'All must search every displayed category in menu order.' }
+			$probe.Inputs.Enqueue('M'); $probe.Inputs.Enqueue('1,10,12'); $probe.Inputs.Enqueue('test')
+			Show-IntunerGlobalSearch
+			if (($probe.Selected -join '|') -ne 'Apps|Windows Update Policies|Remediations') { throw 'Multiple selection must map numbers to the displayed categories.' }
+		}
+		finally { $script:reportSelections = $previousSelections }
+	}
+}
+catch { $failures.Add(('Global Search grouped menu regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		$irProbe = @{ Allowed = $true; Urls = [collections.generic.list[string]]::new() }
+		function Get-IntunerSearchCategories { return @(@{ Name = 'Devices'; Scopes = @('read'); Endpoints = @(@{ Path = 'devices'; Property = 'deviceName' }) }) }
+		function Test-GraphAccess { param($RequiredScopes, [switch]$NoWaitOnMissingScopes) return $irProbe.Allowed }
+		function Get-IntunerBatchCollections {
+			param($Collections, $Metrics, $OnPage)
+			$irProbe.Urls.Add($Collections[0].Url)
+			$Metrics.Requests = 2; $Metrics.Pages = 1; $Metrics.Retries = 1; $Metrics.Throttles = 1
+			[void](& $OnPage $Collections[0] @(@{ id = 'private' }, @{ id = 'private2' }))
+			return [pscustomobject]@{ Errors = @() }
+		}
+		$rows = @(& $irSearchBenchmark)
+		if ($rows.Count -ne 2 -or $rows[0].PageSize -ne 'default' -or $rows[1].PageSize -ne '100' -or $rows[1].Items -ne 2 -or $rows[1].Requests -ne 2 -or $rows[1].Throttles -ne 1 -or $irProbe.Urls[0] -ne '/devices?$select=id,deviceName' -or $irProbe.Urls[1] -ne '/devices?$select=id,deviceName&$top=100') { throw 'Benchmark must compare both page sizes and report counts without returning records.' }
+		$irProbe.Allowed = $false; $irProbe.Urls.Clear(); $denied = $false
+		try { [void](& $irSearchBenchmark) } catch { $denied = $true }
+		if (-not $denied -or $irProbe.Urls.Count) { throw 'Benchmark must not query Graph when access validation fails.' }
+	}
+}
+catch { $failures.Add(('Search page benchmark core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		$irProbe = @{ Allowed = $true; Urls = [collections.generic.list[string]]::new() }
+		function Get-IntunerAssignmentRequiredScopes { param($AdditionalScopes) return @('read') }
+		function Test-GraphAccess { param($RequiredScopes, [switch]$NoWaitOnMissingScopes) return $irProbe.Allowed }
+		function Get-IntunerBatchCollections {
+			param($Collections, $ApiVersion, $Metrics, $OnPage)
+			$irProbe.Urls.Add(('{0}:{1}' -f $ApiVersion, $Collections[0].Url))
+			$Metrics.Requests = 1; $Metrics.Pages = 1; $Metrics.Retries = 0; $Metrics.Throttles = 0
+			[void](& $OnPage $Collections[0] @(@{ id = 'private' }))
+			return [pscustomobject]@{ Errors = @() }
+		}
+		$rows = @(& $irDeviceLookupBenchmark 'device' 'app' '11111111-1111-1111-1111-111111111111' 'user')
+		if ($rows.Count -ne 24 -or @($rows | Where-Object { $_.Items -ne 1 -or $_.Error }).Count -or
+			$irProbe.Urls[0] -ne 'v1.0:/deviceManagement/managedDevices?$select=id,deviceName,operatingSystem' -or
+			$irProbe.Urls[1] -ne 'v1.0:/deviceManagement/managedDevices?$select=id,deviceName,operatingSystem&$top=100' -or
+			@($irProbe.Urls | Where-Object { $_ -eq 'beta:/deviceAppManagement/mobileApps/app/deviceStatuses?$top=100' }).Count -ne 1) {
+			throw 'Device benchmark must compare both page sizes and report counts for the selected read endpoints.'
+		}
+		$irProbe.Urls.Clear(); $irProbe.Allowed = $false; $denied = $false
+		try { [void](& $irDeviceLookupBenchmark 'device' '' '' '') } catch { $denied = $true }
+		if (-not $denied -or $irProbe.Urls.Count) { throw 'Device benchmark must not query Graph when access validation fails.' }
+		$irProbe.Allowed = $true; $denied = $false
+		try { [void](& $irDeviceLookupBenchmark '' '' '' '') } catch { $denied = $true }
+		if (-not $denied -or $irProbe.Urls.Count) { throw 'Device benchmark must require a device ID before querying Graph.' }
+	}
+}
+catch { $failures.Add(('Device Lookup page benchmark core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		$probe = @{ Allowed = $true; Urls = [collections.generic.list[string]]::new() }
+		function Test-GraphAccess { param($RequiredScopes, [switch]$NoWaitOnMissingScopes) $probe.Allowed }
+		function Get-IntunerBatchCollections {
+			param($Collections, $ApiVersion, $Metrics, $OnPage)
+			if ($ApiVersion -ne 'v1.0') { throw 'Benchmark must use v1.0.' }
+			$probe.Urls.Add($Collections[0].Url)
+			$Metrics.Requests = 1; $Metrics.Pages = 1; $Metrics.Retries = 0; $Metrics.Throttles = 0
+			[void](& $OnPage $Collections[0] @(@{ id = 'private' }))
+			[pscustomobject]@{ Errors = @() }
+		}
+		$rows = @(& $irLookupAuditBenchmark)
+		if ($rows.Count -ne 4 -or @($rows | Where-Object { $_.Items -ne 1 -or $_.Error }).Count -or $probe.Urls[1] -notmatch '\&\$top=100$' -or $probe.Urls[2] -notmatch '^/deviceManagement/auditEvents\?\$filter=') { throw 'Lookup/Audit benchmark must report aggregate samples for both page sizes.' }
+		$probe.Allowed = $false; $probe.Urls.Clear(); $denied = $false
+		try { [void](& $irLookupAuditBenchmark) } catch { $denied = $true }
+		if (-not $denied -or $probe.Urls.Count) { throw 'Lookup/Audit benchmark must not query without access.' }
+	}
+}
+catch { $failures.Add(('Lookup/Audit page benchmark core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-GraphCollection', 'Add-IntunerDeviceAppStates', 'Get-IntunerLayout', 'Write-IntunerTable')) {
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
+		}
+		$irProbe = @{ Calls = 0; Delays = [collections.generic.list[int]]::new(); Colors = [collections.generic.list[object]]::new() }
+		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) return $Uri }
+		function Start-Sleep { param($Seconds) $irProbe.Delays.Add([int]$Seconds) }
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $ErrorAction)
+			$irProbe.Calls++
+			if ($Uri -eq 'page1' -and $irProbe.Calls -eq 1) { throw "HTTP 429`nRetry-After: 7" }
+			if ($Uri -eq 'page1') { return @{ value = @('first'); '@odata.nextLink' = 'page2' } }
+			return @{ value = @('second') }
+		}
+		$irPages = @(Get-GraphCollection -Uri 'page1')
+		if (($irPages -join ',') -ne 'first,second' -or $irProbe.Calls -ne 3 -or ($irProbe.Delays -join ',') -ne '7') { throw 'Throttled page must honor Retry-After and retain all pages.' }
+		function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) $irProbe.Calls++; throw 'HTTP 429' }
+		$irProbe.Calls = 0; $irProbe.Delays.Clear()
+		try { Get-GraphCollection -Uri 'page1' -RetryThrottle; throw 'Expected throttling failure.' }
+		catch { if ($_.Exception.Message -notmatch '429') { throw } }
+		if ($irProbe.Calls -ne 3 -or ($irProbe.Delays -join ',') -ne '5,10') { throw 'Throttling retries must be bounded and back off when Retry-After is absent.' }
+		function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) $irProbe.Calls++; throw 'HTTP 403' }
+		$irProbe.Calls = 0; $irProbe.Delays.Clear()
+		try { Get-GraphCollection -Uri 'page1' -RetryThrottle; throw 'Expected access failure.' }
+		catch { if ($_.Exception.Message -notmatch '403') { throw } }
+		if ($irProbe.Calls -ne 1 -or $irProbe.Delays.Count) { throw 'Non-throttling failures must not be retried.' }
+		function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) $irProbe.Calls++; if ($irProbe.Calls -eq 1) { throw 'HTTP 503' }; return @{ value = @('recovered') } }
+		$irProbe.Calls = 0; $irProbe.Delays.Clear()
+		if ((@(Get-GraphCollection -Uri 'page1') -join ',') -ne 'recovered' -or $irProbe.Calls -ne 2 -or ($irProbe.Delays -join ',') -ne '5') { throw 'Collection requests must retry transient 503 errors by default.' }
+		function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) $irProbe.Calls++; throw "HTTP 429`nRetry-After: 61" }
+		$irProbe.Calls = 0; $irProbe.Delays.Clear()
+		try { Get-GraphCollection -Uri 'page1'; throw 'Expected long retry delay failure.' }
+		catch { if ($_.Exception.Message -notmatch '429') { throw } }
+		if ($irProbe.Calls -ne 1 -or $irProbe.Delays.Count) { throw 'Collection retries must not wait beyond the 60-second limit.' }
+		function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) $irProbe.Calls++; throw 'HTTP 429' }
+		$irProbe.Calls = 0; $irProbe.Delays.Clear()
+		try { Get-GraphCollection -Uri 'page1' -RetryThrottle:$false; throw 'Expected throttling failure.' }
+		catch { if ($_.Exception.Message -notmatch '429') { throw } }
+		if ($irProbe.Calls -ne 1 -or $irProbe.Delays.Count) { throw 'Explicitly disabling collection retries must be honored.' }
+		foreach ($irInvalid in @(@{}, @{ value = $null }, @{ value = 'not-an-array' }, @{ value = @($null) })) {
+			function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) $irInvalid }
+			try { [void](Get-GraphCollection -Uri 'page1'); throw 'Expected malformed collection failure.' }
+			catch { if ($_.Exception.Message -notmatch 'invalid value array') { throw } }
+		}
+		$irProbe.Calls = 0
+		function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) $irProbe.Calls++; @{ value = @('record'); '@odata.nextLink' = 'page1' } }
+		try { [void](Get-GraphCollection -Uri 'page1'); throw 'Expected repeated page failure.' }
+		catch { if ($_.Exception.Message -notmatch 'repeated paging URL') { throw } }
+		if ($irProbe.Calls -ne 1) { throw 'Repeated paging links must not be fetched again.' }
+		function Get-IntunerBatchCollections {
+			param($Collections, $OnPage)
+			$irProbe.Requests = @($Collections)
+			foreach ($request in $Collections) {
+				$items = [collections.generic.list[object]]::new()
+				$errors = [collections.generic.list[string]]::new()
+				if ($request.Id -eq 'bad') {
+					if ($null -ne $OnPage) { [void](& $OnPage $request @(@{ deviceId = 'device'; installState = 'installed' })) }
+					$errors.Add('HTTP 429')
+				}
+				elseif ($request.Id -eq 'app') {
+					$items.Add(@{ deviceId = 'device'; installState = 'installed' })
+					$items.Add(@{ deviceId = 'device'; installState = 'failed' })
+					$items.Add(@{ deviceId = 'other'; installState = 'notInstalled' })
+				}
+				if ($null -ne $OnPage -and $errors.Count -eq 0) { [void](& $OnPage $request $items.ToArray()) }
+				[pscustomobject]@{ Request = $request; Items = $items; Errors = $errors }
+			}
+		}
+		$script:irGraphCacheIdentity = 'test-identity'
+		$script:irDeviceAppStateCache = $null
+		$data = [pscustomobject]@{ Rows = @(
+			[pscustomobject]@{ Category = 'Apps'; Id = 'app' },
+			[pscustomobject]@{ Category = 'Apps'; Id = 'app' },
+			[pscustomobject]@{ Category = 'Apps'; Id = 'bad' },
+			[pscustomobject]@{ Category = 'Apps'; Id = 'empty' }
+		); Warnings = @() }
+		Add-IntunerDeviceAppStates -Device @{ id = 'device' } -AssignmentData $data
+		if ($irProbe.Requests.Count -ne 3 -or $data.Rows[0].State -ne 'failed, installed' -or $data.Rows[1].State -ne $data.Rows[0].State -or $data.Rows[2].State -ne 'Unavailable' -or $data.Rows[3].State -ne 'Not reported' -or $data.Warnings.Count -ne 1) { throw 'App states must use device IDs, retain conflicting states, avoid duplicate requests and warn on failure.' }
+		Add-IntunerDeviceAppStates -Device @{ id = 'device' } -AssignmentData $data
+		if ($irProbe.Requests.Count -ne 1 -or $irProbe.Requests[0].Id -ne 'bad') { throw 'Only incomplete app states must be fetched again.' }
+		$script:irDeviceAppStateCache.Entries['app'].LoadedAtUtc = [datetime]::UtcNow.AddMinutes(-3)
+		Add-IntunerDeviceAppStates -Device @{ id = 'device' } -AssignmentData $data
+		if ($irProbe.Requests.Count -ne 2) { throw 'Expired app states must be fetched again.' }
+		Add-IntunerDeviceAppStates -Device @{ id = 'other' } -AssignmentData $data
+		if ($irProbe.Requests.Count -ne 3 -or $data.Rows[0].State -ne 'notInstalled') { throw 'App states must not be reused across devices.' }
+		$script:irGraphCacheIdentity = 'other-identity'
+		Add-IntunerDeviceAppStates -Device @{ id = 'other' } -AssignmentData $data
+		if ($irProbe.Requests.Count -ne 3) { throw 'App states must not be reused across Graph identities.' }
+		function Write-Host { param($Object, $ForegroundColor, [switch]$NoNewline) $irProbe.Colors.Add(@{ Text = [string]$Object; Color = [string]$ForegroundColor }) }
+		function Write-IntunerBold { param($Text, $ForegroundColor) }
+		Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'A'; State = 'installed' }, [pscustomobject]@{ Name = 'B'; State = 'failed' }, [pscustomobject]@{ Name = 'C'; State = 'Not reported' }) -Property @('Name', 'State') -ColorAppState
+		foreach ($expected in @(@('installed', 'Green'), @('failed', 'Red'), @('Not reported', 'Yellow'))) {
+			if (@($irProbe.Colors | Where-Object { $_.Text.Trim() -eq $expected[0] -and $_.Color -eq $expected[1] }).Count -ne 1) { throw ('App state color missing for {0}.' -f $expected[0]) }
+		}
+	}
+}
+catch { $failures.Add(('Device policy and app state core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($name in @('Invoke-IntunerReport', 'Wait-IntunerReport', 'Read-IntunerPlatformSelection', 'Show-DeviceSyncAgeReport')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $definition.Name) -Value ($definition.Body.GetScriptBlock())
+		}
+		$irFixedNow = [datetimeoffset]::Parse('2026-12-03T12:00:00Z')
+		function Get-Date { $irFixedNow.UtcDateTime }
+		$probe = @{ Answers = [collections.generic.queue[string]]::new(); Prompts = [collections.generic.list[string]]::new(); Counts = [collections.generic.list[object]]::new(); Headers = [collections.generic.list[object]]::new(); Platforms = [collections.generic.list[string]]::new(); Exports = [collections.generic.list[object]]::new(); Selects = [collections.generic.list[string]]::new(); Refresh = [collections.generic.list[bool]]::new() }
+		$devices = @(
+			@{ id = 'old'; deviceName = 'Old'; serialNumber = 'S1'; operatingSystem = 'Windows'; lastSyncDateTime = $irFixedNow.AddDays(-11).ToString('o') },
+			@{ id = 'boundary'; deviceName = 'Boundary'; operatingSystem = 'Windows'; lastSyncDateTime = $irFixedNow.AddDays(-10).ToString('o') },
+			@{ id = 'recent'; deviceName = 'Recent'; operatingSystem = 'Windows'; lastSyncDateTime = $irFixedNow.AddDays(-9).ToString('o') },
+			@{ id = 'unknown'; deviceName = 'Unknown'; operatingSystem = 'Windows'; lastSyncDateTime = 'invalid' },
+			@{ id = 'missing'; deviceName = 'Missing'; operatingSystem = 'Windows'; lastSyncDateTime = $null },
+			@{ id = 'ios-old'; deviceName = 'iOS old'; serialNumber = 'S2'; operatingSystem = 'iOS'; lastSyncDateTime = $irFixedNow.AddDays(-30).ToString('o') }
+		)
+		function Test-GraphAccess { param($RequiredScopes) $true }
+		function Show-IntunerHeader { param($View) $script:irUiView = $View }
+		function Write-IntunerMenuOption { param($Key, $Text) }
+		function Write-Host { param($Object, $ForegroundColor) }
+		function Write-IntunerBold { param($Text, $ForegroundColor) $probe.Platforms.Add($Text) }
+		function Read-IntunerInput {
+			param($Prompt, [switch]$SingleKey)
+			$probe.Prompts.Add($Prompt)
+			if ($Prompt -eq 'Select a platform: ' -and $script:reportSelections.ContainsKey($Prompt)) { return $script:reportSelections[$Prompt] }
+			return $probe.Answers.Dequeue()
+		}
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Get-IntunerReportDevices { param($Platforms, $Select) $probe.Selects.Add($Select); $probe.Refresh.Add([bool]$script:irReportForceDeviceRefresh); $devices }
+		function Write-IntunerCountHeader { param($ItemName, [switch]$ShortPercent) $probe.Headers.Add(@{ Name = $ItemName; Short = [bool]$ShortPercent }) }
+		function Write-IntunerReportCount {
+			param($Label, $Count, $Total, $Color, [switch]$Bold)
+			$row = [pscustomobject]@{ Label = $Label; Count = $Count; Total = $Total; Percent = 0 }
+			$probe.Counts.Add($row)
+			$script:irReportCountRows.Add($row)
+		}
+		function Invoke-IntunerReportCsvExport { param($Tables, $View) $probe.Exports.Add(@($Tables)) }
+		$script:deviceReportScopes = @('DeviceManagementManagedDevices.Read.All')
+		foreach ($answer in @('6', '2', 'bad', '10', 'C', 'R', 'ESC')) { $probe.Answers.Enqueue($answer) }
+		Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }
+		if ($probe.Answers.Count -ne 0 -or $probe.Selects.Count -ne 2 -or $probe.Selects[0] -ne 'id,deviceName,serialNumber,operatingSystem,lastSyncDateTime' -or $probe.Refresh[0] -or -not $probe.Refresh[1]) { throw 'Threshold report must request device identity and reload with retained selections.' }
+		if (@($probe.Prompts | Where-Object { $_ -eq 'Select a view: ' }).Count -ne 1 -or @($probe.Prompts | Where-Object { $_ -like 'Enter sync-age threshold*' }).Count -ne 2) { throw 'Mode and valid threshold must be retained on reload; invalid thresholds must be retried.' }
+		if (@($probe.Headers | Where-Object { -not $_.Short }).Count -or $probe.Headers.Count -ne 10) { throw 'Every selected platform must use a short percentage header.' }
+		if (($probe.Platforms | Select-Object -First 5) -join ',' -ne 'Windows,iOS,Android,Linux,macOS') { throw 'All-platform reports must label each platform separately.' }
+		$firstCounts = @($probe.Counts | Select-Object -First 15)
+		if ($firstCounts[0].Count -ne 5 -or $firstCounts[1].Count -ne 1 -or $firstCounts[2].Count -ne 2 -or $firstCounts[4].Count -ne 1) { throw 'Threshold counts must exclude exact-boundary, recent and unknown dates across platforms.' }
+		$export = $probe.Exports[0]
+		if ($probe.Exports.Count -ne 1 -or $export.Count -ne 3 -or $export[0].Rows.Count -ne 1 -or $export[0].Rows[0].Id -ne 'old' -or $export[1].Rows[0].Id -ne 'ios-old' -or ($export[0].Property -join ',') -ne 'DeviceName,SerialNumber,OperatingSystem,LastSyncDateTime,Id') { throw 'CSV export must include all matching devices and the count summary without unknown or boundary devices.' }
+		if (@($probe.Prompts | Where-Object { $_ -like '*C to export CSV*' }).Count -lt 1) { throw 'Threshold view must offer CSV export.' }
+		$probe.Counts.Clear(); $probe.Headers.Clear(); $probe.Selects.Clear()
+		foreach ($answer in @('1', '1', 'ESC')) { $probe.Answers.Enqueue($answer) }
+		Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }
+		if ($probe.Selects[0] -ne 'operatingSystem,lastSyncDateTime' -or -not $probe.Headers[0].Short -or $probe.Counts[1].Label -ne '0-30 days' -or $probe.Counts[1].Count -ne 3 -or $probe.Counts[4].Count -ne 2) { throw 'Default sync-age buckets must remain unchanged.' }
+		$probe.Selects.Clear()
+		foreach ($answer in @('1', '2', 'ESC')) { $probe.Answers.Enqueue($answer) }
+		Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }
+		if ($probe.Selects.Count -ne 0) { throw 'Cancelling threshold input must not fetch devices.' }
+	}
+}
+catch { $failures.Add(('Device sync-age threshold core regression: {0}' -f $_.Exception.Message)) }

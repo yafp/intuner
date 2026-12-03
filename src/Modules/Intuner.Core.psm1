@@ -309,28 +309,29 @@ function Read-IntunerInput {
 	$lastHeight = [int]$Host.UI.RawUI.WindowSize.Height
 	$idleSince = [datetime]::UtcNow
 	while ($true) {
-		try {
-			$layout = Get-IntunerLayout -Width $Host.UI.RawUI.WindowSize.Width -Height $Host.UI.RawUI.WindowSize.Height
-			if ($layout.TooSmall) {
-				Write-IntunerScreen -Prompt $prompt -InputText $inputText.ToString()
-				[System.Threading.Thread]::Sleep(100)
-				continue
-			}
-			if (-not [Console]::KeyAvailable) {
-				if ($idleTimeoutSeconds -gt 0 -and ([datetime]::UtcNow - $idleSince).TotalSeconds -ge $idleTimeoutSeconds) { return 'IDLE' }
-				$width = [int]$Host.UI.RawUI.WindowSize.Width
-				$height = [int]$Host.UI.RawUI.WindowSize.Height
-				if ($width -ne $lastWidth -or $height -ne $lastHeight) {
-					$lastWidth = $width
-					$lastHeight = $height
-					Write-IntunerScreen -Prompt $prompt -InputText $inputText.ToString()
-				}
-				[System.Threading.Thread]::Sleep(75)
-				continue
-			}
+		$layout = Get-IntunerLayout -Width $Host.UI.RawUI.WindowSize.Width -Height $Host.UI.RawUI.WindowSize.Height
+		if ($layout.TooSmall) {
+			Write-IntunerScreen -Prompt $prompt -InputText $inputText.ToString()
+			[System.Threading.Thread]::Sleep(100)
+			continue
 		}
-		catch { }
-		$key = [Console]::ReadKey($true)
+		if ([Console]::IsInputRedirected) { throw 'Interactive keyboard input is unavailable. Run Intuner in an interactive terminal.' }
+		try { $keyAvailable = [Console]::KeyAvailable }
+		catch { throw [System.InvalidOperationException]::new('Cannot read keyboard input from this terminal.', $_.Exception) }
+		if (-not $keyAvailable) {
+			if ($idleTimeoutSeconds -gt 0 -and ([datetime]::UtcNow - $idleSince).TotalSeconds -ge $idleTimeoutSeconds) { return 'IDLE' }
+			$width = [int]$Host.UI.RawUI.WindowSize.Width
+			$height = [int]$Host.UI.RawUI.WindowSize.Height
+			if ($width -ne $lastWidth -or $height -ne $lastHeight) {
+				$lastWidth = $width
+				$lastHeight = $height
+				Write-IntunerScreen -Prompt $prompt -InputText $inputText.ToString()
+			}
+			[System.Threading.Thread]::Sleep(75)
+			continue
+		}
+		try { $key = [Console]::ReadKey($true) }
+		catch { throw [System.InvalidOperationException]::new('Cannot read keyboard input from this terminal.', $_.Exception) }
 		$idleSince = [datetime]::UtcNow
 		if ($singleKey -and $key.Key.ToString() -match '^F([1-9]|1[0-2])$') {
 			$script:irUiPromptSegments.Clear()
@@ -481,7 +482,9 @@ public sealed class IntunerSpinnerLoadingMagentaV2 : IDisposable
 				Console.ForegroundColor = oldColor;
 				if (oldLeft >= Console.WindowLeft && oldLeft < Console.WindowLeft + Console.WindowWidth && oldTop >= Console.WindowTop && oldTop < Console.WindowTop + Console.WindowHeight) Console.SetCursorPosition(oldLeft, oldTop);
 			}
-			catch { }
+			catch {
+				// Spinner output is best-effort; a closed or resized console must not terminate data loading.
+			}
 		}
     }
 
@@ -498,7 +501,9 @@ public sealed class IntunerSpinnerLoadingMagentaV2 : IDisposable
 				Console.Write(new string(' ', Math.Min(message.Length + 4, Console.WindowWidth - column)));
 				Console.ForegroundColor = oldColor;
 			}
-			catch { }
+			catch {
+				// Clearing the spinner is best-effort after the action has already completed.
+			}
 		}
     }
 }
@@ -548,7 +553,7 @@ function Test-GraphAccess {
 	.SYNOPSIS
 	    Confirms Graph commands, an active context, and all required permissions.
 	.DESCRIPTION
-	    Confirms Graph commands, an active context, and all required permissions. Returns false and normally waits for acknowledgement on missing commands, connection, or permissions. It does not initiate sign-in or elevate permissions.
+	    Confirms Graph commands, an active context, and all required permissions. Explains how to resolve missing permissions and normally waits for acknowledgement. It does not initiate sign-in or elevate permissions.
 	.PARAMETER requiredScopes
 	    Graph scopes or application roles required before any query is attempted.
 	.PARAMETER noWaitOnMissingScopes
@@ -603,8 +608,20 @@ function Test-GraphAccess {
 	$missingScopes = @($requiredScopes | Where-Object { $_ -notin @($context.Scopes) })
 	if ($missingScopes.Count -gt 0) {
 		Write-Host ('Missing required Graph scope(s): {0}' -f ($missingScopes -join ', ')) -ForegroundColor Red
-		# Keep the failure visible until acknowledged; never request additional consent here.
-		if (-not $noWaitOnMissingScopes) { [void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ') }
+		if (-not $noWaitOnMissingScopes) {
+			Write-Host 'The current Graph session does not contain these permissions; this operation was not sent to Graph.' -ForegroundColor Yellow
+			if ($context.AuthType -eq 'UserProvidedAccessToken') {
+				Write-Host 'Ask the token issuer or administrator for a new token with the required permissions, then reconnect.' -ForegroundColor Yellow
+			}
+			elseif (Test-IntunerApplicationAuth -Context $context) {
+				Write-Host 'Ask an administrator to grant the required application permissions to this app, then reconnect.' -ForegroundColor Yellow
+			}
+			else {
+				Write-Host 'In Main Menu > About Intuner, use M to request all missing listed permissions; administrator approval may be needed.' -ForegroundColor Yellow
+				Write-Host 'After approval, use R to reconnect with all listed permissions.' -ForegroundColor Yellow
+			}
+			[void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ')
+		}
 		return $false
 	}
 
@@ -916,25 +933,27 @@ function Get-GraphErrorDetail {
 		$candidate = $candidate.Trim()
 		$jsonMatch = [regex]::Match($candidate, '(?s)\{\s*"error"\s*:\s*\{.*\}\s*$')
 		if ($jsonMatch.Success) {
+			$graphError = $null
 			try {
 				$graphError = ConvertFrom-Json -InputObject $jsonMatch.Value -ErrorAction Stop
-				if (-not [string]::IsNullOrWhiteSpace([string]$graphError.error.message)) {
-					$irMessage = [string]$graphError.error.message
-					if ($irMessage.TrimStart().StartsWith('{')) {
-						try {
-							$irInnerError = ConvertFrom-Json -InputObject $irMessage -ErrorAction Stop
-							if ([string]$irInnerError.Message -match '(?i)Operation ID .* - Activity ID: .* - Url:') { $irMessage = 'Intune service reported an internal error.' }
-							elseif ($irInnerError.Message) { $irMessage = [string]$irInnerError.Message }
-						}
-						catch { }
-					}
-					if (-not [string]::IsNullOrWhiteSpace([string]$graphError.error.code)) {
-						return ('{0}: {1}' -f $graphError.error.code, $irMessage)
-					}
-					return $irMessage
-				}
 			}
-			catch { }
+			catch [System.ArgumentException] { $graphError = $null }
+			if ($null -ne $graphError -and -not [string]::IsNullOrWhiteSpace([string]$graphError.error.message)) {
+				$irMessage = [string]$graphError.error.message
+				if ($irMessage.TrimStart().StartsWith('{')) {
+					$irInnerError = $null
+					try { $irInnerError = ConvertFrom-Json -InputObject $irMessage -ErrorAction Stop }
+					catch [System.ArgumentException] { $irInnerError = $null }
+					if ($null -ne $irInnerError) {
+						if ([string]$irInnerError.Message -match '(?i)Operation ID .* - Activity ID: .* - Url:') { $irMessage = 'Intune service reported an internal error.' }
+						elseif ($irInnerError.Message) { $irMessage = [string]$irInnerError.Message }
+					}
+				}
+				if (-not [string]::IsNullOrWhiteSpace([string]$graphError.error.code)) {
+					return ('{0}: {1}' -f $graphError.error.code, $irMessage)
+				}
+				return $irMessage
+			}
 		}
 
 		$coreLines = @($candidate -split '\r?\n' | Where-Object {
