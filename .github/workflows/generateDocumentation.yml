@@ -10,15 +10,9 @@
 #   Manual execution only via GitHub Actions.
 #
 # Output:
-#   Downloadable GitHub Actions artifact containing Markdown
-#   documentation.
-#
-# Important:
-#   - Does not run automatically on commits.
-#   - Does not run automatically on pull requests.
-#   - Does not run automatically on releases.
-#   - Does not commit generated documentation.
-#   - Does not publish documentation to GitHub Pages.
+#   - Markdown files in docs/generated/
+#   - Automatic commit to the repository
+#   - Downloadable GitHub Actions artifact
 #
 # ============================================================
 
@@ -27,8 +21,7 @@ name: Generate PowerShell Documentation
 # ------------------------------------------------------------
 # Trigger
 # ------------------------------------------------------------
-# Allow manual execution from the GitHub Actions interface.
-# No automatic triggers are configured.
+# Manual execution only.
 
 on:
   workflow_dispatch:
@@ -36,24 +29,20 @@ on:
 # ------------------------------------------------------------
 # Permissions
 # ------------------------------------------------------------
-# Read-only repository access is sufficient because the
-# workflow does not commit or publish repository changes.
+# Write permission is required to commit generated files.
 
 permissions:
-  contents: read
+  contents: write
 
 # ------------------------------------------------------------
 # Jobs
 # ------------------------------------------------------------
 
 jobs:
-
   documentation:
-
     name: Generate Intuner Documentation
 
-    # Use Windows because Intuner is a Windows PowerShell
-    # application.
+    # Use Windows because Intuner is a Windows PowerShell app.
     runs-on: windows-latest
 
     steps:
@@ -61,16 +50,19 @@ jobs:
       # ------------------------------------------------------
       # Step 1: Checkout repository
       # ------------------------------------------------------
-      # Download the repository contents to the runner.
 
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          # Check out the selected branch, not a detached HEAD.
+          ref: ${{ github.ref_name }}
+
+          # Required for committing changes.
+          persist-credentials: true
 
       # ------------------------------------------------------
       # Step 2: Install PlatyPS
       # ------------------------------------------------------
-      # Install Microsoft's documentation generation module.
-      # The module is installed only on the temporary runner.
 
       - name: Install PlatyPS
         shell: pwsh
@@ -90,8 +82,7 @@ jobs:
       # ------------------------------------------------------
       # Step 3: Prepare documentation directory
       # ------------------------------------------------------
-      # Create the directory where generated Markdown files
-      # will be stored.
+      # Ensure the output directory exists.
 
       - name: Prepare documentation directory
         shell: pwsh
@@ -104,25 +95,17 @@ jobs:
             -Force | Out-Null
 
       # ------------------------------------------------------
-      # Step 4: Import Intuner module
+      # Step 4: Generate Markdown documentation
       # ------------------------------------------------------
-      # Import the Intuner PowerShell module.
-      #
-      # IMPORTANT:
-      # Adjust the module path to match the actual Intuner
-      # repository structure.
-      #
-      # The example assumes a module manifest exists at:
-      # ./src/Intuner.psd1
-      #
-      # Importing must not automatically start Intuner,
-      # authenticate to Microsoft Graph, or launch its UI.
+      # Import Intuner and generate documentation for its
+      # exported PowerShell commands.
 
-      - name: Import Intuner module
+      - name: Generate Markdown documentation
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
 
+          # Import the Intuner module.
           $ModulePath = './src/Intuner.psd1'
 
           if (-not (Test-Path -LiteralPath $ModulePath)) {
@@ -134,41 +117,18 @@ jobs:
             -Force `
             -ErrorAction Stop
 
+          # Retrieve the imported module.
           $Module = Get-Module -Name 'Intuner'
 
           if (-not $Module) {
               throw 'Intuner module was not imported successfully.'
           }
 
-          Write-Host 'Intuner module imported successfully.'
-
-      # ------------------------------------------------------
-      # Step 5: Generate Markdown documentation
-      # ------------------------------------------------------
-      # Generate command reference documentation for the
-      # commands exported by the Intuner module.
-      #
-      # PlatyPS creates Markdown help templates.
-      # Descriptions and examples may require manual editing.
-
-      - name: Generate Markdown documentation
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-
+          # Import the documentation generator.
           Import-Module Microsoft.PowerShell.PlatyPS `
             -ErrorAction Stop
 
-          Import-Module './src/Intuner.psd1' `
-            -Force `
-            -ErrorAction Stop
-
-          $Module = Get-Module -Name 'Intuner'
-
-          if (-not $Module) {
-              throw 'Cannot generate documentation: Intuner module is unavailable.'
-          }
-
+          # Generate Markdown documentation.
           New-MarkdownCommandHelp `
             -ModuleInfo $Module `
             -OutputFolder './docs/generated' `
@@ -178,10 +138,9 @@ jobs:
           Write-Host 'Markdown documentation generated successfully.'
 
       # ------------------------------------------------------
-      # Step 6: Validate generated documentation
+      # Step 5: Validate documentation
       # ------------------------------------------------------
-      # Ensure that at least one Markdown file was generated.
-      # Fail the workflow if the output is empty.
+      # Ensure Markdown files were actually generated.
 
       - name: Validate documentation output
         shell: pwsh
@@ -207,12 +166,63 @@ jobs:
           }
 
       # ------------------------------------------------------
+      # Step 6: Commit generated documentation
+      # ------------------------------------------------------
+      # Commit only changes in docs/generated/.
+      # Skip committing when documentation has not changed.
+
+      - name: Commit generated documentation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          # Configure GitHub Actions bot identity.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Stage generated documentation.
+          git add -A -- docs/generated/
+
+          if ($LASTEXITCODE -ne 0) {
+              throw 'Failed to stage generated documentation.'
+          }
+
+          # Check whether staged changes exist.
+          git diff --cached --quiet
+
+          $DiffExitCode = $LASTEXITCODE
+
+          if ($DiffExitCode -eq 0) {
+              Write-Host 'Documentation unchanged. No commit required.'
+          }
+          elseif ($DiffExitCode -eq 1) {
+
+              Write-Host 'Documentation changes detected.'
+
+              # Commit documentation.
+              git commit -m "docs: update generated PowerShell documentation"
+
+              if ($LASTEXITCODE -ne 0) {
+                  throw 'Failed to commit documentation.'
+              }
+
+              # Push changes to the selected branch.
+              git push origin HEAD:${{ github.ref_name }}
+
+              if ($LASTEXITCODE -ne 0) {
+                  throw 'Failed to push documentation changes.'
+              }
+
+              Write-Host 'Documentation committed and pushed successfully.'
+          }
+          else {
+              throw "Git diff failed with exit code $DiffExitCode."
+          }
+
+      # ------------------------------------------------------
       # Step 7: Upload documentation artifact
       # ------------------------------------------------------
-      # Make the generated documentation available for
-      # download from the GitHub Actions workflow run.
-      #
-      # No files are committed to the repository.
+      # Keep a downloadable copy of the generated files.
 
       - name: Upload documentation artifact
         uses: actions/upload-artifact@v4
