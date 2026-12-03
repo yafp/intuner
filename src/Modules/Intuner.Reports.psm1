@@ -1411,9 +1411,9 @@ function Show-HardwareModelsReport {
 function Show-DeviceSyncAgeReport {
 	<#
 	.SYNOPSIS
-	    Buckets each platform's devices by last successful sync time; missing dates are unknown.
+	    Reports sync-age buckets or devices older than a custom threshold.
 	.DESCRIPTION
-	    Buckets each platform's devices by last successful sync time; missing dates are unknown. Checks Graph access before queries, fetches current data with the shared spinner, and offers R to reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Reports default sync-age buckets or a custom day threshold. Missing or invalid timestamps are counted separately in the threshold view. Matching device details are available for CSV export, and selections are retained on reload.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }
 	.EXAMPLE
@@ -1430,9 +1430,37 @@ function Show-DeviceSyncAgeReport {
 	$platforms = @(Read-IntunerPlatformSelection -ReportName 'Device Sync Age')
 	if ($platforms.Count -eq 0) { return }
 
+	$modeKey = 'deviceSyncAgeMode'
+	$thresholdKey = 'deviceSyncAgeThreshold'
+	$mode = if ($null -ne $script:reportSelections) { $script:reportSelections[$modeKey] }
+	if (-not $mode) {
+		Show-IntunerHeader -View ('Reports -> Device Reports -> Device Sync Age -> {0} -> View selection' -f ($platforms -join ', '))
+		Write-IntunerMenuOption -Key '1' -Text 'Default view'
+		Write-IntunerMenuOption -Key '2' -Text 'Custom threshold in days'
+		do {
+			$mode = Read-IntunerInput -Prompt 'Select a view: ' -SingleKey
+			if ($mode -in @('', 'ESC')) { return }
+			if ($mode -notin @('1', '2')) { Write-Host 'Choose 1 or 2.' -ForegroundColor Yellow }
+		} until ($mode -in @('1', '2'))
+		if ($null -ne $script:reportSelections) { $script:reportSelections[$modeKey] = $mode }
+	}
+	$threshold = 0
+	if ($mode -eq '2') {
+		$thresholdInput = if ($null -ne $script:reportSelections) { $script:reportSelections[$thresholdKey] }
+		while (-not [int]::TryParse([string]$thresholdInput, [ref]$threshold) -or $threshold -lt 1) {
+			$thresholdInput = Read-IntunerInput -Prompt 'Enter sync-age threshold in days (positive whole number; ENTER or ESC to return): '
+			if ([string]::IsNullOrWhiteSpace($thresholdInput) -or $thresholdInput -eq 'ESC') { return }
+			if (-not [int]::TryParse([string]$thresholdInput, [ref]$threshold) -or $threshold -lt 1) {
+				Write-Host 'Enter a positive whole number of days.' -ForegroundColor Yellow
+			}
+		}
+		if ($null -ne $script:reportSelections) { $script:reportSelections[$thresholdKey] = $threshold }
+	}
+
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-IntunerReportDevices -Platforms $platforms -Select 'operatingSystem,lastSyncDateTime'
+			$select = if ($mode -eq '2') { 'id,deviceName,serialNumber,operatingSystem,lastSyncDateTime' } else { 'operatingSystem,lastSyncDateTime' }
+			Get-IntunerReportDevices -Platforms $platforms -Select $select
 		})
 	}
 	catch {
@@ -1446,6 +1474,30 @@ function Show-DeviceSyncAgeReport {
 	foreach ($platform in $platforms) {
 		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
 		$total = $platformDevices.Count
+		if ($platforms.Count -gt 1) { Write-IntunerBold -Text $platform -ForegroundColor Cyan }
+		if ($mode -eq '2') {
+			$matchingDevices = [System.Collections.Generic.List[object]]::new()
+			$unknownCount = 0
+			foreach ($device in $platformDevices) {
+				$lastSync = [DateTimeOffset]::MinValue
+				if (-not [DateTimeOffset]::TryParse([string]$device.lastSyncDateTime, [ref]$lastSync)) { $unknownCount++; continue }
+				if (($now - $lastSync.ToUniversalTime()).TotalDays -gt $threshold) {
+					$matchingDevices.Add([pscustomobject]@{
+						DeviceName = [string]$device.deviceName; SerialNumber = [string]$device.serialNumber
+						OperatingSystem = [string]$device.operatingSystem; LastSyncDateTime = $lastSync.ToUniversalTime().ToString('o'); Id = [string]$device.id
+					})
+				}
+			}
+			Write-IntunerCountHeader -ItemName ('{0} devices' -f $platform) -ShortPercent
+			Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
+			Write-IntunerReportCount -Label ('Not synced for more than {0} days' -f $threshold) -Count $matchingDevices.Count -Total $total -Color $(if ($matchingDevices.Count -gt 0) { 'Yellow' } else { 'White' })
+			Write-IntunerReportCount -Label 'Unknown last sync' -Count $unknownCount -Total $total -Color $(if ($unknownCount -gt 0) { 'Yellow' } else { 'White' })
+			if ($matchingDevices.Count -gt 0 -and $null -ne $script:irReportTables) {
+				$script:irReportTables.Add([pscustomobject]@{ Rows = $matchingDevices.ToArray(); Property = @('DeviceName', 'SerialNumber', 'OperatingSystem', 'LastSyncDateTime', 'Id') })
+			}
+			Write-Host
+			continue
+		}
 		$recentCount = 0
 		$oneToTwoMonthsCount = 0
 		$twoToSixMonthsCount = 0
@@ -1473,7 +1525,7 @@ function Show-DeviceSyncAgeReport {
 			}
 		}
 
-		Write-IntunerCountHeader -ItemName ('{0} devices' -f $platform)
+		Write-IntunerCountHeader -ItemName ('{0} devices' -f $platform) -ShortPercent
 		Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
 		Write-IntunerReportCount -Label '0-30 days' -Count $recentCount -Total $total -Color $(if ($recentCount -gt 0) { 'Green' } else { 'White' })
 		Write-IntunerReportCount -Label '31-60 days' -Count $oneToTwoMonthsCount -Total $total -Color $(if ($oneToTwoMonthsCount -gt 0) { 'Yellow' } else { 'White' })

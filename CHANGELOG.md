@@ -25,6 +25,8 @@
 - **Reports:**
   - Deployment Health: Uses the Intune install aggregate instead of the failing deviceStatuses endpoint.
   - [#9](https://github.com/yafp/intuner/issues/9) - Cleanup
+  - [#16](https://github.com/yafp/intuner/issues/16) - Improvement to Device Sync Age Report
+  - [#1](https://github.com/yafp/intuner/issues/1) - Improvement to Proactive Remediation overview report
 
 - **Audit:** 
   - Changes during last x days: Audit events now begin on the summary page; use PgDn for more.

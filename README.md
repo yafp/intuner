@@ -7,7 +7,7 @@ with a strong focus on EUC/Service Desk usability, least-privilege Graph permiss
 and a consistent responsive console UI.
 
 ## VERSION
-0.4.20261202-125411
+0.4.20261203-100642
 
 
 ## FUNCTIONS

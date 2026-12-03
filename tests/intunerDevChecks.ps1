@@ -2817,6 +2817,68 @@ try {
 }
 catch { $failures.Add(('Device policy and app state core regression: {0}' -f $_.Exception.Message)) }
 
+try {
+	& {
+		foreach ($name in @('Invoke-IntunerReport', 'Wait-IntunerReport', 'Read-IntunerPlatformSelection', 'Show-DeviceSyncAgeReport')) {
+			$definition = ($functions | Where-Object Name -eq $name | Select-Object -First 1).Extent.Text
+			if ($name -eq 'Show-DeviceSyncAgeReport') { $definition = $definition.Replace('$now = [DateTimeOffset]::UtcNow', '$now = $irFixedNow') }
+			Invoke-Expression $definition
+		}
+		$irFixedNow = [datetimeoffset]::Parse('2026-12-03T12:00:00Z')
+		$probe = @{ Answers = [collections.generic.queue[string]]::new(); Prompts = [collections.generic.list[string]]::new(); Counts = [collections.generic.list[object]]::new(); Headers = [collections.generic.list[object]]::new(); Platforms = [collections.generic.list[string]]::new(); Exports = [collections.generic.list[object]]::new(); Selects = [collections.generic.list[string]]::new(); Refresh = [collections.generic.list[bool]]::new() }
+		$devices = @(
+			@{ id = 'old'; deviceName = 'Old'; serialNumber = 'S1'; operatingSystem = 'Windows'; lastSyncDateTime = $irFixedNow.AddDays(-11).ToString('o') },
+			@{ id = 'boundary'; deviceName = 'Boundary'; operatingSystem = 'Windows'; lastSyncDateTime = $irFixedNow.AddDays(-10).ToString('o') },
+			@{ id = 'recent'; deviceName = 'Recent'; operatingSystem = 'Windows'; lastSyncDateTime = $irFixedNow.AddDays(-9).ToString('o') },
+			@{ id = 'unknown'; deviceName = 'Unknown'; operatingSystem = 'Windows'; lastSyncDateTime = 'invalid' },
+			@{ id = 'missing'; deviceName = 'Missing'; operatingSystem = 'Windows'; lastSyncDateTime = $null },
+			@{ id = 'ios-old'; deviceName = 'iOS old'; serialNumber = 'S2'; operatingSystem = 'iOS'; lastSyncDateTime = $irFixedNow.AddDays(-30).ToString('o') }
+		)
+		function Test-GraphAccess { param($RequiredScopes) $true }
+		function Show-IntunerHeader { param($View) $script:irUiView = $View }
+		function Write-IntunerMenuOption { param($Key, $Text) }
+		function Write-Host { param($Object, $ForegroundColor) }
+		function Write-IntunerBold { param($Text, $ForegroundColor) $probe.Platforms.Add($Text) }
+		function Read-IntunerInput {
+			param($Prompt, [switch]$SingleKey)
+			$probe.Prompts.Add($Prompt)
+			if ($Prompt -eq 'Select a platform: ' -and $script:reportSelections.ContainsKey($Prompt)) { return $script:reportSelections[$Prompt] }
+			return $probe.Answers.Dequeue()
+		}
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Get-IntunerReportDevices { param($Platforms, $Select) $probe.Selects.Add($Select); $probe.Refresh.Add([bool]$script:irReportForceDeviceRefresh); $devices }
+		function Write-IntunerCountHeader { param($ItemName, [switch]$ShortPercent) $probe.Headers.Add(@{ Name = $ItemName; Short = [bool]$ShortPercent }) }
+		function Write-IntunerReportCount {
+			param($Label, $Count, $Total, $Color, [switch]$Bold)
+			$row = [pscustomobject]@{ Label = $Label; Count = $Count; Total = $Total; Percent = 0 }
+			$probe.Counts.Add($row)
+			$script:irReportCountRows.Add($row)
+		}
+		function Invoke-IntunerReportCsvExport { param($Tables, $View) $probe.Exports.Add(@($Tables)) }
+		$script:deviceReportScopes = @('DeviceManagementManagedDevices.Read.All')
+		foreach ($answer in @('6', '2', 'bad', '10', 'C', 'R', 'ESC')) { $probe.Answers.Enqueue($answer) }
+		Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }
+		if ($probe.Answers.Count -ne 0 -or $probe.Selects.Count -ne 2 -or $probe.Selects[0] -ne 'id,deviceName,serialNumber,operatingSystem,lastSyncDateTime' -or $probe.Refresh[0] -or -not $probe.Refresh[1]) { throw 'Threshold report must request device identity and reload with retained selections.' }
+		if (@($probe.Prompts | Where-Object { $_ -eq 'Select a view: ' }).Count -ne 1 -or @($probe.Prompts | Where-Object { $_ -like 'Enter sync-age threshold*' }).Count -ne 2) { throw 'Mode and valid threshold must be retained on reload; invalid thresholds must be retried.' }
+		if (@($probe.Headers | Where-Object { -not $_.Short }).Count -or $probe.Headers.Count -ne 10) { throw 'Every selected platform must use a short percentage header.' }
+		if (($probe.Platforms | Select-Object -First 5) -join ',' -ne 'Windows,iOS,Android,Linux,macOS') { throw 'All-platform reports must label each platform separately.' }
+		$firstCounts = @($probe.Counts | Select-Object -First 15)
+		if ($firstCounts[0].Count -ne 5 -or $firstCounts[1].Count -ne 1 -or $firstCounts[2].Count -ne 2 -or $firstCounts[4].Count -ne 1) { throw 'Threshold counts must exclude exact-boundary, recent and unknown dates across platforms.' }
+		$export = $probe.Exports[0]
+		if ($probe.Exports.Count -ne 1 -or $export.Count -ne 3 -or $export[0].Rows.Count -ne 1 -or $export[0].Rows[0].Id -ne 'old' -or $export[1].Rows[0].Id -ne 'ios-old' -or ($export[0].Property -join ',') -ne 'DeviceName,SerialNumber,OperatingSystem,LastSyncDateTime,Id') { throw 'CSV export must include all matching devices and the count summary without unknown or boundary devices.' }
+		if (@($probe.Prompts | Where-Object { $_ -like '*C to export CSV*' }).Count -lt 1) { throw 'Threshold view must offer CSV export.' }
+		$probe.Counts.Clear(); $probe.Headers.Clear(); $probe.Selects.Clear()
+		foreach ($answer in @('1', '1', 'ESC')) { $probe.Answers.Enqueue($answer) }
+		Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }
+		if ($probe.Selects[0] -ne 'operatingSystem,lastSyncDateTime' -or -not $probe.Headers[0].Short -or $probe.Counts[1].Label -ne '0-30 days' -or $probe.Counts[1].Count -ne 3 -or $probe.Counts[4].Count -ne 2) { throw 'Default sync-age buckets must remain unchanged.' }
+		$probe.Selects.Clear()
+		foreach ($answer in @('1', '2', 'ESC')) { $probe.Answers.Enqueue($answer) }
+		Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }
+		if ($probe.Selects.Count -ne 0) { throw 'Cancelling threshold input must not fetch devices.' }
+	}
+}
+catch { $failures.Add(('Device sync-age threshold core regression: {0}' -f $_.Exception.Message)) }
+
 if ($LookupAuditPageBenchmark -and $failures.Count -eq 0) {
 	$irBenchmarkModule = $null
 	try {
