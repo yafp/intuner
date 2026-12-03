@@ -59,17 +59,32 @@ foreach ($featureFile in $featureFiles) {
 function Start-Intuner {
 	<#
 	.SYNOPSIS
-	    Application entry point: establish Graph access, then run the main menu loop.
+	    Starts the interactive Intuner application.
 	.DESCRIPTION
-	    Application entry point: establish Graph access, then run the main menu loop. Menu keys are bold and magenta. Category menus return with ENTER or ESC; the main menu exits with E.
+	    Opens Intuner's menu for Microsoft Intune searches, device and user lookup,
+	    reports, audit history, and configuration hygiene.
+
+	    If no Microsoft Graph connection exists, Intuner asks before signing in.
+	    Delegated sessions are refreshed using the application's already-consented
+	    permissions; existing app-only sessions are retained. Individual features
+	    check their required permissions without silently requesting additional consent.
+
+	    Press E in the main menu to exit. Intuner offers to disconnect Microsoft Graph
+	    when exiting.
 	.EXAMPLE
+	    Import-Module .\src\Intuner.psd1
 	    Start-Intuner
+
+	    Imports the module from the repository root and starts the interactive menu.
 	.EXAMPLE
 	    Get-Help Start-Intuner -Full
+
+	    Displays the full help for the exported command.
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+	    Requires PowerShell 5.1 or newer and Microsoft.Graph.Authentication.
+	    Graph queries require an active connection and appropriate permissions.
 	.LINK
-	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+	    https://github.com/yafp/intuner
 	#>
 	Clear-Host
 	if (-not (Connect-IntunerGraph)) {

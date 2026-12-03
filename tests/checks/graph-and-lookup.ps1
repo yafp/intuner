@@ -519,9 +519,14 @@ try {
 				Write-IntunerReportCount -Label $irLabel -Count 123456 -Total 123456 -Bold
 				if ($irCountOutput.Length -ne ($irContentWidth - 2) -or $irCountOutput.ToString() -notmatch '100[.,]00%$') { throw 'Count rows must keep the percentage sign within Content width.' }
 			}
-			[void]$irCountOutput.Clear()
-			Write-IntunerCountHeader -ItemName 'users'
-			if ($irCountOutput.Length -ne (2 * ($irContentWidth - 2))) { throw 'Count header and separator must match count-row width.' }
+			foreach ($irItemName in @('users', 'Windows devices', 'assigned scripts')) {
+				foreach ($irShort in @($false, $true)) {
+					[void]$irCountOutput.Clear()
+					Write-IntunerCountHeader -ItemName $irItemName -ShortPercent:$irShort
+					$irHeader = $irCountOutput.ToString()
+					if ($irHeader.Length -ne (2 * ($irContentWidth - 2)) -or $irHeader.Substring(0, $irContentWidth - 2) -notmatch '^Result\s+Count\s+%$') { throw 'Count headers must fit and use % for all object types.' }
+				}
+			}
 		}
 	}
 }

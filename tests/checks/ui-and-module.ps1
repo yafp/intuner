@@ -3,6 +3,19 @@
 	if ($moduleInfo.ExportedCommands.Count -ne 1 -or -not $moduleInfo.ExportedCommands.ContainsKey('Start-Intuner')) {
 		throw 'The root module must export only Start-Intuner.'
 	}
+	$irLauncherHelp = Get-Help $appPath -Full
+	if ($irLauncherHelp.Synopsis -ne 'Starts the interactive Intuner application.' -or @($irLauncherHelp.Examples.Example).Count -lt 2) {
+		throw 'The launcher must expose its comment-based help and examples without starting Intuner.'
+	}
+	$irHelpProbe = [scriptblock]::Create(@'
+foreach ($name in @('Start-Intuner', 'Get-IntunerAppUpdateMappings', 'Compare-IntunerAppVersion')) {
+	$help = Get-Help $name -Full
+	if ([string]::IsNullOrWhiteSpace([string]$help.Synopsis) -or -not $help.Description -or @($help.Examples.Example).Count -lt 2 -or -not $help.Examples.Example[0].Remarks.Text) {
+		throw ('The imported command {0} must expose descriptive help and explained examples.' -f $name)
+	}
+}
+'@)
+	& $moduleInfo.NewBoundScriptBlock($irHelpProbe)
 	$moduleProbe = [scriptblock]::Create(@'
 (Get-Command Show-IntunerHeader -CommandType Function -ErrorAction Stop).Name
 (Get-Command Write-IntunerMenuOption -CommandType Function -ErrorAction Stop).Name

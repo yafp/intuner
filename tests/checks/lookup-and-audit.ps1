@@ -36,6 +36,11 @@ try {
 		$irProbe.Width = 110; $irProbe.Colors.Clear(); $irProbe.Lines.Clear()
 		Write-IntunerTable -Rows @([pscustomobject]@{ Policy = 'Policy with a long descriptive name'; NonCompliantDevices = 5; PercentOfPlatform = '1.00%' }) -Property @('Policy', 'NonCompliantDevices', 'PercentOfPlatform')
 		if ($irProbe.Lines[0].IndexOf('NonCompliantDevices') -lt 55) { throw 'Policy names must receive the majority of available table width.' }
+		foreach ($irWidth in @(52, 110)) {
+			$irProbe.Width = $irWidth; $irProbe.Lines.Clear()
+			Write-IntunerTable -Rows @([pscustomobject]@{ Setting = 'Require secure boot'; Devices = 23; Platform = 'windows10AndLater' }) -Property @('Setting', 'Devices', 'Platform')
+			if ($irProbe.Lines[0].IndexOf('Devices') -lt ($irWidth - 32) -or $irProbe.Lines[2] -notmatch 'Require secure boot\s+23\s+windows10AndLater' -or @($irProbe.Lines | Where-Object { $_.Length -gt $irWidth }).Count) { throw 'Compliance settings must use spare width while retaining complete count and platform columns.' }
+		}
 		function Show-IntunerHeader { param($View) }
 		function Write-IntunerMenuOption { param($Key, $Text) Write-Host ("[$Key] $Text") }
 		function Read-IntunerMenuSelection { param($Prompt, $ChoiceCount, [switch]$NoAll) $irProbe.Prompt = $Prompt; return 'ESC' }

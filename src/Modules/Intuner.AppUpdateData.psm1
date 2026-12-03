@@ -1,17 +1,24 @@
 #requires -Version 5.1
 
+# Validation and version comparison helpers for Windows app update reporting.
+
 function Get-IntunerAppUpdateMappings {
 	<#
 	.SYNOPSIS
 	    Reads and validates the explicitly configured app mappings.
 	.DESCRIPTION
-	    Rejects incomplete and duplicate mappings so that unrelated products are never matched by guesswork.
+	    Reads the Mappings array from a PowerShell data file. Rejects incomplete,
+	    invalid, and duplicate mappings so unrelated products are not matched by guesswork.
 	.PARAMETER path
 	    Path to the PowerShell data file containing Mappings.
 	.EXAMPLE
-	    Get-IntunerAppUpdateMappings -Path 'AppUpdateMappings.psd1'
+	    Get-IntunerAppUpdateMappings -Path '.\src\AppUpdateMappings.psd1'
+
+	    Reads the project's app update mappings from the repository root.
 	.EXAMPLE
 	    Get-Help Get-IntunerAppUpdateMappings -Full
+
+	    Displays help for the mapping validator.
 	.NOTES
 	    Intune app IDs and discovered app name/publisher pairs are optional individually, but at least one target is required.
 	.LINK
@@ -60,8 +67,12 @@ function Compare-IntunerAppVersion {
 	    Latest version in the selected winget package.
 	.EXAMPLE
 	    Compare-IntunerAppVersion -Installed '1.2' -Latest '1.3'
+
+	    Returns Outdated because the installed version is older.
 	.EXAMPLE
 	    Get-Help Compare-IntunerAppVersion -Full
+
+	    Displays help for the version comparison helper.
 	.NOTES
 	    Numeric segments are compared without integer overflow; missing trailing segments are zero.
 	.LINK

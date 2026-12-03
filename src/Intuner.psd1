@@ -1,3 +1,4 @@
+# Root module manifest and application metadata.
 @{
     RootModule = 'Intuner.psm1'
     ModuleVersion = '0.4.20261203.195256'

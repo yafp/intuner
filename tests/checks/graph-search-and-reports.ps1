@@ -1,6 +1,69 @@
 ﻿
 try {
 	& {
+		foreach ($name in @('Get-IntunerWindowsComplianceSettingSummaries', 'Show-DeviceComplianceReport', 'Wait-IntunerReport')) {
+			$parsed = ($functions | Where-Object Name -eq $name | Select-Object -First 1)
+			Set-Item -LiteralPath ('Function:\' + $name) -Value ($parsed.Body.GetScriptBlock())
+		}
+		$probe = @{ Requests = 0; Access = 0; Lists = 0; Exports = 0; Errors = [collections.generic.list[string]]::new(); Keys = [collections.generic.queue[string]]::new(); Platform = 'Windows'; Fail = $false }
+		function Get-GraphCollection {
+			param($Uri)
+			$probe.Requests++
+			if ($Uri -ne 'https://graph.microsoft.com/v1.0/deviceManagement/deviceCompliancePolicySettingStateSummaries') { throw 'Unexpected endpoint.' }
+			if ($probe.Fail) { throw 'Graph unavailable' }
+			@(
+				@{ id = '1'; platformType = 'windows10AndLater'; settingName = 'BitLocker'; nonCompliantDeviceCount = 2 }
+				@{ id = '2'; platformType = 'windows81AndLater'; settingName = 'Password'; nonCompliantDeviceCount = 9 }
+				@{ id = '3'; platformType = 'windows10AndLater'; settingName = 'BitLocker'; nonCompliantDeviceCount = 3 }
+				@{ id = '4'; platformType = 'windows10AndLater'; settingName = 'No count' }
+				@{ id = '5'; platformType = 'windows10AndLater'; settingName = 'Zero'; nonCompliantDeviceCount = 0 }
+				@{ id = '6'; platformType = 'all'; settingName = 'Cross platform'; nonCompliantDeviceCount = 30 }
+				@{ id = '7'; platformType = 'iOS'; settingName = 'iOS'; nonCompliantDeviceCount = 20 }
+			)
+		}
+		$result = Get-IntunerWindowsComplianceSettingSummaries
+		if (($result.Rows.Devices -join ',') -ne '9,3,2' -or ($result.Rows.Id -join ',') -ne '2,3,1' -or $result.UnavailableCounts -ne 1) { throw 'Windows summaries must remain separate, sort by count, omit other platforms, and expose unavailable counts.' }
+		function Test-GraphAccess { param($RequiredScopes) if ($RequiredScopes -contains 'policy') { $probe.Access++; return ($probe.Access -ne 1) }; return $true }
+		function Read-IntunerPlatformSelection { param($ReportName) $probe.Platform }
+		function Get-IntunerReportDevices { param($Platforms, $Select) @{ operatingSystem = $probe.Platform; complianceState = 'noncompliant' } }
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Show-IntunerHeader { param($View) $script:irUiActions = [collections.generic.list[object]]::new() }
+		function Write-IntunerCountHeader { param($ItemName) }
+		function Write-IntunerReportCount { param($Label, $Count, $Total, $Color, [switch]$Bold) }
+		function Write-Host { param($Object, $ForegroundColor) if ($ForegroundColor -eq 'Red') { $probe.Errors.Add([string]$Object) } }
+		function Get-GraphErrorDetail { param($ErrorRecord) $ErrorRecord.Exception.Message }
+		function Invoke-IntunerReportCsvExport { param($Tables, $View) $probe.Exports++ }
+		function Show-IntunerReportList {
+			param($View, $Rows, $Property, $Notices)
+			$probe.Lists++
+			if (($Rows.Devices -join ',') -ne '9,3,2' -or ($Property -join ',') -ne 'Setting,Devices,Platform' -or ($Notices -join ' ') -notmatch 'unavailable counts' -or ($Notices -join ' ') -notmatch 'snapshot') { throw 'Drill-down must retain sorted rows and coverage warnings with the requested three columns.' }
+		}
+		$script:deviceReportScopes = @('device')
+		$script:policyReportScopes = @('policy')
+		$script:irReportTables = [collections.generic.list[object]]::new()
+		$script:irReportCountRows = [collections.generic.list[object]]::new()
+		$script:irReportCountRows.Add(@{ Label = 'Overall' })
+		$probe.Requests = 0
+		$probe.Keys.Enqueue('C'); $probe.Keys.Enqueue('L'); $probe.Keys.Enqueue('L'); $probe.Keys.Enqueue('ESC'); $probe.Keys.Enqueue('L'); $probe.Keys.Enqueue('ESC')
+		$probe.Fail = $true
+		# The first denied access is followed by a failed request and then a successful request.
+		function Read-IntunerInput {
+			param($Prompt, [switch]$SingleKey)
+			$key = $probe.Keys.Dequeue()
+			if ($Prompt -like 'Press ENTER*') { $probe.Fail = $false }
+			return $key
+		}
+		Show-DeviceComplianceReport
+		if ($probe.Exports -ne 1 -or $probe.Access -ne 3 -or $probe.Requests -ne 2 -or $probe.Lists -ne 1 -or ($probe.Errors -join ' ') -notmatch 'Graph unavailable') { throw 'Drill-down must defer permissions, preserve export, and surface Graph failures before a successful retry.' }
+		$probe.Platform = 'iOS'; $probe.Keys.Enqueue('ESC'); $probe.Requests = 0; $probe.Access = 0
+		Show-DeviceComplianceReport
+		if ($probe.Requests -ne 0 -or $probe.Access -ne 0 -or $script:irUiActions.Count -ne 0) { throw 'Non-Windows reports must not offer or query Windows setting summaries.' }
+	}
+}
+catch { $failures.Add(('Windows compliance reasons core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
 		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$irProbe = @{ Calls = 0; Urls = [collections.generic.list[string]]::new(); Delays = [collections.generic.list[int]]::new() }
 		function Start-Sleep { param($Seconds) $irProbe.Delays.Add([int]$Seconds) }

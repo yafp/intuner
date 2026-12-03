@@ -284,17 +284,21 @@ function Write-IntunerReportRow {
 function Write-IntunerCountHeader {
 	<#
 	.SYNOPSIS
-	    Labels the count columns with their actual object denominator, not the device baseline.
+	    Displays a responsive count-table header.
 	.DESCRIPTION
-	    Labels the count columns with their actual object denominator, not the device baseline.
+	    Displays Result, Count, and % headings aligned with report count rows.
 	.PARAMETER itemName
-	    Object type used to label the percentage column.
+	    Object type retained for compatibility with existing report callers.
 	.PARAMETER shortPercent
-	    Show only the percent symbol as the percentage column label.
+	    Retained for compatibility; the percentage heading is always %.
 	.EXAMPLE
 	    Write-IntunerCountHeader -ItemName 'apps'
+
+	    Displays the standard count-table header.
 	.EXAMPLE
 	    Get-Help Write-IntunerCountHeader -Full
+
+	    Displays help for the count-table header.
 	.NOTES
 	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
 	.LINK
@@ -312,8 +316,7 @@ function Write-IntunerCountHeader {
 	$width = if ($script:irUiRenderingTable) { $script:irUiTableWidth } else { [math]::Max(20, $layout.ContentWidth - 2) }
 	$labelWidth = [math]::Max(8, $width - 26)
 	$headerFormat = '{0,-' + $labelWidth + '} {1,10} {2,14}'
-	$percentHeader = if ($shortPercent) { '%' } else { '% of {0}' -f $itemName }
-	Write-IntunerBold -Text ($headerFormat -f 'Result', 'Count', $percentHeader) -ForegroundColor Cyan
+	Write-IntunerBold -Text ($headerFormat -f 'Result', 'Count', '%') -ForegroundColor Cyan
 	Write-Host ('-' * $width) -ForegroundColor Cyan
 }
 
@@ -389,7 +392,7 @@ function Write-IntunerTable {
 	.SYNOPSIS
 	    Formats detailed report records with wrapping so long app names and filters stay visible.
 	.DESCRIPTION
-	    Formats detailed report records with wrapping so long app names and filters stay visible.
+	    Formats detailed report records with wrapping. Windows compliance setting tables give the setting name the remaining width after reserving space for the count and platform.
 	.PARAMETER rows
 	    Report records displayed as a wrapped column-based table.
 	.PARAMETER property
@@ -412,8 +415,12 @@ function Write-IntunerTable {
 	    Color reported app installation states without treating unknown states as success.
 	.EXAMPLE
 	    Write-IntunerTable -Rows @([pscustomobject]@{ Application = 'Example'; Failed = 0 }) -Property @('Application', 'Failed')
+
+	    Displays an application and its failure count.
 	.EXAMPLE
 	    Get-Help Write-IntunerTable -Full
+
+	    Displays help for the shared table renderer.
 	.NOTES
 	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
 	.LINK
@@ -441,9 +448,10 @@ function Write-IntunerTable {
 	$layout = Get-IntunerLayout -Width $Host.UI.RawUI.WindowSize.Width -Height $Host.UI.RawUI.WindowSize.Height
 	$width = if ($script:irUiRenderingTable) { $script:irUiTableWidth } else { [math]::Max(20, $layout.ContentWidth - 2) }
 	# Explicit widths prevent Format-Table from dropping the last columns in narrow consoles.
-	$minimumWidths = @($property | ForEach-Object { if ($colorCompliance -and $_ -eq 'Compliance') { 13 } elseif ($colorResult -and $_ -eq 'Result') { 10 } elseif ($_ -eq 'Last Sync') { 16 } else { [math]::Max(6, $_.Length) } })
+	$irComplianceSettingLayout = ($property -join '|') -eq 'Setting|Devices|Platform'
+	$minimumWidths = @($property | ForEach-Object { if ($irComplianceSettingLayout -and $_ -eq 'Platform') { 17 } elseif ($colorCompliance -and $_ -eq 'Compliance') { 13 } elseif ($colorResult -and $_ -eq 'Result') { 10 } elseif ($_ -eq 'Last Sync') { 16 } else { [math]::Max(6, $_.Length) } })
 	$irPolicyLayout = $property -contains 'Policy' -and $property -contains 'NonCompliantDevices' -and $property -contains 'PercentOfPlatform'
-	$weights = @($property | ForEach-Object { if ($irPolicyLayout) { if ($_ -eq 'Policy') { 1 } else { 0 } } elseif ($_ -eq 'Number') { 0 } elseif ($_ -in @('Name', 'Application', 'Target', 'Filter', 'Errors')) { 3 } else { 1 } })
+	$weights = @($property | ForEach-Object { if ($irComplianceSettingLayout) { if ($_ -eq 'Setting') { 1 } else { 0 } } elseif ($irPolicyLayout) { if ($_ -eq 'Policy') { 1 } else { 0 } } elseif ($_ -eq 'Number') { 0 } elseif ($_ -in @('Name', 'Application', 'Target', 'Filter', 'Errors')) { 3 } else { 1 } })
 	while ($property.Count -gt 2 -and (($minimumWidths | Measure-Object -Sum).Sum + 2 * ($property.Count - 1)) -gt $width) {
 		$property = @($property | Select-Object -First ($property.Count - 1))
 		$minimumWidths = @($minimumWidths | Select-Object -First $property.Count)
@@ -1019,22 +1027,30 @@ function Show-IntunerReportList {
 	    Already retrieved report records.
 	.PARAMETER property
 	    Columns displayed in the list.
+	.PARAMETER notices
+	    Optional warnings shown before the table.
 	.EXAMPLE
 	    Show-IntunerReportList -View 'Reports -> Apps' -Rows @() -Property @('Name')
+
+	    Opens an empty app list and returns to the previous report.
 	.EXAMPLE
 	    Get-Help Show-IntunerReportList -Full
+
+	    Displays help for the list view.
 	.NOTES
 	    The previous report state is restored on return.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_functions
 	#>
-	param([Parameter(Mandatory)][string]$view, [AllowEmptyCollection()][object[]]$rows = @(), [Parameter(Mandatory)][string[]]$property)
+	param([Parameter(Mandatory)][string]$view, [AllowEmptyCollection()][object[]]$rows = @(), [Parameter(Mandatory)][string[]]$property, [string[]]$notices = @())
 	$irSaved = @{}
 	foreach ($irName in @('irUiView', 'irUiLines', 'irUiCurrentLine', 'irUiPromptSegments', 'irUiActions', 'irUiLineItemIds', 'irUiCurrentItemId', 'irUiTableRecordPrefix', 'irUiItemCounter', 'irUiPageIndex', 'irUiPageCount', 'irUiPageSize', 'irUiPageAnchor', 'irUiPageItemNumbers', 'irUiPageItemIds', 'irUiPageStartLine', 'irUiWrappedAnchors', 'irUiLastContentWidth', 'irUiLastContentHeight', 'irUiInputBuffer', 'irUiActivity', 'irReportTables', 'irReportCountRows')) { $irSaved[$irName] = Get-Variable -Name $irName -Scope Script -ValueOnly -ErrorAction SilentlyContinue }
 	$script:irReportTables = [System.Collections.Generic.List[object]]::new()
 	$script:irReportCountRows = [System.Collections.Generic.List[object]]::new()
 	try {
 		Show-IntunerHeader -View $view
+		foreach ($notice in $notices) { Write-Host $notice -ForegroundColor Yellow }
+		if ($notices.Count -gt 0) { Write-Host }
 		Write-IntunerTable -Rows $rows -Property $property
 		do {
 			$irChoice = Read-IntunerInput -Prompt 'Press C to export CSV, or ENTER or ESC to return: ' -SingleKey
@@ -1261,20 +1277,62 @@ function Show-IntunerAppReport {
 	Wait-IntunerReport -ReturnMenu 'Application Reports'
 }
 
+function Get-IntunerWindowsComplianceSettingSummaries {
+	<#
+	.SYNOPSIS
+	    Retrieves Windows compliance setting summaries ordered by noncompliant device count.
+	.DESCRIPTION
+	    Reads every Graph summary page and returns separate Windows setting rows. Missing or invalid Windows counts are reported separately instead of being treated as zero.
+	.EXAMPLE
+	    Get-IntunerWindowsComplianceSettingSummaries
+
+	    Retrieves setting summaries after the caller validates Graph access.
+	.EXAMPLE
+	    Get-Help Get-IntunerWindowsComplianceSettingSummaries -Full
+
+	    Displays help for this internal helper.
+	.NOTES
+	    Counts are Graph setting snapshots, not a joined inventory of the parent report's devices. Rows can overlap.
+	.LINK
+	    https://learn.microsoft.com/graph/api/intune-deviceconfig-devicecompliancepolicysettingstatesummary-list
+	#>
+	$summaries = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/deviceManagement/deviceCompliancePolicySettingStateSummaries')
+	$rows = [System.Collections.Generic.List[object]]::new()
+	$unavailable = 0
+	foreach ($summary in $summaries) {
+		if ([string]$summary.platformType -notin @('windows10AndLater', 'windows81AndLater')) { continue }
+		$count = 0
+		if (-not [int]::TryParse([string]$summary.nonCompliantDeviceCount, [ref]$count) -or $count -lt 0) { $unavailable++; continue }
+		if ($count -eq 0) { continue }
+		$name = [string]$summary.settingName
+		if ([string]::IsNullOrWhiteSpace($name)) { $name = [string]$summary.setting }
+		if ([string]::IsNullOrWhiteSpace($name)) { $name = 'Unknown setting' }
+		$rows.Add([pscustomobject]@{ Setting = $name; Devices = $count; Platform = [string]$summary.platformType; Id = [string]$summary.id })
+	}
+	[pscustomobject]@{
+		Rows = @($rows.ToArray() | Sort-Object @{ Expression = 'Devices'; Descending = $true }, @{ Expression = 'Setting' }, @{ Expression = 'Id' })
+		UnavailableCounts = $unavailable
+	}
+}
+
 function Show-DeviceComplianceReport {
 	<#
 	.SYNOPSIS
 	    Summarizes compliant, non-compliant, and other compliance states by platform.
 	.DESCRIPTION
-	    Summarizes compliant, non-compliant, and other compliance states by platform. Checks Graph access before queries, fetches current data with the shared spinner, and offers R to reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Summarizes compliant, non-compliant, and other compliance states by platform. The Windows view offers an on-demand Graph setting-summary drill-down; its snapshot and coverage can differ from the device counts. Offers R to reload, C to export, or ENTER/ESC to return.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-DeviceComplianceReport }
+
+	    Opens the interactive compliance report.
 	.EXAMPLE
 	    Get-Help Show-DeviceComplianceReport -Full
+
+	    Displays help for the compliance report.
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	    The drill-down requires DeviceManagementConfiguration.Read.All and never requests additional consent. Setting counts can overlap and do not cover every cause.
 	.LINK
-	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+	    https://learn.microsoft.com/graph/api/intune-deviceconfig-devicecompliancepolicysettingstatesummary-list
 	#>
 	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
 		return
@@ -1295,6 +1353,7 @@ function Show-DeviceComplianceReport {
 	}
 
 	Show-IntunerHeader -View ('Reports -> Device Reports -> Device Compliance -> {0}' -f ($platforms -join ', '))
+	if ('Windows' -in $platforms) { $script:irUiActions.Add([pscustomobject]@{ Key = 'L'; Text = 'Noncompliant setting reasons' }) }
 	foreach ($platform in $platforms) {
 		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
 		$total = $platformDevices.Count
@@ -1310,7 +1369,27 @@ function Show-DeviceComplianceReport {
 	}
 
 	Write-Host
-	Wait-IntunerReport -ReturnMenu 'Device Reports'
+	if ('Windows' -notin $platforms) { Wait-IntunerReport -ReturnMenu 'Device Reports'; return }
+	while ($true) {
+		$choice = ''
+		Wait-IntunerReport -ReturnMenu 'Device Reports' -AdditionalActionKey 'L' -AdditionalActionText 'view noncompliant setting reasons' -NavigationChoice ([ref]$choice)
+		if ($choice -ne 'L') { return }
+		if (-not (Test-GraphAccess -RequiredScopes $script:policyReportScopes)) { continue }
+		try {
+			$result = Invoke-WithSpinner -Action { Get-IntunerWindowsComplianceSettingSummaries }
+		}
+		catch {
+			Write-Host ('Noncompliant setting summaries could not be loaded: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red
+			[void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ' -SingleKey)
+			continue
+		}
+		$notices = @(
+			'Graph setting snapshots may differ from the device report and may not include every cause of noncompliance.'
+			'Only Windows-specific settings are included; cross-platform settings are omitted. Counts can overlap.'
+		)
+		if ($result.UnavailableCounts -gt 0) { $notices += ('{0} Windows setting summaries had unavailable counts and were omitted.' -f $result.UnavailableCounts) }
+		Show-IntunerReportList -View 'Reports -> Device Reports -> Device Compliance -> Windows -> Noncompliant setting reasons' -Rows $result.Rows -Property @('Setting', 'Devices', 'Platform') -Notices $notices
+	}
 }
 
 function Show-OsVersionsReport {

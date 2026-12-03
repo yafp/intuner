@@ -228,24 +228,37 @@ function Wait-IntunerReport {
 	    When supplied, offers L to list already-fetched unlinked remediation records.
 	.PARAMETER navigationChoice
 	    Optional reference receiving the final navigation key.
+	.PARAMETER additionalActionKey
+	    Optional single key that returns to the caller for a report-specific action.
+	.PARAMETER additionalActionText
+	    Description of the report-specific action for the navigation prompt.
 	.NOTES
 	    PowerShell 5.1 or newer. Offers C to export structured report tables and count summaries as CSV.
 	.EXAMPLE
 	    Wait-IntunerReport -ReturnMenu 'Device Reports'
+
+	    Offers the standard Device Reports navigation and CSV export.
 	.EXAMPLE
 	    Get-Help Wait-IntunerReport -Full
+
+	    Displays help for this internal navigation helper.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	param([Parameter(Mandatory)][string]$returnMenu, [switch]$allowNextSearch, [AllowEmptyCollection()][object[]]$unlinkedRows, [ref]$navigationChoice)
+	param([Parameter(Mandatory)][string]$returnMenu, [switch]$allowNextSearch, [AllowEmptyCollection()][object[]]$unlinkedRows, [ref]$navigationChoice, [string]$additionalActionKey, [string]$additionalActionText)
 
 	while ($true) {
 		$prompt = if ($allowNextSearch) { 'Press S for a new search, R to reload, or ENTER or ESC to return to {0}: ' -f $returnMenu }
 		else { 'Press R to reload, or ENTER or ESC to return to {0}: ' -f $returnMenu }
 		if ($PSBoundParameters.ContainsKey('unlinkedRows')) { $prompt = 'Press L to list unlinked, R to reload, or ENTER or ESC to return to {0}: ' -f $returnMenu }
+		if ($additionalActionKey) { $prompt = $prompt -replace '^Press ', ('Press {0} to {1}, ' -f $additionalActionKey, $additionalActionText) }
 		$irHasExportData = ($null -ne $script:irReportTables -and $script:irReportTables.Count -gt 0) -or ($null -ne $script:irReportCountRows -and $script:irReportCountRows.Count -gt 0)
 		if ($irHasExportData) { $prompt = $prompt -replace ': $', ', C to export CSV: ' }
 		$choice = Read-IntunerInput -Prompt $prompt -SingleKey
+		if ($additionalActionKey -and $choice -eq $additionalActionKey) {
+			if ($null -ne $navigationChoice) { $navigationChoice.Value = $choice }
+			return
+		}
 		if ($PSBoundParameters.ContainsKey('unlinkedRows') -and $choice -eq 'L') {
 			Write-Host
 			Write-IntunerBold -Text 'Unlinked remediations' -ForegroundColor Cyan
