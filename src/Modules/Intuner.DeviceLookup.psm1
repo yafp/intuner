@@ -467,7 +467,7 @@ function Show-IntunerLookupSummary {
 			$irDevices = @(Invoke-WithSpinner -Action {
 				Get-IntunerLookupInventory -Collection devices -Select $script:irDeviceLookupSelect
 			})
-			Write-IntunerCountHeader -ItemName 'devices'
+			Write-IntunerCountHeader -ItemName 'devices' -ShortPercent
 			Write-IntunerReportCount -Label 'All managed devices' -Count $irDevices.Count -Total $irDevices.Count -Bold
 			$irPlatforms = @($irDevices | Group-Object -Property {
 				if ([string]::IsNullOrWhiteSpace([string]$_.operatingSystem)) { 'Unknown' }
@@ -501,7 +501,7 @@ function Show-IntunerLookupSummary {
 			}
 			$script:irLookupSummaryCache[$collection] = @{ LoadedAtUtc = [datetime]::UtcNow; Counts = $irCounts }
 		}
-		Write-IntunerCountHeader -ItemName $collection
+		Write-IntunerCountHeader -ItemName $collection -ShortPercent
 		Write-IntunerReportCount -Label ('All {0}' -f $collection) -Count $irCounts.All -Total $irCounts.All -Bold
 		Write-IntunerReportCount -Label ('Enabled {0}' -f $collection) -Count $irCounts.Enabled -Total $irCounts.All -Color Green
 		Write-IntunerReportCount -Label ('Disabled {0}' -f $collection) -Count $irCounts.Disabled -Total $irCounts.All -Color Yellow

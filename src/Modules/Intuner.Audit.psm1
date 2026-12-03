@@ -136,7 +136,10 @@ function Show-IntunerAuditHistory {
 			}
 			Write-Host ('UTC period: {0} to {1}; {2} matching events' -f $since.ToString('u'), [datetimeoffset]::UtcNow.ToString('u'), $visibleRows.Count) -ForegroundColor White
 			if ($mode -eq 8 -and $filterKey -ne '1') { Write-Host ('Filter: {0}' -f $patterns[$filterKey].Replace('.?', '')) -ForegroundColor White }
-			Write-IntunerTable -Rows $visibleRows -Property @('UTC', 'Administrator', 'Activity', 'Result', 'Resources', 'ChangedFields', 'EventId') -ColorResult:($mode -eq 8)
+			$columns = @('UTC', 'Administrator', 'Activity', 'Result', 'Resources')
+			if ($mode -notin @(2, 4, 5, 6, 7, 9)) { $columns += 'ChangedFields' }
+			$columns += 'EventId'
+			Write-IntunerTable -Rows $visibleRows -Property $columns -ColorResult:($mode -in @(2, 4, 5, 6, 7, 8, 9))
 			Write-Host 'Coverage is limited by audit retention/RBAC. Changed values are intentionally not displayed.' -ForegroundColor Yellow
 			if ($mode -ne 8) { break }
 			$choice = Read-IntunerInput -Prompt 'Press R to reload: ' -SingleKey

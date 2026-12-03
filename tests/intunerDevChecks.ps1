@@ -1028,7 +1028,7 @@ try {
 			if ($irTest.Mode -eq 'Changing') { return '11' }
 			return '10'
 		}
-		function Write-IntunerCountHeader { param($ItemName) }
+		function Write-IntunerCountHeader { param($ItemName, [switch]$ShortPercent) if (-not $ShortPercent) { throw 'Lookup percentage header must be short.' } }
 		function Write-IntunerBold { param($Text, $ForegroundColor) }
 		function Write-IntunerReportCount {
 			param($Label, $Count, $Total, $Color, [switch]$Bold)
@@ -1963,8 +1963,8 @@ try {
 			if ($irWidth -eq 110 -and ($irProbe.Lines -join ' ') -notmatch 'person.long@contoso.com') { throw 'UPN must use the available width rather than the old 18-character cap.' }
 		}
 		$irProbe.Colors.Clear(); $irProbe.Lines.Clear()
-		Write-IntunerTable -Rows @([pscustomobject]@{ Activity = 'Sync'; Result = 'success' }, [pscustomobject]@{ Activity = 'Wipe'; Result = 'failure' }) -Property @('Activity', 'Result') -ColorResult
-		if (@($irProbe.Colors | Where-Object { $_.Text.Trim() -eq 'success' -and $_.Color -eq 'White' }).Count -ne 1 -or @($irProbe.Colors | Where-Object { $_.Text.Trim() -eq 'failure' -and $_.Color -eq 'Yellow' }).Count -ne 1 -or @($irProbe.Colors | Where-Object { $_.Text -match 'Wipe' -and $_.Color -ne 'White' }).Count -ne 0) { throw 'Remote-action Result must color only non-success cells yellow.' }
+		Write-IntunerTable -Rows @([pscustomobject]@{ Activity = 'Sync'; Result = 'Success' }, [pscustomobject]@{ Activity = 'Wipe'; Result = 'failure' }, [pscustomobject]@{ Activity = 'Other'; Result = 'unknown' }) -Property @('Activity', 'Result') -ColorResult
+		if (@($irProbe.Colors | Where-Object { $_.Text.Trim() -eq 'Success' -and $_.Color -eq 'Green' }).Count -ne 1 -or @($irProbe.Colors | Where-Object { $_.Text.Trim() -eq 'failure' -and $_.Color -eq 'Red' }).Count -ne 1 -or @($irProbe.Colors | Where-Object { $_.Text.Trim() -eq 'unknown' -and $_.Color -eq 'Yellow' }).Count -ne 1 -or @($irProbe.Colors | Where-Object { $_.Text -match 'Wipe' -and $_.Color -ne 'White' }).Count -ne 0) { throw 'Audit Result must distinguish success, failures and unknown states without coloring other columns.' }
 		$irProbe.Colors.Clear(); $irProbe.Lines.Clear()
 		Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'A'; Management = 'Intune'; Compliance = 'compliant' }, [pscustomobject]@{ Name = 'B'; Management = 'Entra association only'; Compliance = 'noncompliant' }) -Property @('Name', 'Management', 'Compliance') -ColorCompliance -ColorManagement
 		if (@($irProbe.Colors | Where-Object { $_.Text.Trim() -eq 'Intune' -and $_.Color -eq 'White' }).Count -ne 1 -or @($irProbe.Colors | Where-Object { $_.Text -match 'Entra' -and $_.Color -eq 'Yellow' }).Count -ne 1 -or @($irProbe.Colors | Where-Object { $_.Text.Trim() -eq 'compliant' -and $_.Color -eq 'Green' }).Count -ne 1 -or @($irProbe.Colors | Where-Object { $_.Text.Trim() -eq 'noncompliant' -and $_.Color -eq 'Red' }).Count -ne 1) { throw 'Management warnings and compliance colors must coexist in the same table.' }
@@ -2118,6 +2118,16 @@ try {
 		function Write-IntunerTable { param($Rows, $Property, [switch]$ColorResult) $irState.Tables.Add(@($Rows)) }
 		Show-IntunerAuditHistory -Mode 2
 		if ($irState.Tables.Count -ne 1 -or $irState.Tables[0].Count -ne 4 -or 'syncDevice' -notin $irState.Tables[0].Activity) { throw 'The configurable lookback must render its matching audit events, not just their count.' }
+		$irState.Columns = [collections.generic.list[object]]::new(); $irState.ResultColors = [collections.generic.list[bool]]::new()
+		function Write-IntunerTable { param($Rows, $Property, [switch]$ColorResult) $irState.Columns.Add(@($Property)); $irState.ResultColors.Add([bool]$ColorResult) }
+		foreach ($irMode in 1..9) {
+			if ($irMode -ne 1) { $irState.Answers.Enqueue('30') }
+			if ($irMode -in @(4, 9)) { $irState.Answers.Enqueue('test') }
+			if ($irMode -eq 8) { $irState.Answers.Enqueue('ESC') }
+			Show-IntunerAuditHistory -Mode $irMode
+			$irHasChangedFields = 'ChangedFields' -in $irState.Columns[$irMode - 1]
+			if ($irHasChangedFields -ne ($irMode -in @(1, 3, 8)) -or $irState.ResultColors[$irMode - 1] -ne ($irMode -in @(2, 4, 5, 6, 7, 8, 9)) -or 'EventId' -notin $irState.Columns[$irMode - 1]) { throw "Audit columns or result colors are incorrect for mode $irMode." }
+		}
 	}
 }
 catch { $failures.Add(('Remote actions and Windows Update search core regression: {0}' -f $_.Exception.Message)) }

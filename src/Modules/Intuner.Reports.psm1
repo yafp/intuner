@@ -405,7 +405,7 @@ function Write-IntunerTable {
 	.PARAMETER searchWildcard
 	    Treat * as a wildcard in the highlighted search term.
 	.PARAMETER colorResult
-	    Highlight non-success Result cells in yellow.
+	    Color successful Result cells green, known failures red, and other nonempty results yellow.
 	.PARAMETER colorManagement
 	    Highlight non-Intune Management cells in yellow.
 	.PARAMETER colorAppState
@@ -489,7 +489,9 @@ function Write-IntunerTable {
 		if ($resultStart -ge 0 -and $tableLines[$lineIndex].Length -gt $resultStart) {
 			$cellLength = [math]::Min($columns[$resultIndex].Width, $tableLines[$lineIndex].Length - $resultStart)
 			$cell = $tableLines[$lineIndex].Substring($resultStart, $cellLength)
-			$cellColor = if ($cell.Trim() -and $cell.Trim() -ine 'success') { 'Yellow' } else { 'White' }
+			$rowIndex = if ($lineIndex -lt $irLineRowIndexes.Count) { $irLineRowIndexes[$lineIndex] } else { $rows.Count - 1 }
+			$result = ([string]$rows[$rowIndex].Result).Trim()
+			$cellColor = if (-not $cell.Trim()) { 'White' } elseif ($result -ieq 'success') { 'Green' } elseif ($result -match '(?i)fail|error|denied|blocked|cancel') { 'Red' } else { 'Yellow' }
 			Write-Host $tableLines[$lineIndex].Substring(0, $resultStart) -ForegroundColor White -NoNewline
 			Write-Host $cell -ForegroundColor $cellColor -NoNewline
 			Write-Host $tableLines[$lineIndex].Substring($resultStart + $cellLength) -ForegroundColor White
