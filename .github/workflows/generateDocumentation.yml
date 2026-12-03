@@ -1,0 +1,64 @@
+# ============================================================
+# Intuner - PowerShell Documentation Generator
+# ============================================================
+#
+# Purpose:
+#   Generate Markdown documentation for Intuner PowerShell
+#   commands using Microsoft.PowerShell.PlatyPS.
+#
+# Execution:
+#   Manual execution only via GitHub Actions.
+#
+# Output:
+#   Downloadable GitHub Actions artifact containing Markdown
+#   documentation.
+#
+# Important:
+#   - Does not run automatically on commits.
+#   - Does not run automatically on pull requests.
+#   - Does not run automatically on releases.
+#   - Does not commit generated documentation.
+#   - Does not publish documentation to GitHub Pages.
+#
+# ============================================================
+
+name: Generate PowerShell Documentation
+
+# ------------------------------------------------------------
+# Trigger
+# ------------------------------------------------------------
+# Allow manual execution from the GitHub Actions interface.
+# No automatic triggers are configured.
+
+on:
+  workflow_dispatch:
+
+# ------------------------------------------------------------
+# Permissions
+# ------------------------------------------------------------
+# Read-only repository access is sufficient because the
+# workflow does not commit or publish repository changes.
+
+permissions:
+  contents: read
+
+# ------------------------------------------------------------
+# Jobs
+# ------------------------------------------------------------
+
+jobs:
+
+  documentation:
+
+    name: Generate Intuner Documentation
+
+    # Use Windows because Intuner is a Windows PowerShell
+    # application.
+    runs-on: windows-latest
+
+    steps:
+
+      # ------------------------------------------------------
+      # Step 1: Checkout repository
+      # ------------------------------------------------------
+      # Download the repository contents to
