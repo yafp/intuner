@@ -1,6 +1,6 @@
 # INTUNER - CHANGELOG.md
 
-## VERSION 0.4.2
+## VERSION 0.4.20261203-132427
 - Restructured project folder (Moving code to SRC, Moving tests to TESTS)
 - Moved project to Github -> https://github.com/yafp/intuner
 - Massive adjustments to AGENTS.md - focusing on how AI should implement
@@ -31,6 +31,12 @@
 
 - **Audit:** 
   - Changes during last x days: Audit events now begin on the summary page; use PgDn for more.
+  - [#19](https://github.com/yafp/intuner/issues/19) - Improving table output
+  - [#20](https://github.com/yafp/intuner/issues/20) - Improving table output
+  - [#21](https://github.com/yafp/intuner/issues/21) - Improving table output
+  - [#22](https://github.com/yafp/intuner/issues/22) - Improving table output
+  - [#23](https://github.com/yafp/intuner/issues/23) - Improving table output
+  - [#24](https://github.com/yafp/intuner/issues/24) - Improving table output
 
 - **Hygiene:** 
   - Review text now appears only for findings. Incomplete or contradictory app-assignment responses are no longer treated as proof an app is unassigned.
