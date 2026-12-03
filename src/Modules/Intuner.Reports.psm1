@@ -289,6 +289,8 @@ function Write-IntunerCountHeader {
 	    Labels the count columns with their actual object denominator, not the device baseline.
 	.PARAMETER itemName
 	    Object type used to label the percentage column.
+	.PARAMETER shortPercent
+	    Show only the percent symbol as the percentage column label.
 	.EXAMPLE
 	    Write-IntunerCountHeader -ItemName 'apps'
 	.EXAMPLE
@@ -298,19 +300,20 @@ function Write-IntunerCountHeader {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	param([Parameter(Mandatory)][string]$itemName)
+	param([Parameter(Mandatory)][string]$itemName, [switch]$shortPercent)
 
 	if ($script:irUiActive -and -not $script:irUiRenderingTable) {
 		if ($script:irUiCurrentLine.Count -gt 0) { Write-Host }
 		$script:irUiLineItemIds.Add(('block:{0}' -f $script:irUiLines.Count))
-		$script:irUiLines.Add([pscustomobject]@{ Kind = 'Table'; Writer = 'Write-IntunerCountHeader'; Parameters = @{ ItemName = $itemName }; CachedWidth = 0; CachedLines = @(); CachedLineItemIds = @() })
+		$script:irUiLines.Add([pscustomobject]@{ Kind = 'Table'; Writer = 'Write-IntunerCountHeader'; Parameters = @{ ItemName = $itemName; ShortPercent = $shortPercent }; CachedWidth = 0; CachedLines = @(); CachedLineItemIds = @() })
 		return
 	}
 	$layout = Get-IntunerLayout -Width $Host.UI.RawUI.WindowSize.Width -Height $Host.UI.RawUI.WindowSize.Height
 	$width = if ($script:irUiRenderingTable) { $script:irUiTableWidth } else { [math]::Max(20, $layout.ContentWidth - 2) }
 	$labelWidth = [math]::Max(8, $width - 26)
 	$headerFormat = '{0,-' + $labelWidth + '} {1,10} {2,14}'
-	Write-IntunerBold -Text ($headerFormat -f 'Result', 'Count', ('% of {0}' -f $itemName)) -ForegroundColor Cyan
+	$percentHeader = if ($shortPercent) { '%' } else { '% of {0}' -f $itemName }
+	Write-IntunerBold -Text ($headerFormat -f 'Result', 'Count', $percentHeader) -ForegroundColor Cyan
 	Write-Host ('-' * $width) -ForegroundColor Cyan
 }
 
@@ -738,12 +741,11 @@ function Show-RemediationsOverviewReport {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	if (-not (Test-GraphAccess -RequiredScopes @($script:scriptReportScopes + $script:deviceReportScopes))) { return }
+	if (-not (Test-GraphAccess -RequiredScopes $script:scriptReportScopes)) { return }
 	Show-IntunerHeader -View 'Reports -> Script Reports -> Remediations Overview -> Windows'
 	try {
 		$data = Invoke-WithSpinner -Action {
 			[pscustomobject]@{
-				Devices = @(Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem')
 				Packages = @(Get-IntunerAssignedObjects -CollectionUri 'https://graph.microsoft.com/beta/deviceManagement/deviceHealthScripts' | Where-Object { $_.Item.deviceHealthScriptType -ne 'managedInstallerScript' })
 			}
 		}
@@ -751,12 +753,13 @@ function Show-RemediationsOverviewReport {
 		$linked = @($data.Packages | Where-Object { -not $_.Error -and $_.Assignments.Count -gt 0 }).Count
 		$unlinked = @($data.Packages | Where-Object { -not $_.Error -and $_.Assignments.Count -eq 0 }).Count
 		$unavailable = @($data.Packages | Where-Object Error).Count
-		Write-IntunerReportCount -Label 'Overall Windows devices' -Count $data.Devices.Count -Total $data.Devices.Count -Bold
-		Write-IntunerCountHeader -ItemName 'remediations'
+		Write-IntunerCountHeader -ItemName 'remediations' -ShortPercent
 		Write-IntunerReportCount -Label 'Remediations overall' -Count $total -Total $total -Bold
 		Write-IntunerReportCount -Label 'Linked remediations' -Count $linked -Total $total -Color Green
 		Write-IntunerReportCount -Label 'Unlinked remediations' -Count $unlinked -Total $total -Color Yellow
 		Write-IntunerReportCount -Label 'Remediation assignments unavailable' -Count $unavailable -Total $total -Color Yellow
+		Write-Host
+		Write-Host 'Notice: Microsoft currently supports up to 200 remediation scripts.' -ForegroundColor $(if ($total -ge 180) { 'Red' } else { 'Yellow' })
 		$irUnlinkedRows = @($data.Packages | Where-Object { -not $_.Error -and $_.Assignments.Count -eq 0 } | ForEach-Object {
 			[pscustomobject]@{ Name = $_.Item.displayName; Id = $_.Item.id }
 		} | Sort-Object @{ Expression = { [string]$_.Name } }, @{ Expression = { [string]$_.Id } })

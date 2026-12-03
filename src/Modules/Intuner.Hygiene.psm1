@@ -5,9 +5,9 @@
 function Get-IntunerHygieneChecks {
 	<#
 	.SYNOPSIS
-	    Defines all sixteen Hygiene Scanner queries.
+	    Defines all fifteen Hygiene Scanner queries.
 	.DESCRIPTION
-	    Groups seven unused-object checks and nine suspicious-configuration checks. Each definition restricts its inventory scan; ALL scans the union once.
+	    Groups six unused-object checks and nine suspicious-configuration checks. Each definition restricts its inventory scan.
 	.EXAMPLE
 	    Get-IntunerHygieneChecks
 	.EXAMPLE
@@ -27,16 +27,15 @@ function Get-IntunerHygieneChecks {
 		@{ Id = 4; Section = 'Unused objects'; Name = 'Assignment filters not in use'; Categories = $allCategories }
 		@{ Id = 5; Section = 'Unused objects'; Name = 'Empty groups targeted by Intune'; Categories = $allCategories }
 		@{ Id = 6; Section = 'Unused objects'; Name = 'Policies with no successful device status'; Categories = @('Configuration Policies') }
-		@{ Id = 7; Section = 'Unused objects'; Name = 'Objects not modified for a configurable period'; Categories = $allCategories }
-		@{ Id = 8; Section = 'Suspicious configuration'; Name = 'Required app and uninstall assignment overlap'; Categories = @('Apps') }
-		@{ Id = 9; Section = 'Suspicious configuration'; Name = 'Same group included and excluded'; Categories = $allCategories }
-		@{ Id = 10; Section = 'Suspicious configuration'; Name = 'Broad All users assignments for device-specific settings'; Categories = @('Configuration Policies') }
-		@{ Id = 11; Section = 'Suspicious configuration'; Name = 'Broad All devices assignments for user-specific settings'; Categories = @('Configuration Policies') }
-		@{ Id = 12; Section = 'Suspicious configuration'; Name = 'Configuration using /beta-dependent capability'; Categories = $policyCategories }
-		@{ Id = 13; Section = 'Suspicious configuration'; Name = 'Scripts containing possible secrets'; Categories = $scriptCategories }
-		@{ Id = 14; Section = 'Suspicious configuration'; Name = 'Scripts without descriptions or version information'; Categories = $scriptCategories }
-		@{ Id = 15; Section = 'Suspicious configuration'; Name = 'Assignments missing intended filters'; Categories = $allCategories }
-		@{ Id = 16; Section = 'Suspicious configuration'; Name = 'Policies with zero applicable devices'; Categories = @('Configuration Policies') }
+		@{ Id = 7; Section = 'Suspicious configuration'; Name = 'Required app and uninstall assignment overlap'; Categories = @('Apps') }
+		@{ Id = 8; Section = 'Suspicious configuration'; Name = 'Same group included and excluded'; Categories = $allCategories }
+		@{ Id = 9; Section = 'Suspicious configuration'; Name = 'Broad All users assignments for device-specific settings'; Categories = @('Configuration Policies') }
+		@{ Id = 10; Section = 'Suspicious configuration'; Name = 'Broad All devices assignments for user-specific settings'; Categories = @('Configuration Policies') }
+		@{ Id = 11; Section = 'Suspicious configuration'; Name = 'Configuration using /beta-dependent capability'; Categories = $policyCategories }
+		@{ Id = 12; Section = 'Suspicious configuration'; Name = 'Scripts containing possible secrets'; Categories = $scriptCategories }
+		@{ Id = 13; Section = 'Suspicious configuration'; Name = 'Scripts without descriptions or version information'; Categories = $scriptCategories }
+		@{ Id = 14; Section = 'Suspicious configuration'; Name = 'Assignments missing intended filters'; Categories = $allCategories }
+		@{ Id = 15; Section = 'Suspicious configuration'; Name = 'Policies with zero applicable devices'; Categories = @('Configuration Policies') }
 	)
 }
 
@@ -64,32 +63,22 @@ function Get-IntunerHygieneData {
 	$collections = @(foreach ($category in @(Get-IntunerSearchCategories | Where-Object { $_.Name -in $categoryNames })) {
 		foreach ($endpoint in $category.Endpoints) {
 			$select = 'id,{0}' -f $endpoint.Property
-			if ($category.Name -eq 'Apps') {
-				$select += ',isAssigned'
-				if (7 -in $checkIds) { $select += ',lastModifiedDateTime' }
-			}
+			if ($category.Name -eq 'Apps') { $select += ',isAssigned' }
 			@{ Category = $category.Name; Path = $endpoint.Path; Property = $endpoint.Property; Url = ('/{0}?$select={1}' -f $endpoint.Path, $select) }
 		}
 	})
 	$objects = [System.Collections.Generic.List[object]]::new()
 	$complete = $true
 	foreach ($source in @(Get-IntunerBatchCollections -Collections $collections)) {
-		if ($source.Errors.Count -and $source.Request.Category -eq 'Apps' -and 7 -in $checkIds -and ($source.Errors -join '; ') -match 'HTTP 400') {
-			$warnings.Add(('App age projection unavailable; using individual metadata requests: {0}' -f ($source.Errors -join '; ')))
-			$fallback = @{ Category = $source.Request.Category; Path = $source.Request.Path; Property = $source.Request.Property; Url = $source.Request.Url.Replace(',lastModifiedDateTime', '') }
-			$source = @(Get-IntunerBatchCollections -Collections @($fallback))[0]
-		}
 		if ($source.Errors.Count) { $complete = $false; $warnings.Add(('{0} inventory incomplete: {1}' -f $source.Request.Path, ($source.Errors -join '; '))); continue }
 		foreach ($item in $source.Items) {
 			if ($source.Request.Path -eq 'deviceAppManagement/managedAppPolicies' -and $item.'@odata.type' -eq '#microsoft.graph.targetedManagedAppConfiguration') { continue }
-			$modified = [datetimeoffset]::MinValue
-			$hasAppAge = $source.Request.Category -eq 'Apps' -and 7 -in $checkIds -and [datetimeoffset]::TryParse([string]$item.lastModifiedDateTime, [ref]$modified)
-			$objects.Add([pscustomobject]@{ Id = [string]$item.id; Name = [string]$item.($source.Request.Property); Category = $source.Request.Category; Path = $source.Request.Path; Item = $item; Assignments = @(); AssignmentsComplete = $false; MetadataComplete = $hasAppAge; SettingScope = ''; BetaProbe = ''; Key = $source.Request.Path + '/' + $item.id })
+			$objects.Add([pscustomobject]@{ Id = [string]$item.id; Name = [string]$item.($source.Request.Property); Category = $source.Request.Category; Path = $source.Request.Path; Item = $item; Assignments = @(); AssignmentsComplete = $false; MetadataComplete = $false; SettingScope = ''; BetaProbe = ''; Key = $source.Request.Path + '/' + $item.id })
 		}
 	}
 	$objectIndex = @{}
 	foreach ($object in $objects) { $objectIndex[$object.Key] = $object }
-	$needsAssignments = @($checkIds | Where-Object { $_ -in @(1, 2, 3, 4, 5, 8, 9, 10, 11, 15) }).Count -gt 0
+	$needsAssignments = @($checkIds | Where-Object { $_ -in @(1, 2, 3, 4, 5, 7, 8, 9, 10, 14) }).Count -gt 0
 	if ($needsAssignments) {
 		$requests = @(foreach ($object in $objects) {
 			try { @{ Key = $object.Key; Url = (Get-IntunerAssignmentCollectionUri -CollectionPath $object.Path -Item $object.Item) } }
@@ -107,11 +96,10 @@ function Get-IntunerHygieneData {
 			$object.AssignmentsComplete = $true
 		}
 	}
-	if (@($checkIds | Where-Object { $_ -in @(7, 13, 14) }).Count -gt 0) {
-		$needsScriptMetadata = 13 -in $checkIds -or 14 -in $checkIds
-		$requests = @($objects | Where-Object { (7 -in $checkIds -and -not $_.MetadataComplete) -or ($needsScriptMetadata -and $_.Category -in @('Scripts', 'Remediations')) } | ForEach-Object {
+	if (12 -in $checkIds -or 13 -in $checkIds) {
+		$requests = @($objects | Where-Object { $_.Category -in @('Scripts', 'Remediations') } | ForEach-Object {
 			$url = '/{0}/{1}' -f $_.Path, [uri]::EscapeDataString($_.Id)
-			if (13 -notin $checkIds -and $_.Category -in @('Scripts', 'Remediations')) { $url += '?$select=id,displayName,description,lastModifiedDateTime'; if ($_.Category -eq 'Remediations') { $url += ',version' } }
+			if (12 -notin $checkIds) { $url += '?$select=id,displayName,description,lastModifiedDateTime'; if ($_.Category -eq 'Remediations') { $url += ',version' } }
 			@{ Key = $_.Key; Url = $url; Single = $true }
 		})
 		foreach ($source in @(Get-IntunerBatchCollections -Collections $requests)) {
@@ -120,7 +108,7 @@ function Get-IntunerHygieneData {
 			$object.Item = $source.Items[0]; $object.MetadataComplete = $true
 		}
 	}
-	if (10 -in $checkIds -or 11 -in $checkIds) {
+	if (9 -in $checkIds -or 10 -in $checkIds) {
 		$requests = @($objects | Where-Object { $_.Path -eq 'deviceManagement/configurationPolicies' } | ForEach-Object { @{ Key = $_.Key; Url = ('/{0}/{1}/settings?$expand=settingDefinitions' -f $_.Path, [uri]::EscapeDataString($_.Id)) } })
 		foreach ($source in @(Get-IntunerBatchCollections -Collections $requests)) {
 			$object = $objectIndex[$source.Request.Key]
@@ -129,7 +117,7 @@ function Get-IntunerHygieneData {
 			if ($scopes.Count -eq 1 -and $scopes[0] -in @('device', 'user')) { $object.SettingScope = $scopes[0] }
 		}
 	}
-	if (12 -in $checkIds) {
+	if (11 -in $checkIds) {
 		$requests = @($objects | ForEach-Object { @{ Key = $_.Key; Url = ('/{0}/{1}' -f $_.Path, [uri]::EscapeDataString($_.Id)); Single = $true } })
 		foreach ($source in @(Get-IntunerBatchCollections -Collections $requests -ApiVersion 'v1.0')) {
 			$object = $objectIndex[$source.Request.Key]
@@ -159,7 +147,7 @@ function Get-IntunerHygieneData {
 			else { $warnings.Add(('Group membership unavailable for {0}: first membership page was incomplete.' -f $groupId)) }
 		}
 	}
-	if (6 -in $checkIds -or 16 -in $checkIds) {
+	if (6 -in $checkIds -or 15 -in $checkIds) {
 		try {
 			$columns = @('NumberOfCompliantDevices', 'NumberOfNonCompliantDevices', 'NumberOfErrorDevices', 'NumberOfConflictDevices', 'NumberOfNotApplicableDevices')
 			$states = @(Get-IntunerReportRows -Action 'getConfigurationPolicyNonComplianceSummaryReport' -Name 'ConfigurationPolicyAggregate' -Select (@('PolicyId') + $columns))
@@ -181,12 +169,10 @@ function Find-IntunerHygieneIssues {
 	    Snapshot from Get-IntunerHygieneData.
 	.PARAMETER checks
 	    Selected check definitions.
-	.PARAMETER ageDays
-	    Minimum unchanged age for stale-object candidates.
 	.PARAMETER expectedFilterIds
 	    Object IDs the operator expects to have assignment filters.
 	.EXAMPLE
-	    Find-IntunerHygieneIssues -Data $snapshot -Checks @(Get-IntunerHygieneChecks) -AgeDays 180
+	    Find-IntunerHygieneIssues -Data $snapshot -Checks @(Get-IntunerHygieneChecks)
 	.EXAMPLE
 	    Get-Help Find-IntunerHygieneIssues -Full
 	.NOTES
@@ -194,7 +180,7 @@ function Find-IntunerHygieneIssues {
 	.LINK
 	    https://learn.microsoft.com/intune/intune-service/fundamentals/reports
 	#>
-	param([Parameter(Mandatory)][object]$data, [Parameter(Mandatory)][object[]]$checks, [ValidateRange(1, 3650)][int]$ageDays = 180, [string[]]$expectedFilterIds = @())
+	param([Parameter(Mandatory)][object]$data, [Parameter(Mandatory)][object[]]$checks, [string[]]$expectedFilterIds = @())
 	$findings = [System.Collections.Generic.List[object]]::new()
 	$secretPatterns = @('(?im)(?:password|passwd|clientsecret|api[_-]?key|access[_-]?token)\s*[:=]\s*["''][^"'']{6,}["'']', '-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----', '(?i)AccountKey=[A-Za-z0-9+/=]{20,}', '(?i)https?://[^/\s:@]+:[^/\s@]+@')
 	foreach ($check in $checks) {
@@ -210,10 +196,6 @@ function Find-IntunerHygieneIssues {
 					if ($emptyIds.Count) { $evidence = 'Empty included target groups: ' + ($emptyIds -join ', ') + '; dynamic membership can change.' }
 				}
 				7 {
-					$modified = [datetimeoffset]::MinValue
-					if ($object.MetadataComplete -and [datetimeoffset]::TryParse([string]$object.Item.lastModifiedDateTime, [ref]$modified) -and $modified.Year -gt 1970 -and $modified -lt [datetimeoffset]::UtcNow.AddDays(-$ageDays)) { $evidence = 'Last modified ' + $modified.ToString('u') + '; age is not proof of disuse.' }
-				}
-				8 {
 					$required = @($assignments | Where-Object { $_.intent -eq 'required' -and -not ([string]$_.target.'@odata.type').EndsWith('exclusionGroupAssignmentTarget') })
 					$uninstall = @($assignments | Where-Object { $_.intent -eq 'uninstall' -and -not ([string]$_.target.'@odata.type').EndsWith('exclusionGroupAssignmentTarget') })
 					foreach ($first in $required) { foreach ($second in $uninstall) {
@@ -221,15 +203,15 @@ function Find-IntunerHygieneIssues {
 						if (($firstType -eq $secondType -and [string]$first.target.groupId -eq [string]$second.target.groupId) -or $firstType -match 'allDevices|allLicensedUsers' -or $secondType -match 'allDevices|allLicensedUsers') { $evidence = 'Required/uninstall target overlap candidate; verify group members, exclusions and filters.' }
 					} }
 				}
-				9 {
+				8 {
 					foreach ($included in @($assignments | Where-Object { ([string]$_.target.'@odata.type').EndsWith('.groupAssignmentTarget') })) {
 						if (@($assignments | Where-Object { ([string]$_.target.'@odata.type').EndsWith('exclusionGroupAssignmentTarget') -and $_.target.groupId -eq $included.target.groupId -and [string]$_.intent -eq [string]$included.intent }).Count) { $evidence = 'Group ' + $included.target.groupId + ' is included and excluded in the same intent; verify exclusions/filters.' }
 					}
 				}
-				10 { if ($object.SettingScope -eq 'device' -and @($assignments | Where-Object { ([string]$_.target.'@odata.type').EndsWith('allLicensedUsersAssignmentTarget') }).Count) { $evidence = 'Device-only setting definitions assigned to All users; review intended targeting.' } }
-				11 { if ($object.SettingScope -eq 'user' -and @($assignments | Where-Object { ([string]$_.target.'@odata.type').EndsWith('allDevicesAssignmentTarget') }).Count) { $evidence = 'User-only setting definitions assigned to All devices; review intended targeting.' } }
-				12 { if ($object.BetaProbe -eq 'Review') { $evidence = 'Present through beta but v1.0 resource probe returned 404; review beta-dependent capability/RBAC visibility.' } }
-				13 {
+				9 { if ($object.SettingScope -eq 'device' -and @($assignments | Where-Object { ([string]$_.target.'@odata.type').EndsWith('allLicensedUsersAssignmentTarget') }).Count) { $evidence = 'Device-only setting definitions assigned to All users; review intended targeting.' } }
+				10 { if ($object.SettingScope -eq 'user' -and @($assignments | Where-Object { ([string]$_.target.'@odata.type').EndsWith('allDevicesAssignmentTarget') }).Count) { $evidence = 'User-only setting definitions assigned to All devices; review intended targeting.' } }
+				11 { if ($object.BetaProbe -eq 'Review') { $evidence = 'Present through beta but v1.0 resource probe returned 404; review beta-dependent capability/RBAC visibility.' } }
+				12 {
 					if ($object.MetadataComplete) {
 						$readableFields = 0
 						foreach ($field in @('scriptContent', 'detectionScriptContent', 'remediationScriptContent')) {
@@ -252,16 +234,16 @@ function Find-IntunerHygieneIssues {
 						if ($readableFields -eq 0) { $evidence = 'No readable script content returned; secret check unassessed.'; $severity = 'Unassessed' }
 					}
 				}
-				14 { if ($object.MetadataComplete -and ([string]::IsNullOrWhiteSpace([string]$object.Item.description) -or [string]::IsNullOrWhiteSpace([string]$object.Item.version))) { $evidence = 'Description or version missing/not exposed; platform-script APIs may not expose version metadata.' } }
-				15 { if ($object.Id -in $expectedFilterIds -and $object.AssignmentsComplete -and @($assignments | Where-Object { -not ([string]$_.target.'@odata.type').EndsWith('exclusionGroupAssignmentTarget') -and -not $_.target.deviceAndAppManagementAssignmentFilterId }).Count) { $evidence = 'Operator expected a filter on this object; at least one included assignment has no filter ID.' } }
-				{ $_ -in @(6, 16) } {
+				13 { if ($object.MetadataComplete -and ([string]::IsNullOrWhiteSpace([string]$object.Item.description) -or [string]::IsNullOrWhiteSpace([string]$object.Item.version))) { $evidence = 'Description or version missing/not exposed; platform-script APIs may not expose version metadata.' } }
+				14 { if ($object.Id -in $expectedFilterIds -and $object.AssignmentsComplete -and @($assignments | Where-Object { -not ([string]$_.target.'@odata.type').EndsWith('exclusionGroupAssignmentTarget') -and -not $_.target.deviceAndAppManagementAssignmentFilterId }).Count) { $evidence = 'Operator expected a filter on this object; at least one included assignment has no filter ID.' } }
+				{ $_ -in @(6, 15) } {
 					$states = @($data.PolicyStatuses | Where-Object { $_.PolicyId -eq $object.Id })
 					if ($states.Count -gt 0) {
 						$success = ($states | Measure-Object NumberOfCompliantDevices -Sum).Sum
 						$applicable = $success + ($states | Measure-Object NumberOfNonCompliantDevices -Sum).Sum + ($states | Measure-Object NumberOfErrorDevices -Sum).Sum + ($states | Measure-Object NumberOfConflictDevices -Sum).Sum
 						$notApplicable = ($states | Measure-Object NumberOfNotApplicableDevices -Sum).Sum
 						if ($check.Id -eq 6 -and $success -eq 0 -and ($applicable + $notApplicable) -gt 0) { $evidence = 'No successful device status in returned configuration aggregate; reporting coverage may lag.' }
-						if ($check.Id -eq 16 -and $applicable -eq 0 -and $notApplicable -gt 0) { $evidence = 'Only not-applicable devices in returned status aggregate; pending/unknown devices need review.' }
+						if ($check.Id -eq 15 -and $applicable -eq 0 -and $notApplicable -gt 0) { $evidence = 'Only not-applicable devices in returned status aggregate; pending/unknown devices need review.' }
 					}
 				}
 			}
@@ -274,13 +256,12 @@ function Find-IntunerHygieneIssues {
 		$unassessed = ''
 		if (-not $data.CompleteAssignments) { $unassessed = 'Inventory/assignment coverage incomplete; findings are partial.' }
 		if ($check.Id -eq 4 -and ($null -eq $data.Filters -or -not $data.CompleteAssignments)) { $unassessed = 'Cannot establish unused filters without a complete filter and assignment scan.' }
-		if ($check.Id -eq 15 -and $expectedFilterIds.Count -eq 0) { $unassessed = 'No intended-filter baseline supplied; missing filters are not inferred.' }
-		elseif ($check.Id -eq 15 -and @($expectedFilterIds | Where-Object { $_ -notin @($objects | ForEach-Object { $_.Id }) }).Count) { $unassessed = 'Some intended-filter object IDs were not found in visible inventories; check the supplied baseline and scope tags.' }
-		if ($check.Id -in @(6, 16)) { $unassessed = 'Status checks cover configuration policies present in returned aggregates only; absent rows/other policy families are unassessed.' }
-		if ($check.Id -in @(10, 11) -and @($objects | Where-Object { -not $_.SettingScope }).Count) { $unassessed = 'Mixed/unknown or legacy setting scopes are unassessed; only explicit all-device/all-user definitions are checked.' }
-		if ($check.Id -eq 12) { $unassessed = 'Resource-presence probes cannot establish v1.0 support for every setting/capability; beta URL usage alone is not a finding.' }
-		if ($check.Id -in @(7, 13, 14) -and @($objects | Where-Object { -not $_.MetadataComplete }).Count) { $unassessed = 'Some object metadata/script contents were inaccessible; this check is incomplete.' }
-		if ($check.Id -eq 7 -and @($objects | Where-Object { $date = [datetimeoffset]::MinValue; -not [datetimeoffset]::TryParse([string]$_.Item.lastModifiedDateTime, [ref]$date) -or $date.Year -le 1970 }).Count) { $unassessed = 'Some objects have no reliable modification timestamp; their unchanged age is unassessed.' }
+		if ($check.Id -eq 14 -and $expectedFilterIds.Count -eq 0) { $unassessed = 'No intended-filter baseline supplied; missing filters are not inferred.' }
+		elseif ($check.Id -eq 14 -and @($expectedFilterIds | Where-Object { $_ -notin @($objects | ForEach-Object { $_.Id }) }).Count) { $unassessed = 'Some intended-filter object IDs were not found in visible inventories; check the supplied baseline and scope tags.' }
+		if ($check.Id -in @(6, 15)) { $unassessed = 'Status checks cover configuration policies present in returned aggregates only; absent rows/other policy families are unassessed.' }
+		if ($check.Id -in @(9, 10) -and @($objects | Where-Object { -not $_.SettingScope }).Count) { $unassessed = 'Mixed/unknown or legacy setting scopes are unassessed; only explicit all-device/all-user definitions are checked.' }
+		if ($check.Id -eq 11) { $unassessed = 'Resource-presence probes cannot establish v1.0 support for every setting/capability; beta URL usage alone is not a finding.' }
+		if ($check.Id -in @(12, 13) -and @($objects | Where-Object { -not $_.MetadataComplete }).Count) { $unassessed = 'Some object metadata/script contents were inaccessible; this check is incomplete.' }
 		if ($check.Id -eq 5 -and @($objects | ForEach-Object { $_.Assignments } | ForEach-Object { $_.target.groupId } | Where-Object { $_ -and -not $data.GroupCounts.ContainsKey([string]$_) }).Count) { $unassessed = 'Some targeted group membership is unavailable; empty groups cannot be confirmed there.' }
 		if ($unassessed) { $checkFindings.Add([pscustomobject]@{ Check = $check.Id; Section = $check.Section; Query = $check.Name; Object = '(coverage)'; Category = ''; Severity = 'Unassessed'; Evidence = $unassessed; Id = '' }) }
 		foreach ($finding in $checkFindings) { $findings.Add($finding) }
@@ -293,7 +274,7 @@ function Show-IntunerHygieneScan {
 	.SYNOPSIS
 	    Displays selected Hygiene Scanner findings grouped by query.
 	.DESCRIPTION
-	    Checks only selected inventory scopes, asks for stale age and intended filter object IDs where needed, fetches once with the spinner, and separates Review findings from Unassessed coverage. R reloads selections; ENTER/ESC returns to the scanner menu.
+	    Checks only selected inventory scopes, asks for intended filter object IDs where needed, fetches once with the spinner, and separates Review findings from Unassessed coverage. R reloads selections; ENTER/ESC returns to the scanner menu.
 	.PARAMETER checks
 	    Selected Hygiene Scanner definitions.
 	.EXAMPLE
@@ -313,25 +294,26 @@ function Show-IntunerHygieneScan {
 	$requiredScopes = @(Get-IntunerSearchCategories | Where-Object { $_.Name -in $categoryNames } | ForEach-Object { $_.Scopes })
 	if (5 -in $checkIds) { $requiredScopes += $script:appAuditScopes }
 	if (-not (Test-GraphAccess -RequiredScopes @($requiredScopes | Sort-Object -Unique))) { return }
-	$ageDays = 180; $expectedFilterIds = @()
-	if (7 -in $checkIds) {
-		$inputDays = Read-IntunerInput -Prompt 'Enter hygiene unchanged age days (1-3650; ENTER or ESC to return): '
-		if ($inputDays -in @('', 'ESC')) { return }
-		if (-not [int]::TryParse($inputDays, [ref]$ageDays) -or $ageDays -lt 1 -or $ageDays -gt 3650) { Write-Host 'Enter 1-3650 days.' -ForegroundColor Yellow; return }
-	}
-	if (15 -in $checkIds) {
+	$expectedFilterIds = @()
+	if (14 -in $checkIds) {
 		$baseline = Read-IntunerInput -Prompt 'Enter hygiene object IDs expected to have filters (comma-separated, NONE if unknown; ENTER or ESC to return): '
 		if ([string]::IsNullOrWhiteSpace($baseline) -or $baseline -eq 'ESC') { return }
 		if ($baseline.Trim() -ine 'NONE') { $expectedFilterIds = @($baseline.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Sort-Object -Unique) }
 	}
 	try {
 		$data = Invoke-WithSpinner -Action { Get-IntunerHygieneData -Checks $checks }
-		$findings = @(Find-IntunerHygieneIssues -Data $data -Checks $checks -AgeDays $ageDays -ExpectedFilterIds $expectedFilterIds)
+		$findings = @(Find-IntunerHygieneIssues -Data $data -Checks $checks -ExpectedFilterIds $expectedFilterIds)
 		foreach ($check in $checks) {
 			Write-Host
 			$rows = @($findings | Where-Object { $_.Check -eq $check.Id })
 			Write-IntunerBold -Text ('#{0} - {1}' -f $check.Section, $check.Name) -ForegroundColor Cyan
-			if ($rows.Count) { Write-IntunerTable -Rows $rows -Property @('Object', 'Category', 'Severity', 'Evidence', 'Id') }
+			if ($rows.Count -and $check.Id -eq 3) {
+				$displayRows = @($rows | ForEach-Object {
+					[pscustomobject]@{ Object = $_.Object; Category = $_.Category; Notes = $(if ($_.Severity -eq 'Review') { 'No assignments detected, please confirm manually before removal.' } else { $_.Evidence }); Id = $_.Id }
+				})
+				Write-IntunerTable -Rows $displayRows -Property @('Object', 'Category', 'Notes', 'Id')
+			}
+			elseif ($rows.Count) { Write-IntunerTable -Rows $rows -Property @('Object', 'Category', 'Severity', 'Evidence', 'Id') }
 			else { Write-Host 'No candidates detected in assessed data.' -ForegroundColor White }
 		}
 		Write-IntunerReportWarnings -Warnings $data.Warnings
@@ -354,7 +336,7 @@ function Show-IntunerHygieneMenu {
 	.EXAMPLE
 	    Get-Help Show-IntunerHygieneMenu -Full
 	.NOTES
-	    A-G select checks 10-16 immediately; M enables editable combined scans.
+	    A-F select checks 10-15 immediately; M enables editable combined scans.
 	.LINK
 	    https://learn.microsoft.com/intune/intune-service/fundamentals/reports
 	#>

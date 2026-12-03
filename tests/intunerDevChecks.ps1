@@ -1435,6 +1435,7 @@ try {
 		$script:irGraphCacheIdentity = 'mock-session'
 		$script:deviceLookupScopes = @('DeviceManagementManagedDevices.Read.All')
 		$script:policyReportScopes = @('DeviceManagementConfiguration.Read.All')
+		$script:scriptReportScopes = @('DeviceManagementScripts.Read.All')
 		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) return $Uri }
 		function Show-IntunerHeader { param($View) }
 		function Test-GraphAccess {
@@ -1622,7 +1623,7 @@ try {
 			return @([pscustomobject]@{ Item = @{ displayName = 'Unlinked package'; id = 'u' }; Assignments = @() }, [pscustomobject]@{ Item = @{ displayName = 'Linked package'; id = 'l' }; Assignments = @(@{ id = 'assignment' }) })
 		}
 		function Write-IntunerReportCount { param($Label, $Count, $Total, $Color, [switch]$Bold) }
-		function Write-IntunerCountHeader { param($ItemName) }
+		function Write-IntunerCountHeader { param($ItemName, [switch]$ShortPercent) }
 		$irState.Answers.Enqueue('L'); $irState.Answers.Enqueue('ESC')
 		Show-RemediationsOverviewReport
 		if ($irState.Rows.Count -ne 1 -or $irState.Rows[0].Id -ne 'u') { throw 'L must list only unlinked remediations.' }
@@ -1675,6 +1676,8 @@ try {
 		}
 		$irInputState.Answers.Enqueue('0')
 		if ((Read-IntunerMenuSelection -Prompt 'Select queries: ' -ChoiceCount 16 -NoAll) -ne '?') { throw 'Hygiene Scanner must reject the 0 shortcut without changing other menus.' }
+		$irInputState.Answers.Enqueue('F'); $irInputState.Answers.Enqueue('G')
+		if ((Read-IntunerMenuSelection -Prompt 'Select queries: ' -ChoiceCount 15 -NoAll) -ne '15' -or (Read-IntunerMenuSelection -Prompt 'Select queries: ' -ChoiceCount 15 -NoAll) -ne '?') { throw 'Hygiene shortcuts must end at F after removing the age check.' }
 		$irInputState.Answers.Enqueue('M'); $irInputState.Answers.Enqueue('1,10,16')
 		if ((Read-IntunerMenuSelection -Prompt 'Select queries: ' -ChoiceCount 16) -ne '1,10,16' -or -not $irInputState.Modes[-2] -or $irInputState.Modes[-1]) { throw 'M must enable editable multi-selection.' }
 		function Show-IntunerHeader { param($View) }
@@ -1715,53 +1718,16 @@ try {
 		function Get-GraphCollection { param($Uri) return @(@{ id = 'used-filter'; displayName = 'Used' }, @{ id = 'unused-filter'; displayName = 'Unused' }) }
 		function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) throw 'Request_ResourceNotFound: Group does not exist.' }
 		function Get-GraphErrorDetail { param($ErrorRecord) return $ErrorRecord.Exception.Message }
-		$irChecks = @(Get-IntunerHygieneChecks | Where-Object { $_.Id -in @(4, 5, 9) })
+		$irChecks = @(Get-IntunerHygieneChecks | Where-Object { $_.Id -in @(4, 5, 8) })
 		$irData = Get-IntunerHygieneData -Checks $irChecks
 		$irFindings = @(Find-IntunerHygieneIssues -Data $irData -Checks $irChecks)
 		if ($irData.Objects.Count -ne 1 -or -not $irData.CompleteAssignments -or -not $irData.Objects[0].AssignmentsComplete -or @($irRequests | Where-Object { $_ -match '/assignments$' }).Count -ne 1) { throw 'Hygiene must load only assignable inventories and preserve complete assignment coverage.' }
 		if (@($irFindings | Where-Object { $_.Check -eq 4 -and $_.Id -eq 'unused-filter' }).Count -ne 1 -or @($irFindings | Where-Object { $_.Id -eq 'used-filter' }).Count) { throw 'Unused-filter findings must respect actual assignment references.' }
-		if (@($irFindings | Where-Object { $_.Check -eq 9 -and $_.Id -eq 'policy' }).Count -ne 1) { throw 'Include/exclude conflicts must remain detectable.' }
+		if (@($irFindings | Where-Object { $_.Check -eq 8 -and $_.Id -eq 'policy' }).Count -ne 1) { throw 'Include/exclude conflicts must remain detectable.' }
 		if ($irData.GroupCounts.ContainsKey('missing-group') -or @($irFindings | Where-Object { $_.Check -eq 5 -and $_.Severity -eq 'Unassessed' }).Count -ne 1 -or @($irFindings | Where-Object { $_.Check -eq 5 -and $_.Severity -ne 'Unassessed' }).Count) { throw 'Missing group membership must be unassessed, never an empty-group finding.' }
 	}
 }
 catch { $failures.Add(('Hygiene data flow core regression: {0}' -f $_.Exception.Message)) }
-
-try {
-	& {
-		foreach ($name in @('Get-IntunerSearchCategories', 'Get-IntunerHygieneChecks', 'Get-IntunerHygieneData', 'Find-IntunerHygieneIssues')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $name | Select-Object -First 1).Extent.Text
-		}
-		$probe = @{ Urls = [collections.generic.list[string]]::new(); RejectProjection = $false }
-		function Get-IntunerBatchCollections {
-			param($Collections)
-			foreach ($request in $Collections) {
-				$probe.Urls.Add($request.Url)
-				$items = [collections.generic.list[object]]::new()
-				if ($probe.RejectProjection -and $request.Url -match '/mobileApps\?.*lastModifiedDateTime') {
-					[pscustomobject]@{ Request = $request; Items = $items; Errors = @('HTTP 400: Unsupported projection') }
-					continue
-				}
-				if ($request.Path -eq 'deviceAppManagement/mobileApps') {
-					$known = @{ id = 'known'; displayName = 'Known' }
-					if (-not $probe.RejectProjection) { $known.lastModifiedDateTime = '2020-01-01T00:00:00Z' }
-					$items.Add($known)
-					$items.Add(@{ id = 'missing'; displayName = 'Missing' })
-				}
-				elseif ($request.Url -match '^/deviceAppManagement/mobileApps/(known|missing)$') { $items.Add(@{ id = $Matches[1]; lastModifiedDateTime = '2020-01-01T00:00:00Z' }) }
-				[pscustomobject]@{ Request = $request; Items = $items; Errors = @() }
-			}
-		}
-		$check = @{ Id = 7; Section = 'Unused'; Name = 'Age'; Categories = @('Apps') }
-		$data = Get-IntunerHygieneData -Checks @($check)
-		$findings = @(Find-IntunerHygieneIssues -Data $data -Checks @($check) -AgeDays 180)
-		if (@($probe.Urls | Where-Object { $_ -match '/mobileApps\?.*lastModifiedDateTime' }).Count -ne 1 -or '/deviceAppManagement/mobileApps/known' -in $probe.Urls -or '/deviceAppManagement/mobileApps/missing' -notin $probe.Urls -or @($findings | Where-Object Severity -eq 'Review').Count -ne 2) { throw 'App age should use list metadata when present and retrieve missing timestamps individually.' }
-		$probe.Urls.Clear(); $probe.RejectProjection = $true
-		$data = Get-IntunerHygieneData -Checks @($check)
-		$findings = @(Find-IntunerHygieneIssues -Data $data -Checks @($check) -AgeDays 180)
-		if (@($probe.Urls | Where-Object { $_ -match '/mobileApps\?' }).Count -ne 2 -or '/deviceAppManagement/mobileApps/known' -notin $probe.Urls -or $data.Warnings.Count -ne 1 -or @($findings | Where-Object Severity -eq 'Review').Count -ne 2) { throw 'An unsupported app age projection must warn and fall back to individual metadata.' }
-	}
-}
-catch { $failures.Add(('Hygiene app age metadata core regression: {0}' -f $_.Exception.Message)) }
 
 try {
 	& {
@@ -1835,7 +1801,7 @@ try {
 		function Write-IntunerReportWarnings { param($Warnings) }
 		function Wait-IntunerReport { param($ReturnMenu) }
 		function Get-IntunerHygieneData { param($Checks) @{ Warnings = @() } }
-		function Find-IntunerHygieneIssues { param($Data, $Checks, $AgeDays, $ExpectedFilterIds) $irScanFindings }
+		function Find-IntunerHygieneIssues { param($Data, $Checks, $ExpectedFilterIds) $irScanFindings }
 		foreach ($irCase in @(@{ Rows = @(); Expected = 0 }, @{ Rows = @(@{ Check = 1; Severity = 'Unassessed' }); Expected = 0 }, @{ Rows = @(@{ Check = 1; Severity = 'Review' }); Expected = 1 })) {
 			$irScanFindings = $irCase.Rows
 			$irMessages.Clear()
@@ -1845,6 +1811,76 @@ try {
 	}
 }
 catch { $failures.Add(('Hygiene assignment and warning regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($name in @('Get-IntunerSearchCategories', 'Get-IntunerHygieneChecks', 'Show-IntunerHygieneScan', 'Find-IntunerHygieneIssues')) {
+			Invoke-Expression ($functions | Where-Object Name -eq $name | Select-Object -First 1).Extent.Text
+		}
+		$checks = @(Get-IntunerHygieneChecks)
+		if ($checks.Count -ne 15 -or (($checks | ForEach-Object { $_.Id }) -join ',') -ne ((1..15) -join ',') -or $checks[6].Name -ne 'Required app and uninstall assignment overlap' -or $checks[14].Name -ne 'Policies with zero applicable devices') { throw 'Hygiene checks must be consecutive after removing the age check.' }
+		$scriptCheck = @($checks | Where-Object Id -eq 3)
+		$data = @{ Objects = @(
+			[pscustomobject]@{ Id = 'empty'; Name = 'Empty'; Category = 'Scripts'; Assignments = @(); AssignmentsComplete = $true },
+			[pscustomobject]@{ Id = 'unknown'; Name = 'Unknown'; Category = 'Scripts'; Assignments = @(); AssignmentsComplete = $false },
+			[pscustomobject]@{ Id = 'assigned'; Name = 'Assigned'; Category = 'Remediations'; Assignments = @(@{ id = 'a' }); AssignmentsComplete = $true }
+		); CompleteAssignments = $false; Warnings = @() }
+		$findings = @(Find-IntunerHygieneIssues -Data $data -Checks $scriptCheck)
+		if (@($findings | Where-Object Severity -eq 'Review').Count -ne 1 -or @($findings | Where-Object Severity -eq 'Unassessed').Count -ne 1) { throw 'Only confirmed empty assignment collections are findings; incomplete coverage must be retained.' }
+		$probe = @{ Rows = @(); Property = @() }
+		function Show-IntunerHeader { param($View) }
+		function Test-GraphAccess { param($RequiredScopes) $true }
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Get-IntunerHygieneData { param($Checks) $data }
+		function Write-Host { param($Object, $ForegroundColor) }
+		function Write-IntunerBold { param($Text, $ForegroundColor) }
+		function Write-IntunerTable { param($Rows, $Property) $probe.Rows = @($Rows); $probe.Property = @($Property) }
+		function Write-IntunerReportWarnings { param($Warnings) }
+		function Wait-IntunerReport { param($ReturnMenu) }
+		Show-IntunerHygieneScan -Checks $scriptCheck
+		if (($probe.Property -join ',') -ne 'Object,Category,Notes,Id' -or $probe.Rows[0].Notes -ne 'No assignments detected, please confirm manually before removal.' -or $probe.Rows[1].Notes -notmatch 'coverage incomplete') { throw 'Script findings must show Notes and preserve incomplete-coverage information.' }
+	}
+}
+catch { $failures.Add(('Hygiene script notes regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($name in @('Write-IntunerCountHeader', 'Show-RemediationsOverviewReport')) {
+			Invoke-Expression ($functions | Where-Object Name -eq $name | Select-Object -First 1).Extent.Text
+		}
+		$probe = @{ Output = [collections.generic.list[object]]::new(); Count = 0; Scopes = @() }
+		$oldActive = $script:irUiActive; $oldRendering = $script:irUiRenderingTable; $oldWidth = $script:irUiTableWidth; $oldScopes = $script:scriptReportScopes
+		try {
+		$script:irUiActive = $false
+		$script:irUiRenderingTable = $true
+		$script:irUiTableWidth = 60
+		$script:scriptReportScopes = @('DeviceManagementScripts.Read.All')
+		function Get-IntunerLayout { param($Width, $Height) @{ ContentWidth = 62 } }
+		function Write-Host { param($Object, $ForegroundColor) $probe.Output.Add(@{ Text = [string]$Object; Color = [string]$ForegroundColor }) }
+		function Write-IntunerBold { param($Text, $ForegroundColor) $probe.Output.Add(@{ Text = [string]$Text; Color = [string]$ForegroundColor }) }
+		function Show-IntunerHeader { param($View) }
+		function Test-GraphAccess { param($RequiredScopes) $probe.Scopes = @($RequiredScopes); $true }
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Get-IntunerAssignedObjects { param($CollectionUri) for ($i = 0; $i -lt $probe.Count; $i++) { [pscustomobject]@{ Item = @{ id = "$i"; displayName = "Package $i" }; Assignments = @(); Error = $null } } }
+		function Get-IntunerReportDevices { throw 'Device inventory must not be queried.' }
+		function Write-IntunerReportCount { param($Label, $Count, $Total, $Color, [switch]$Bold) $probe.Output.Add(@{ Text = $Label; Color = $Color }) }
+		function Wait-IntunerReport { param($ReturnMenu, $UnlinkedRows) }
+		function Get-GraphErrorDetail { param($ErrorRecord) $ErrorRecord.Exception.Message }
+		foreach ($case in @(@{ Count = 0; Color = 'Yellow' }, @{ Count = 179; Color = 'Yellow' }, @{ Count = 180; Color = 'Red' }, @{ Count = 200; Color = 'Red' })) {
+			$probe.Output.Clear(); $probe.Count = $case.Count
+			Show-RemediationsOverviewReport
+			$notice = @($probe.Output | Where-Object { $_.Text -like 'Notice:*' })
+			if ($notice.Count -ne 1 -or $notice[0].Color -ne $case.Color -or $probe.Output[0].Text -notmatch '^Result\s+Count\s+%$' -or @($probe.Output | Where-Object { $_.Text -like 'Overall Windows devices*' }).Count -or ($probe.Scopes -join ',') -ne 'DeviceManagementScripts.Read.All') { throw "Remediation report layout, scope, or threshold failed at $($case.Count)." }
+			$noticeIndex = $probe.Output.IndexOf($notice[0])
+			if ($noticeIndex -lt 1 -or $probe.Output[$noticeIndex - 1].Text -ne '') { throw 'Remediation limit notice must follow a blank line.' }
+		}
+		}
+		finally {
+			$script:irUiActive = $oldActive; $script:irUiRenderingTable = $oldRendering; $script:irUiTableWidth = $oldWidth; $script:scriptReportScopes = $oldScopes
+		}
+	}
+}
+catch { $failures.Add(('Remediations overview layout regression: {0}' -f $_.Exception.Message)) }
 
 try {
 	& {
