@@ -1,0 +1,70 @@
+# Marks inactive issues and pull requests as stale.
+# Adds an informational comment but never closes items.
+# Removes the stale label when activity resumes.
+
+name: Mark stale issues and pull requests
+
+on:
+  schedule:
+    # Run daily at 15:23 UTC.
+    - cron: '23 15 * * *'
+
+  # Allow manual execution.
+  workflow_dispatch:
+
+jobs:
+  stale:
+    name: Check inactive issues and PRs
+    runs-on: ubuntu-latest
+
+    permissions:
+      issues: write
+      pull-requests: write
+
+    steps:
+      - name: Mark inactive items
+        uses: actions/stale@v11
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+          # Mark items stale after 90 days of inactivity.
+          days-before-stale: 90
+
+          # Never automatically close issues or PRs.
+          days-before-close: -1
+
+          # Labels applied to inactive items.
+          stale-issue-label: 'no-issue-activity'
+          stale-pr-label: 'no-pr-activity'
+
+          # Comment added when an issue becomes stale.
+          stale-issue-message: |
+            This issue has been marked as stale because there has been
+            no activity for 90 days.
+
+            It will remain open and will not be closed automatically.
+
+            If this issue is still relevant, feel free to add a comment
+            or provide additional information.
+
+          # Comment added when a PR becomes stale.
+          stale-pr-message: |
+            This pull request has been marked as stale because there
+            has been no activity for 90 days.
+
+            It will remain open and will not be closed automatically.
+
+            If you are still working on this PR, feel free to
+            provide an update.
+
+          # Remove stale labels when activity resumes.
+          remove-stale-when-updated: true
+
+          # Protect issues and PRs assigned to milestones.
+          exempt-all-milestones: true
+
+          # Ignore draft pull requests.
+          exempt-draft-pr: true
+
+          # Display processing statistics.
+          enable-statistics: true
