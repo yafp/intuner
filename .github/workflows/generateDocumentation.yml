@@ -61,4 +61,163 @@ jobs:
       # ------------------------------------------------------
       # Step 1: Checkout repository
       # ------------------------------------------------------
-      # Download the repository contents to
+      # Download the repository contents to the runner.
+
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      # ------------------------------------------------------
+      # Step 2: Install PlatyPS
+      # ------------------------------------------------------
+      # Install Microsoft's documentation generation module.
+      # The module is installed only on the temporary runner.
+
+      - name: Install PlatyPS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          Install-Module `
+            -Name Microsoft.PowerShell.PlatyPS `
+            -Scope CurrentUser `
+            -Repository PSGallery `
+            -Force `
+            -ErrorAction Stop
+
+          Import-Module Microsoft.PowerShell.PlatyPS `
+            -ErrorAction Stop
+
+      # ------------------------------------------------------
+      # Step 3: Prepare documentation directory
+      # ------------------------------------------------------
+      # Create the directory where generated Markdown files
+      # will be stored.
+
+      - name: Prepare documentation directory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          New-Item `
+            -ItemType Directory `
+            -Path './docs/generated' `
+            -Force | Out-Null
+
+      # ------------------------------------------------------
+      # Step 4: Import Intuner module
+      # ------------------------------------------------------
+      # Import the Intuner PowerShell module.
+      #
+      # IMPORTANT:
+      # Adjust the module path to match the actual Intuner
+      # repository structure.
+      #
+      # The example assumes a module manifest exists at:
+      # ./src/Intuner.psd1
+      #
+      # Importing must not automatically start Intuner,
+      # authenticate to Microsoft Graph, or launch its UI.
+
+      - name: Import Intuner module
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $ModulePath = './src/Intuner.psd1'
+
+          if (-not (Test-Path -LiteralPath $ModulePath)) {
+              throw "Intuner module not found: $ModulePath"
+          }
+
+          Import-Module `
+            -Name $ModulePath `
+            -Force `
+            -ErrorAction Stop
+
+          $Module = Get-Module -Name 'Intuner'
+
+          if (-not $Module) {
+              throw 'Intuner module was not imported successfully.'
+          }
+
+          Write-Host 'Intuner module imported successfully.'
+
+      # ------------------------------------------------------
+      # Step 5: Generate Markdown documentation
+      # ------------------------------------------------------
+      # Generate command reference documentation for the
+      # commands exported by the Intuner module.
+      #
+      # PlatyPS creates Markdown help templates.
+      # Descriptions and examples may require manual editing.
+
+      - name: Generate Markdown documentation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          Import-Module Microsoft.PowerShell.PlatyPS `
+            -ErrorAction Stop
+
+          Import-Module './src/Intuner.psd1' `
+            -Force `
+            -ErrorAction Stop
+
+          $Module = Get-Module -Name 'Intuner'
+
+          if (-not $Module) {
+              throw 'Cannot generate documentation: Intuner module is unavailable.'
+          }
+
+          New-MarkdownCommandHelp `
+            -ModuleInfo $Module `
+            -OutputFolder './docs/generated' `
+            -WithModulePage `
+            -ErrorAction Stop
+
+          Write-Host 'Markdown documentation generated successfully.'
+
+      # ------------------------------------------------------
+      # Step 6: Validate generated documentation
+      # ------------------------------------------------------
+      # Ensure that at least one Markdown file was generated.
+      # Fail the workflow if the output is empty.
+
+      - name: Validate documentation output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $Files = @(
+              Get-ChildItem `
+                -Path './docs/generated' `
+                -Filter '*.md' `
+                -Recurse `
+                -File
+          )
+
+          if ($Files.Count -eq 0) {
+              throw 'No Markdown documentation files were generated.'
+          }
+
+          Write-Host "Generated Markdown files: $($Files.Count)"
+
+          foreach ($File in $Files) {
+              Write-Host " - $($File.FullName)"
+          }
+
+      # ------------------------------------------------------
+      # Step 7: Upload documentation artifact
+      # ------------------------------------------------------
+      # Make the generated documentation available for
+      # download from the GitHub Actions workflow run.
+      #
+      # No files are committed to the repository.
+
+      - name: Upload documentation artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: intuner-powershell-documentation
+          path: docs/generated/
+          if-no-files-found: error
+          retention-days: 30
