@@ -17,11 +17,11 @@ and a consistent responsive console UI.
 ## FUNCTIONS
 The following describes the Intuner functionality on a high-level. Only major functions are listed:
 
-- Global Search
+- **Global Search**
   - Global Search covers devices, scripts, remediations, compliance/configuration policies, available catalog settings, apps, app configuration/protection policies, enrollment configurations, Autopilot profiles, and Windows update policies. Queries support required words, quoted phrases, and `*` wildcards; catalog settings are definitions, not configured policy instances. Complete inventories may be reused for two minutes within the same identifiable Graph session; **R** refreshes them. Incomplete or oversized inventories are not cached.
-- Device Lookup
+- **Device Lookup**
   - Device Lookup provides managed-device details, optional policy/assignment data, and an explicit device-sync action. Basic lookup requires device-read permission; policy actions additionally require configuration-read permission. App-only and managed-identity assignment lookup also require the application permission `Directory.Read.All`; supplied tokens without an identifiable user are treated conservatively as app-only. Compliance rows are grouped by name, with different reported states retained; distinct policies with the same name are therefore combined. Policy results are reused for two minutes while viewing a device. Configuration states may not cover every policy type, and throttled requests can still fail after retries. App assignments show platform-matching targets for the device or its associated users; unknown platforms and unresolved targets can make the list incomplete. Target matches are not proof of applicability; installation states use the Graph beta device-status endpoint and may be unavailable or not reported. User Lookup provides user details and optional related data. Sync requires privileged operations permission; reports do not silently perform device actions.
-- User Lookup
+- **User Lookup**
   - Provides access to details about single users.
 - Reports
   - Offers a large number of pre-compiled reports
@@ -29,15 +29,15 @@ The following describes the Intuner functionality on a high-level. Only major fu
     - 2. **Device Reports**: Device Compliance, OS Versions, Hardware Models, Device Sync Age, Enrollment-Age, Duplicated Devices, Windows Battery, and Windows Primary User.
     - 3. **Policy Reports**: Compliance policies.
     - 4. **Script Reports**: Windows remediation overview, remediation failures, and platform-script overview.
-- Audit & Change History
+- **Audit & Change History**
   - Audit & Change History uses Intune audit events, not Entra directory audit logs. Views include recent activity, configurable lookback, failed operations, administrator/policy/app changes, deleted objects, filtered remote device actions, and audit search. Coverage depends on retention and RBAC.
-- Hygiene Scanner
+- **Hygiene Scanner**
   - Hygiene Scanner offers sixteen review-only checks for unused objects and suspicious configuration. Findings never automatically change or delete objects. Partial coverage is not treated as a clean result.
-- Whats new in Microsoft Intune Prod
-  - Links to Microsoft's Intune blog)
-- Whats new in Microsoft Intune Development
+- **Whats new in Microsoft Intune Prod**
+  - Links to Microsoft's Intune blog
+- **Whats new in Microsoft Intune Development**
   - Opens Microsoft's Intune features in development page in the default browser.
-- Intune Service Health
+- **Intune Service Health**
   - Gives insights about the current health state of the Intune service by Microsoft
 
 
