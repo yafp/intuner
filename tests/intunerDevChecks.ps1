@@ -1533,12 +1533,12 @@ try {
 		}
 		$irState.Colors.Clear(); $irState.Answers.Enqueue('ALL'); $irState.Answers.Enqueue('needle'); $irState.Answers.Enqueue('ESC')
 		Show-IntunerGlobalSearch
-		if (($irState.SelectedCategories -join ',') -ne 'Policies,Scripts' -or 'Search with words or double-quoted phrases (* = all records): ' -notin $irState.Prompts) { throw 'Global Search categories must be alphabetized and show the wildcard search prompt.' }
+		if (($irState.SelectedCategories -join ',') -ne 'Scripts,Policies' -or 'Search with words or double-quoted phrases (* = all records): ' -notin $irState.Prompts) { throw 'Global Search must retain category order and show the wildcard search prompt.' }
 		if (@($irState.Colors | Where-Object { $_.Text -ceq 'Results for: needle' }).Count -ne 1) { throw 'Global Search must show the submitted search phrase above results.' }
 		if (@($irState.Colors | Where-Object { $_.Text -eq '0' -and $_.Color -eq 'Yellow' }).Count -ne 1 -or @($irState.Colors | Where-Object { $_.Text -eq '1' -and $_.Color -eq 'Green' }).Count -ne 1 -or $irState.SearchTerm -ne 'needle' -or $irState.TableProperty[0] -ne 'Rank' -or $irState.Rows[0].Rank -ne 42 -or @($irState.Prompts | Where-Object { $_ -match 'Search with words' -and $_ -match '\bENTER\b' }).Count -gt 0 -or $functionBodies['Read-IntunerInput'] -notmatch '\^Search with words') { throw 'Global-search count colors, result highlighting, ranked result column, or search prompt/cache wording regressed.' }
 		$irState.Colors.Clear(); $irState.Answers.Enqueue('1'); $irState.Answers.Enqueue('  "one two" *  '); $irState.Answers.Enqueue('ESC')
 		Show-IntunerGlobalSearch
-		if (($irState.SelectedCategories -join ',') -ne 'Policies') { throw 'Alphabetical search shortcuts must select the category shown at that position.' }
+		if (($irState.SelectedCategories -join ',') -ne 'Scripts') { throw 'Search shortcuts must select the category shown at that position.' }
 		if ($irState.RequestedSearchTerm -cne '"one two" *' -or @($irState.Colors | Where-Object { $_.Text -ceq 'Results for: "one two" *' }).Count -ne 1) { throw 'Results must preserve the submitted quoted phrase and wildcard after trimming surrounding whitespace.' }
 		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerSearchCategories', 'ConvertFrom-IntunerSearchQuery', 'Get-IntunerSearchRank', 'Format-IntunerCatalogDescription', 'Get-IntunerSearchResults', 'Get-IntunerBatchCollections')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName } | Select-Object -First 1
@@ -2646,6 +2646,48 @@ try {
 	}
 }
 catch { $failures.Add(('Search refresh navigation core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($name in @('Get-IntunerSearchCategories', 'Show-IntunerGlobalSearch', 'Read-IntunerMenuSelection', 'ConvertFrom-IntunerSearchQuery')) {
+			Invoke-Expression ($functions | Where-Object Name -eq $name | Select-Object -First 1).Extent.Text
+		}
+		$probe = @{ Inputs = [collections.generic.queue[string]]::new(); Options = [collections.generic.list[string]]::new(); Headings = [collections.generic.list[string]]::new(); Selected = @(); Scopes = @() }
+		function Show-IntunerHeader { param($View) }
+		function Write-IntunerMenuOption { param($Key, $Text) $probe.Options.Add("$Key`:$Text") }
+		function Write-IntunerBold { param($Text, $ForegroundColor, [switch]$NoNewline) $probe.Headings.Add($Text) }
+		function Write-Host { param($Object, $ForegroundColor) }
+		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $probe.Inputs.Dequeue() }
+		function Test-GraphAccess { param($RequiredScopes) $probe.Scopes = @($RequiredScopes); $true }
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Get-IntunerSearchResults { param($Categories, $SearchTerm) $probe.Selected = @($Categories | ForEach-Object Name) }
+		function Wait-IntunerReport { param($ReturnMenu, [switch]$AllowNextSearch, [ref]$NavigationChoice) }
+		$expectedNames = @('Apps', 'App Configuration Policies', 'App Protection Policies', 'Devices', 'Autopilot Profiles', 'Enrollment Configurations', 'Configuration Policies', 'Compliance Policies', 'Available Catalog Settings', 'Windows Update Policies', 'Scripts', 'Remediations')
+		$keys = @('1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C')
+		$previousSelections = $script:reportSelections
+		try {
+			$script:reportSelections = @{}
+			foreach ($index in 0..11) {
+				$probe.Options.Clear(); $probe.Headings.Clear()
+				$probe.Inputs.Enqueue($keys[$index]); $probe.Inputs.Enqueue('test')
+				Show-IntunerGlobalSearch
+				if (($probe.Selected -join ',') -ne $expectedNames[$index]) { throw "Shortcut $($keys[$index]) selected the wrong category." }
+				if ($index -eq 0) {
+					$expectedOptions = @(for ($i = 0; $i -lt $keys.Count; $i++) { "$($keys[$i]):$($expectedNames[$i])" }) + @('0:All categories', 'M:Select multiple categories')
+					if (($probe.Options -join '|') -ne ($expectedOptions -join '|') -or (($probe.Headings | Select-Object -First 4) -join '|') -ne 'APPLICATIONS|DEVICES & ENROLLMENT|POLICIES & CONFIGURATION|SCRIPTS & REMEDIATIONS') { throw 'Global Search groups, order, shortcuts or actions do not match the menu.' }
+				}
+			}
+			$probe.Inputs.Enqueue('0'); $probe.Inputs.Enqueue('test')
+			Show-IntunerGlobalSearch
+			if (($probe.Selected -join '|') -ne ($expectedNames -join '|')) { throw 'All must search every displayed category in menu order.' }
+			$probe.Inputs.Enqueue('M'); $probe.Inputs.Enqueue('1,10,12'); $probe.Inputs.Enqueue('test')
+			Show-IntunerGlobalSearch
+			if (($probe.Selected -join '|') -ne 'Apps|Windows Update Policies|Remediations') { throw 'Multiple selection must map numbers to the displayed categories.' }
+		}
+		finally { $script:reportSelections = $previousSelections }
+	}
+}
+catch { $failures.Add(('Global Search grouped menu regression: {0}' -f $_.Exception.Message)) }
 
 try {
 	& {

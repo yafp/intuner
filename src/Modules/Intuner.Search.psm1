@@ -20,18 +20,18 @@ function Get-IntunerSearchCategories {
 	    https://learn.microsoft.com/graph/api/overview?view=graph-rest-beta
 	#>
 	@(
-		@{ Name = 'Devices'; Scopes = $script:deviceReportScopes; Endpoints = @(@{ Path = 'deviceManagement/managedDevices'; Property = 'deviceName' }) }
-		@{ Name = 'Scripts'; Scopes = $script:scriptReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceManagementScripts'; Property = 'displayName' }, @{ Path = 'deviceManagement/deviceShellScripts'; Property = 'displayName' }) }
-		@{ Name = 'Remediations'; Scopes = $script:scriptReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceHealthScripts'; Property = 'displayName' }) }
-		@{ Name = 'Compliance Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceCompliancePolicies'; Property = 'displayName' }) }
-		@{ Name = 'Configuration Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceConfigurations'; Property = 'displayName' }, @{ Path = 'deviceManagement/configurationPolicies'; Property = 'name' }, @{ Path = 'deviceManagement/groupPolicyConfigurations'; Property = 'displayName' }) }
-		@{ Name = 'Available Catalog Settings'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/configurationSettings'; Property = 'displayName'; SearchProperties = @('name', 'displayName', 'description', 'helpText', 'keywords'); AllowPartialMatches = $true }) }
-		@{ Name = 'Apps'; Scopes = $script:appReportScopes; Endpoints = @(@{ Path = 'deviceAppManagement/mobileApps'; Property = 'displayName' }) }
-		@{ Name = 'App Configuration Policies'; Scopes = $script:appReportScopes; Endpoints = @(@{ Path = 'deviceAppManagement/mobileAppConfigurations'; Property = 'displayName' }, @{ Path = 'deviceAppManagement/targetedManagedAppConfigurations'; Property = 'displayName' }) }
-		@{ Name = 'App Protection Policies'; Scopes = $script:appReportScopes; Endpoints = @(@{ Path = 'deviceAppManagement/managedAppPolicies'; Property = 'displayName' }) }
-		@{ Name = 'Enrollment Configurations'; Scopes = $script:serviceConfigScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceEnrollmentConfigurations'; Property = 'displayName' }) }
-		@{ Name = 'Autopilot Profiles'; Scopes = $script:serviceConfigScopes; Endpoints = @(@{ Path = 'deviceManagement/windowsAutopilotDeploymentProfiles'; Property = 'displayName' }) }
-		@{ Name = 'Windows Update Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/windowsFeatureUpdateProfiles'; Property = 'displayName' }, @{ Path = 'deviceManagement/windowsQualityUpdateProfiles'; Property = 'displayName' }, @{ Path = 'deviceManagement/windowsDriverUpdateProfiles'; Property = 'displayName' }) }
+		@{ Group = 'APPLICATIONS'; Name = 'Apps'; Scopes = $script:appReportScopes; Endpoints = @(@{ Path = 'deviceAppManagement/mobileApps'; Property = 'displayName' }) }
+		@{ Group = 'APPLICATIONS'; Name = 'App Configuration Policies'; Scopes = $script:appReportScopes; Endpoints = @(@{ Path = 'deviceAppManagement/mobileAppConfigurations'; Property = 'displayName' }, @{ Path = 'deviceAppManagement/targetedManagedAppConfigurations'; Property = 'displayName' }) }
+		@{ Group = 'APPLICATIONS'; Name = 'App Protection Policies'; Scopes = $script:appReportScopes; Endpoints = @(@{ Path = 'deviceAppManagement/managedAppPolicies'; Property = 'displayName' }) }
+		@{ Group = 'DEVICES & ENROLLMENT'; Name = 'Devices'; Scopes = $script:deviceReportScopes; Endpoints = @(@{ Path = 'deviceManagement/managedDevices'; Property = 'deviceName' }) }
+		@{ Group = 'DEVICES & ENROLLMENT'; Name = 'Autopilot Profiles'; Scopes = $script:serviceConfigScopes; Endpoints = @(@{ Path = 'deviceManagement/windowsAutopilotDeploymentProfiles'; Property = 'displayName' }) }
+		@{ Group = 'DEVICES & ENROLLMENT'; Name = 'Enrollment Configurations'; Scopes = $script:serviceConfigScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceEnrollmentConfigurations'; Property = 'displayName' }) }
+		@{ Group = 'POLICIES & CONFIGURATION'; Name = 'Configuration Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceConfigurations'; Property = 'displayName' }, @{ Path = 'deviceManagement/configurationPolicies'; Property = 'name' }, @{ Path = 'deviceManagement/groupPolicyConfigurations'; Property = 'displayName' }) }
+		@{ Group = 'POLICIES & CONFIGURATION'; Name = 'Compliance Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceCompliancePolicies'; Property = 'displayName' }) }
+		@{ Group = 'POLICIES & CONFIGURATION'; Name = 'Available Catalog Settings'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/configurationSettings'; Property = 'displayName'; SearchProperties = @('name', 'displayName', 'description', 'helpText', 'keywords'); AllowPartialMatches = $true }) }
+		@{ Group = 'POLICIES & CONFIGURATION'; Name = 'Windows Update Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/windowsFeatureUpdateProfiles'; Property = 'displayName' }, @{ Path = 'deviceManagement/windowsQualityUpdateProfiles'; Property = 'displayName' }, @{ Path = 'deviceManagement/windowsDriverUpdateProfiles'; Property = 'displayName' }) }
+		@{ Group = 'SCRIPTS & REMEDIATIONS'; Name = 'Scripts'; Scopes = $script:scriptReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceManagementScripts'; Property = 'displayName' }, @{ Path = 'deviceManagement/deviceShellScripts'; Property = 'displayName' }) }
+		@{ Group = 'SCRIPTS & REMEDIATIONS'; Name = 'Remediations'; Scopes = $script:scriptReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceHealthScripts'; Property = 'displayName' }) }
 	)
 }
 
@@ -374,14 +374,20 @@ function Show-IntunerGlobalSearch {
 	    https://learn.microsoft.com/graph/api/overview?view=graph-rest-beta
 	#>
 	Show-IntunerHeader -View 'Global Search'
-	$categories = @(Get-IntunerSearchCategories | Sort-Object @{ Expression = { [string]$_.Name } })
+	$categories = @(Get-IntunerSearchCategories)
+	$group = ''
 	for ($categoryIndex = 0; $categoryIndex -lt $categories.Count; $categoryIndex++) {
+		if ($categories[$categoryIndex].Group -and $categories[$categoryIndex].Group -ne $group) {
+			if ($categoryIndex -gt 0) { Write-Host }
+			$group = $categories[$categoryIndex].Group
+			Write-IntunerBold -Text $group -ForegroundColor Cyan
+		}
 		$irKey = if ($categoryIndex -lt 9) { [string]($categoryIndex + 1) } else { [string][char](65 + $categoryIndex - 9) }
 		Write-IntunerMenuOption -Key $irKey -Text $categories[$categoryIndex].Name
 	}
 	Write-Host
-	Write-IntunerMenuOption -Key '0' -Text 'All listed categories'
-	Write-IntunerMenuOption -Key 'M' -Text 'Multiple categories by number'
+	Write-IntunerMenuOption -Key '0' -Text 'All categories'
+	Write-IntunerMenuOption -Key 'M' -Text 'Select multiple categories'
 	$irSelectionPrompt = 'Select search categories (press a listed key, 0 for All, M for multiple): '
 	while ($true) {
 		$selection = Read-IntunerMenuSelection -Prompt $irSelectionPrompt -ChoiceCount $categories.Count

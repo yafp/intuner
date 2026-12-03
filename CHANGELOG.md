@@ -9,6 +9,7 @@
   - [#7](https://github.com/yafp/intuner/issues/7) - Adding a new Microsoft URL to the main menu - to easily access what Microsoft is currently developing
 
 - **Global Search:** Now displays Results for: <search phrase> in the results view
+  - [#18](https://github.com/yafp/intuner/issues/18) - Improving menu for Global Search
 
 - **Device Lookup:** Minor improvements to the following actions
   - Show 'Compliance policies' 		-> removing duplicates
