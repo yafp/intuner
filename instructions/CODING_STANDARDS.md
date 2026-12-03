@@ -32,6 +32,14 @@
 - Document all exposed parameters and provide at least one useful example.
 - Preserve existing public function names unless a rename is explicitly required.
 
+#### PLATYPS DOCUMENTATION READINESS
+
+- When adding or changing PowerShell functions, update their comment-based help to match the current behavior, parameters, and examples.
+- Write descriptive `.SYNOPSIS` and `.DESCRIPTION` sections, document each parameter, and include practical `.EXAMPLE` sections with explanations. Document inputs, outputs, prerequisites, and relevant links where applicable.
+- Keep help in a location PowerShell associates with the function so `Get-Help` can read it. For changed exported commands, verify the help from the imported module without executing the command.
+- Prepare exported commands for PlatyPS to generate documentation in GitHub Actions. Do not export internal functions solely for documentation; private functions are not automatically included in module-level exported-command documentation.
+- If PlatyPS is available, validate generation for affected exported commands; otherwise report that generation was not verified. Do not install dependencies without authorization.
+
 #### FUNCTION BEHAVIOR
 
 - Prefer functions with clear inputs and outputs.
