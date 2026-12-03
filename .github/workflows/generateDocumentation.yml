@@ -1,0 +1,233 @@
+# ============================================================
+# Intuner - PowerShell Documentation Generator
+# ============================================================
+#
+# Purpose:
+#   Generate Markdown documentation for Intuner PowerShell
+#   commands using Microsoft.PowerShell.PlatyPS.
+#
+# Execution:
+#   Manual execution only via GitHub Actions.
+#
+# Output:
+#   - Markdown files in docs/generated/
+#   - Automatic commit to the repository
+#   - Downloadable GitHub Actions artifact
+#
+# ============================================================
+
+name: Generate PowerShell Documentation
+
+# ------------------------------------------------------------
+# Trigger
+# ------------------------------------------------------------
+# Manual execution only.
+
+on:
+  workflow_dispatch:
+
+# ------------------------------------------------------------
+# Permissions
+# ------------------------------------------------------------
+# Write permission is required to commit generated files.
+
+permissions:
+  contents: write
+
+# ------------------------------------------------------------
+# Jobs
+# ------------------------------------------------------------
+
+jobs:
+  documentation:
+    name: Generate Intuner Documentation
+
+    # Use Windows because Intuner is a Windows PowerShell app.
+    runs-on: windows-latest
+
+    steps:
+
+      # ------------------------------------------------------
+      # Step 1: Checkout repository
+      # ------------------------------------------------------
+
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          # Check out the selected branch, not a detached HEAD.
+          ref: ${{ github.ref_name }}
+
+          # Required for committing changes.
+          persist-credentials: true
+
+      # ------------------------------------------------------
+      # Step 2: Install PlatyPS
+      # ------------------------------------------------------
+
+      - name: Install PlatyPS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          Install-Module `
+            -Name Microsoft.PowerShell.PlatyPS `
+            -Scope CurrentUser `
+            -Repository PSGallery `
+            -Force `
+            -ErrorAction Stop
+
+          Import-Module Microsoft.PowerShell.PlatyPS `
+            -ErrorAction Stop
+
+      # ------------------------------------------------------
+      # Step 3: Prepare documentation directory
+      # ------------------------------------------------------
+      # Ensure the output directory exists.
+
+      - name: Prepare documentation directory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          New-Item `
+            -ItemType Directory `
+            -Path './docs/generated' `
+            -Force | Out-Null
+
+      # ------------------------------------------------------
+      # Step 4: Generate Markdown documentation
+      # ------------------------------------------------------
+      # Import Intuner and generate documentation for its
+      # exported PowerShell commands.
+
+      - name: Generate Markdown documentation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          # Import the Intuner module.
+          $ModulePath = './src/Intuner.psd1'
+
+          if (-not (Test-Path -LiteralPath $ModulePath)) {
+              throw "Intuner module not found: $ModulePath"
+          }
+
+          Import-Module `
+            -Name $ModulePath `
+            -Force `
+            -ErrorAction Stop
+
+          # Retrieve the imported module.
+          $Module = Get-Module -Name 'Intuner'
+
+          if (-not $Module) {
+              throw 'Intuner module was not imported successfully.'
+          }
+
+          # Import the documentation generator.
+          Import-Module Microsoft.PowerShell.PlatyPS `
+            -ErrorAction Stop
+
+          # Generate Markdown documentation.
+          New-MarkdownCommandHelp `
+            -ModuleInfo $Module `
+            -OutputFolder './docs/generated' `
+            -WithModulePage `
+            -ErrorAction Stop
+
+          Write-Host 'Markdown documentation generated successfully.'
+
+      # ------------------------------------------------------
+      # Step 5: Validate documentation
+      # ------------------------------------------------------
+      # Ensure Markdown files were actually generated.
+
+      - name: Validate documentation output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $Files = @(
+              Get-ChildItem `
+                -Path './docs/generated' `
+                -Filter '*.md' `
+                -Recurse `
+                -File
+          )
+
+          if ($Files.Count -eq 0) {
+              throw 'No Markdown documentation files were generated.'
+          }
+
+          Write-Host "Generated Markdown files: $($Files.Count)"
+
+          foreach ($File in $Files) {
+              Write-Host " - $($File.FullName)"
+          }
+
+      # ------------------------------------------------------
+      # Step 6: Commit generated documentation
+      # ------------------------------------------------------
+      # Commit only changes in docs/generated/.
+      # Skip committing when documentation has not changed.
+
+      - name: Commit generated documentation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          # Configure GitHub Actions bot identity.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Stage generated documentation.
+          git add -A -- docs/generated/
+
+          if ($LASTEXITCODE -ne 0) {
+              throw 'Failed to stage generated documentation.'
+          }
+
+          # Check whether staged changes exist.
+          git diff --cached --quiet
+
+          $DiffExitCode = $LASTEXITCODE
+
+          if ($DiffExitCode -eq 0) {
+              Write-Host 'Documentation unchanged. No commit required.'
+          }
+          elseif ($DiffExitCode -eq 1) {
+
+              Write-Host 'Documentation changes detected.'
+
+              # Commit documentation.
+              git commit -m "docs: update generated PowerShell documentation"
+
+              if ($LASTEXITCODE -ne 0) {
+                  throw 'Failed to commit documentation.'
+              }
+
+              # Push changes to the selected branch.
+              git push origin HEAD:${{ github.ref_name }}
+
+              if ($LASTEXITCODE -ne 0) {
+                  throw 'Failed to push documentation changes.'
+              }
+
+              Write-Host 'Documentation committed and pushed successfully.'
+          }
+          else {
+              throw "Git diff failed with exit code $DiffExitCode."
+          }
+
+      # ------------------------------------------------------
+      # Step 7: Upload documentation artifact
+      # ------------------------------------------------------
+      # Keep a downloadable copy of the generated files.
+
+      - name: Upload documentation artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: intuner-powershell-documentation
+          path: docs/generated/
+          if-no-files-found: error
+          retention-days: 30
