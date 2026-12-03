@@ -1471,7 +1471,7 @@ function Show-DeviceSyncAgeReport {
 		return
 	}
 
-	$now = [DateTimeOffset]::UtcNow
+	$now = [DateTimeOffset](Get-Date).ToUniversalTime()
 	Show-IntunerHeader -View ('Reports -> Device Reports -> Device Sync Age -> {0}' -f ($platforms -join ', '))
 	foreach ($platform in $platforms) {
 		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })

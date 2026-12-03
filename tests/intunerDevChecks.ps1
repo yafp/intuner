@@ -328,7 +328,7 @@ finally {
 try {
 	& {
 		$irLayoutDefinition = $functions | Where-Object { $_.Name -eq 'Get-IntunerLayout' }
-		Invoke-Expression $irLayoutDefinition.Extent.Text
+		Set-Item -LiteralPath ('Function:\' + $irLayoutDefinition.Name) -Value ($irLayoutDefinition.Body.GetScriptBlock())
 		$irFullLayout = Get-IntunerLayout -Width 150 -Height 40
 		$irCompactLayout = Get-IntunerLayout -Width 90 -Height 24
 		$irMinimalLayout = Get-IntunerLayout -Width 64 -Height 18
@@ -346,7 +346,7 @@ try {
 	& {
 		foreach ($irName in @('Show-IntunerHeader', 'Write-Host', 'Write-IntunerBold', 'Write-IntunerMenuOption', 'Write-IntunerPrompt')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
-			Invoke-Expression $irDefinition.Extent.Text
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		$irDraws = [collections.generic.list[string]]::new()
 		function Write-IntunerScreen { $irDraws.Add('draw') }
@@ -374,7 +374,7 @@ try {
 	& {
 		foreach ($irName in @('Get-IntunerLayout', 'Get-IntunerDisplayedPrompt', 'Get-IntunerActionRows', 'Show-IntunerHeader', 'Write-Host', 'Write-IntunerBold', 'Write-IntunerMenuOption', 'Write-IntunerPrompt', 'Write-IntunerScreen', 'Stop-IntunerScreen')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
-			Invoke-Expression $irDefinition.Extent.Text
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		$irPreviousActive = $script:irUiActive
 		$irPreviousName = $script:intunerName
@@ -548,7 +548,7 @@ catch { $failures.Add(('Atomic frame output core regression: {0}' -f $_.Exceptio
 try {
 	& {
 		foreach ($irName in @('Get-IntunerDisplayedPrompt', 'Get-IntunerActionRows', 'Show-IntunerHeader', 'Write-Host', 'Write-IntunerBold', 'Write-IntunerPrompt', 'Write-IntunerScreen', 'Write-IntunerTable', 'Write-IntunerSearchMatch', 'Write-IntunerReportCount', 'Write-IntunerCountHeader', 'Write-IntunerCatalogSearchResults')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$irContentWidth = 42
 		function Get-IntunerLayout {
@@ -653,7 +653,7 @@ try {
 		Add-Type -AssemblyName System.Net.Http -ErrorAction Stop
 		$irReportBody = '{"Schema":[{"Column":"DeviceId"}],"Values":[["device-1"]],"TotalRowCount":1}'
 		$irDefinition = $functions | Where-Object { $_.Name -eq 'Get-IntunerReportRows' }
-		Invoke-Expression $irDefinition.Extent.Text
+		Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) return $Uri }
 		function Invoke-MgGraphRequest {
 			param($Method, $Uri, $Body, $ContentType, $OutputType, $ErrorAction)
@@ -684,7 +684,7 @@ catch { $failures.Add(('Raw report response core regression: {0}' -f $_.Exceptio
 try {
 	& {
 		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerGraphEndpoint', 'Resolve-IntunerGraphUri', 'Get-GraphCollection', 'Invoke-GraphBatch', 'Get-IntunerBatchCollections')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$irProbe = @{ Environment = 'USGov'; Requests = [collections.generic.list[string]]::new(); BadNext = $false }
 		function Get-MgContext { param($ErrorAction) return @{ Environment = $irProbe.Environment } }
@@ -733,7 +733,7 @@ try {
 	& {
 		foreach ($irName in @('Get-IntunerLayout', 'Format-EndpointAnalyticsScore', 'Write-EndpointAnalyticsScore', 'Write-IntunerPrompt')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
-			Invoke-Expression $irDefinition.Extent.Text
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		$irLines = [collections.generic.list[object]]::new()
 		function Write-Host { param($Object, $ForegroundColor, [switch]$NoNewline) $irLines.Add(@{ Text = [string]$Object; Color = [string]$ForegroundColor }) }
@@ -750,7 +750,7 @@ catch { $failures.Add(('Shared UI formatting core regression: {0}' -f $_.Excepti
 try {
 	& {
 		foreach ($irName in @('Test-GraphAccess', 'Test-IntunerApplicationAuth', 'Get-IntunerAssignmentRequiredScopes')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$script:assignmentLookupScopes = @('User.Read.All', 'Device.Read.All')
 		$script:appOnlyAssignmentScopes = @('Directory.Read.All')
@@ -811,7 +811,7 @@ try {
 	& {
 		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-GraphCollection', 'Get-IntunerLookupInventory', 'Find-IntunerLookupMatches')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
-			Invoke-Expression $irDefinition.Extent.Text
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) return $Uri }
 		$script:irLookupInventoryCache = @{}
@@ -870,7 +870,7 @@ try {
 	& {
 		foreach ($irName in @('Get-IntunerSearchCategories', 'Get-IntunerDeviceAssignments', 'Get-IntunerAppPlatforms')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName } | Select-Object -First 1
-			Invoke-Expression $irDefinition.Extent.Text
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		$script:deviceReportScopes = @('DeviceManagementManagedDevices.Read.All')
 		$script:scriptReportScopes = @('DeviceManagementScripts.Read.All')
@@ -922,7 +922,7 @@ catch { $failures.Add(('Device assignment category core regression: {0}' -f $_.E
 try {
 	& {
 		foreach ($irName in @('Get-IntunerSearchCategories', 'Get-IntunerDeviceAssignments', 'Get-IntunerAppPlatforms', 'Resolve-IntunerAssignmentTargets', 'Get-IntunerAssignmentCollectionUri')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$script:irDeviceAssignmentCategorySnapshots = @{}
 		$script:irGraphCacheIdentity = 'test-identity'
@@ -1000,7 +1000,7 @@ try {
 	& {
 		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerLayout', 'Get-GraphCollection', 'Get-IntunerLookupInventory', 'Find-IntunerLookupMatches', 'Show-IntunerLookupSummary', 'Show-DeviceLookupMenu', 'Show-UserLookupMenu')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
-			Invoke-Expression $irDefinition.Extent.Text
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		$script:irLookupInventoryCache = @{}
 		$script:irLookupSummaryCache = @{}
@@ -1087,7 +1087,7 @@ try {
 		if ($irTest.Requests.Count -ne 0 -or ($irTest.Events -join ',') -ne 'prompt') { throw 'Missing count permission must skip queries but preserve the search prompt.' }
 		# Exercise the real shared formatter for percentages and the zero denominator.
 		$irDefinition = $functions | Where-Object { $_.Name -eq 'Write-IntunerReportCount' }
-		Invoke-Expression $irDefinition.Extent.Text
+		Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		$irTest.Messages.Clear()
 		Write-IntunerReportCount -Label 'Enabled users' -Count 8 -Total 10
 		Write-IntunerReportCount -Label 'Disabled users' -Count 2 -Total 10
@@ -1102,7 +1102,7 @@ try {
 	& {
 		foreach ($irName in @('Write-IntunerReportCount', 'Write-IntunerCountHeader')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
-			Invoke-Expression $irDefinition.Extent.Text
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		$irCountOutput = [System.Text.StringBuilder]::new()
 		function Get-IntunerLayout { param($Width, $Height) return @{ ContentWidth = $irContentWidth } }
@@ -1126,7 +1126,7 @@ try {
 	& {
 		foreach ($irName in @('Get-IntunerAuditViews', 'Show-IntunerAuditMenu')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
-			Invoke-Expression $irDefinition.Extent.Text
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		$irAuditState = @{ Keys = [collections.generic.list[string]]::new(); Modes = [collections.generic.list[int]]::new(); Answers = [collections.generic.queue[string]]::new() }
 		$irAuditState.Answers.Enqueue('0'); $irAuditState.Answers.Enqueue('ESC')
@@ -1152,7 +1152,7 @@ catch { $failures.Add(('Audit menu and entry prompts core regression: {0}' -f $_
 try {
 	& {
 		$irDefinition = $functions | Where-Object { $_.Name -eq 'Connect-IntunerGraph' }
-		Invoke-Expression $irDefinition.Extent.Text
+		Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		$irTest = @{ Context = $null; Answer = ''; Mode = 'Success'; Parameters = $null; Prompts = 0 }
 		function Get-MgContext { param($ErrorAction) return $irTest.Context }
 		function Get-MgEnvironment { param($Name, $ErrorAction) return @{ GraphEndpoint = $(if ($Name -eq 'USGov') { 'https://graph.microsoft.us' } else { 'https://graph.microsoft.com' }) } }
@@ -1193,7 +1193,7 @@ catch { $failures.Add(('Startup consent core regression: {0}' -f $_.Exception.Me
 try {
 	& {
 		$irDefinition = $functions | Where-Object { $_.Name -eq 'Set-IntunerTenantHeader' }
-		Invoke-Expression $irDefinition.Extent.Text
+		Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		$script:tenantNameScopes = @('Organization.Read.All')
 		$script:irTenantNameAlternatives = @('Directory.Read.All', 'Organization.ReadWrite.All', 'Directory.ReadWrite.All')
 		$irTest = @{ Context = [pscustomobject]@{ TenantId = 'tenant-id'; AuthType = 'Delegated'; Scopes = @('User.Read'); Environment = 'Global' }; Requests = 0; Mode = 'Success'; Required = @() }
@@ -1230,7 +1230,7 @@ catch { $failures.Add(('Tenant header permission regression: {0}' -f $_.Exceptio
 
 try {
 	& {
-		Invoke-Expression ($functions | Where-Object Name -eq 'Show-AboutIntuner' | Select-Object -First 1).Extent.Text
+		$irParsedFunction = ($functions | Where-Object Name -eq 'Show-AboutIntuner' | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		$irPreviousTenantScopes = $script:tenantNameScopes
 		$irPreviousTenantAlternatives = $script:irTenantNameAlternatives
 		$irPreviousDeviceScopes = $script:deviceLookupScopes
@@ -1279,7 +1279,7 @@ try {
 	& {
 		foreach ($irName in @('Get-IntunerAppUpdateMappings', 'Compare-IntunerAppVersion')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
-			Invoke-Expression $irDefinition.Extent.Text
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		if ((Compare-IntunerAppVersion -Installed '1.2' -Latest '1.10') -ne 'Outdated' -or
 			(Compare-IntunerAppVersion -Installed '1.2.0' -Latest '1.2') -ne 'Current' -or
@@ -1305,7 +1305,7 @@ try {
 	& {
 		foreach ($irName in @('Show-IntunerAppUpdateReport', 'Compare-IntunerAppVersion')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
-			Invoke-Expression $irDefinition.Extent.Text
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		$irTest = @{ Rows = @(); Warnings = @(); Requests = @(); Failure = $false }
 		function Show-IntunerHeader { param($View) }
@@ -1346,7 +1346,7 @@ try {
 	& {
 		foreach ($irName in @('Get-GraphErrorDetail', 'Get-IntunerServiceHealthColor', 'Show-IntuneServiceHealthReport')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
-			Invoke-Expression $irDefinition.Extent.Text
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		$irRecord = [System.Management.Automation.ErrorRecord]::new([Exception]::new('Useful error message'), 'MockError', [System.Management.Automation.ErrorCategory]::InvalidOperation, $null)
 		$irRecord.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('x-instance: francecentral/_readvm_13')
@@ -1429,7 +1429,7 @@ try {
 	& {
 		foreach ($irName in @('Get-IntunerLayout', 'Get-GraphErrorDetail', 'Write-IntunerDeviceDetails', 'Invoke-DeviceLookup', 'Test-IntunerApplicationAuth', 'Get-IntunerAssignmentRequiredScopes', 'Show-IntunerGlobalSearch', 'Read-IntunerMenuSelection', 'Write-IntunerTable', 'Write-IntunerCatalogSearchResults', 'ConvertFrom-IntunerSearchQuery', 'Wait-IntunerReport', 'Show-ReportCategoriesMenu', 'Show-RemediationsOverviewReport')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
-			Invoke-Expression $irDefinition.Extent.Text
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Events = [collections.generic.list[string]]::new(); Colors = [collections.generic.list[object]]::new(); Prompts = [collections.generic.list[string]]::new(); Choices = @(); Rows = @(); Routes = [collections.generic.list[string]]::new(); Keys = [collections.generic.list[string]]::new(); Labels = [collections.generic.list[string]]::new(); SearchTerm = '' }
 		$script:irGraphCacheIdentity = 'mock-session'
@@ -1542,7 +1542,7 @@ try {
 		if ($irState.RequestedSearchTerm -cne '"one two" *' -or @($irState.Colors | Where-Object { $_.Text -ceq 'Results for: "one two" *' }).Count -ne 1) { throw 'Results must preserve the submitted quoted phrase and wildcard after trimming surrounding whitespace.' }
 		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerSearchCategories', 'ConvertFrom-IntunerSearchQuery', 'Get-IntunerSearchRank', 'Format-IntunerCatalogDescription', 'Get-IntunerSearchResults', 'Get-IntunerBatchCollections')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName } | Select-Object -First 1
-			Invoke-Expression $irDefinition.Extent.Text
+			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		$script:policyReportScopes = @('read')
 		$script:irGraphCacheIdentity = $null
@@ -1649,7 +1649,7 @@ catch { $failures.Add(('Interactive view core regression: {0}' -f $_.Exception.M
 try {
 	& {
 		foreach ($irName in @('Get-IntunerSearchCategories', 'Get-IntunerHygieneChecks', 'Get-IntunerSearchRank', 'ConvertFrom-IntunerSearchQuery', 'Write-IntunerReportWarnings', 'Read-IntunerMenuSelection', 'Read-IntunerPlatformSelection')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		if (@(Get-IntunerHygieneChecks | Where-Object { 'Available Catalog Settings' -in $_.Categories }).Count) { throw 'Catalog definitions must not enter hygiene scans.' }
 		$irTerms = @(ConvertFrom-IntunerSearchQuery 'alpha beta')
@@ -1696,7 +1696,7 @@ catch { $failures.Add(('Hygiene and relevance core regression: {0}' -f $_.Except
 try {
 	& {
 		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerSearchCategories', 'Get-IntunerHygieneChecks', 'Get-IntunerHygieneData', 'Find-IntunerHygieneIssues')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$irRequests = [collections.generic.list[string]]::new()
 		function Get-IntunerBatchCollections {
@@ -1732,7 +1732,7 @@ catch { $failures.Add(('Hygiene data flow core regression: {0}' -f $_.Exception.
 try {
 	& {
 		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerSearchCategories', 'Get-IntunerHygieneChecks', 'Get-IntunerHygieneData', 'Find-IntunerHygieneIssues')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		function Get-IntunerBatchCollections {
 			param($Collections)
@@ -1766,7 +1766,7 @@ catch { $failures.Add(('Hygiene membership validation regression: {0}' -f $_.Exc
 try {
 	& {
 		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerSearchCategories', 'Get-IntunerHygieneChecks', 'Get-IntunerHygieneData', 'Find-IntunerHygieneIssues', 'Get-IntunerBatchCollections', 'Get-IntunerAssignmentCollectionUri', 'Show-IntunerHygieneScan')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		function Get-IntunerGraphEndpoint { 'https://graph.microsoft.com' }
 		function Invoke-GraphBatch {
@@ -1815,7 +1815,7 @@ catch { $failures.Add(('Hygiene assignment and warning regression: {0}' -f $_.Ex
 try {
 	& {
 		foreach ($name in @('Get-IntunerSearchCategories', 'Get-IntunerHygieneChecks', 'Show-IntunerHygieneScan', 'Find-IntunerHygieneIssues')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $name | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$checks = @(Get-IntunerHygieneChecks)
 		if ($checks.Count -ne 15 -or (($checks | ForEach-Object { $_.Id }) -join ',') -ne ((1..15) -join ',') -or $checks[6].Name -ne 'Required app and uninstall assignment overlap' -or $checks[14].Name -ne 'Policies with zero applicable devices') { throw 'Hygiene checks must be consecutive after removing the age check.' }
@@ -1846,7 +1846,7 @@ catch { $failures.Add(('Hygiene script notes regression: {0}' -f $_.Exception.Me
 try {
 	& {
 		foreach ($name in @('Write-IntunerCountHeader', 'Show-RemediationsOverviewReport')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $name | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$probe = @{ Output = [collections.generic.list[object]]::new(); Count = 0; Scopes = @() }
 		$oldActive = $script:irUiActive; $oldRendering = $script:irUiRenderingTable; $oldWidth = $script:irUiTableWidth; $oldScopes = $script:scriptReportScopes
@@ -1884,7 +1884,7 @@ catch { $failures.Add(('Remediations overview layout regression: {0}' -f $_.Exce
 
 try {
 	& {
-		Invoke-Expression ($functions | Where-Object Name -eq 'Show-IntunerAppReport' | Select-Object -First 1).Extent.Text
+		$irParsedFunction = ($functions | Where-Object Name -eq 'Show-IntunerAppReport' | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		$irReport = @{ Rows = [collections.generic.list[object]]::new(); Warnings = @(); Counts = @{}; Fail = $false; Multiple = $false; Audit = $false }
 		function Test-GraphAccess { param($RequiredScopes) $true }
 		function Show-IntunerHeader { param($View) }
@@ -1940,7 +1940,7 @@ catch { $failures.Add(('Deployment aggregate regression: {0}' -f $_.Exception.Me
 try {
 	& {
 		foreach ($irName in @('Write-IntunerTable', 'Write-IntunerSearchMatch', 'Invoke-UserLookup', 'Show-IntunerGlobalSearch', 'Get-IntunerSearchCategories', 'Show-IntunerHygieneMenu', 'Get-IntunerHygieneChecks')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$irProbe = @{ Lines = [collections.generic.list[string]]::new(); Colors = [collections.generic.list[object]]::new(); Pending = ''; Width = 110; Answer = 'ESC'; Choices = @(); Prompts = [collections.generic.list[string]]::new() }
 		function Get-IntunerLayout { param($Width, $Height) return @{ ContentWidth = $irProbe.Width + 2 } }
@@ -2066,7 +2066,7 @@ catch { $failures.Add(('Lookup tables and simplified menus core regression: {0}'
 
 try {
 	& {
-		Invoke-Expression ($functions | Where-Object Name -eq 'Get-IntunerLicenseReference' | Select-Object -First 1).Extent.Text
+		$irParsedFunction = ($functions | Where-Object Name -eq 'Get-IntunerLicenseReference' | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		$script:irLicenseReference = $null
 		$irReferenceProbe = @{ Calls = 0 }
 		function Invoke-WebRequest {
@@ -2090,7 +2090,7 @@ catch { $failures.Add(('License name reference core regression: {0}' -f $_.Excep
 try {
 	& {
 		foreach ($irName in @('Get-IntunerAuditViews', 'Select-IntunerAuditRows', 'Show-IntunerAuditHistory', 'Get-IntunerSearchCategories')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$script:policyReportScopes = @('DeviceManagementConfiguration.Read.All')
 		$irCategory = @(Get-IntunerSearchCategories | Where-Object Name -eq 'Windows Update Policies')
@@ -2135,7 +2135,7 @@ catch { $failures.Add(('Remote actions and Windows Update search core regression
 try {
 	& {
 		foreach ($name in @('Test-IntunerGraphCollectionResponse', 'Get-GraphCollection', 'Get-IntunerAuditViews', 'Select-IntunerAuditRows', 'Show-IntunerAuditHistory')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $name | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$probe = @{ FailNext = $false; Rows = @(); Messages = [collections.generic.list[string]]::new() }
 		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) $Uri }
@@ -2165,7 +2165,7 @@ catch { $failures.Add(('Audit page streaming core regression: {0}' -f $_.Excepti
 try {
 	& {
 		foreach ($irName in @('Get-IntunerUserDevices', 'Get-IntunerSearchCategories', 'Get-IntunerHygieneChecks', 'Show-IntunerHygieneMenu', 'Read-IntunerMenuSelection')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		function Get-MgContext { return @{ Scopes = @('Device.Read.All', 'DeviceManagementManagedDevices.Read.All') } }
 		function Get-IntunerLookupInventory { param($Collection, $Select) return @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/deviceManagement/managedDevices') }
@@ -2198,7 +2198,7 @@ catch { $failures.Add(('User device order and Hygiene selection core regression:
 
 try {
 	& {
-		foreach ($name in @('Get-IntunerLookupInventory', 'Get-IntunerUserDevices')) { Invoke-Expression ($functions | Where-Object Name -eq $name | Select-Object -First 1).Extent.Text }
+		foreach ($name in @('Get-IntunerLookupInventory', 'Get-IntunerUserDevices')) { $irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$probe = @{ Uris = [collections.generic.list[string]]::new() }
 		$script:irGraphCacheIdentity = 'identity'
 		$fields = 'id,deviceName,serialNumber,operatingSystem,model,complianceState,lastSyncDateTime,azureADDeviceId,userId,userPrincipalName'
@@ -2217,7 +2217,7 @@ catch { $failures.Add(('User device inventory reuse core regression: {0}' -f $_.
 
 try {
 	& {
-		foreach ($irName in @('Show-IntunerAppReport', 'Show-WindowsPrimaryUserReport', 'Get-IntunerAppPlatforms')) { Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text }
+		foreach ($irName in @('Show-IntunerAppReport', 'Show-WindowsPrimaryUserReport', 'Get-IntunerAppPlatforms')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Lists = [collections.generic.list[object]]::new(); Tables = [collections.generic.list[object]]::new(); Requests = 0 }
 		function Test-GraphAccess { param($RequiredScopes) return $true }
 		function Read-IntunerPlatformSelection { param($ReportName, $ReturnMenu) return @('Windows', 'iOS') }
@@ -2249,7 +2249,7 @@ catch { $failures.Add(('App and primary-user drill-down core regression: {0}' -f
 
 try {
 	& {
-		foreach ($irName in @('Show-IntunerAppReport', 'Get-IntunerAssignedObjects', 'Get-IntunerAppPlatforms', 'Show-AppReportsMenu')) { Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text }
+		foreach ($irName in @('Show-IntunerAppReport', 'Get-IntunerAssignedObjects', 'Get-IntunerAppPlatforms', 'Show-AppReportsMenu')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$script:appReportScopes = @('app-read'); $script:deviceReportScopes = @('device-read'); $script:appAuditScopes = @('group-read'); $script:policyReportScopes = @('policy-read')
 		$script:reloadReport = $false
 		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Scopes = [collections.generic.list[string]]::new(); Requests = [collections.generic.list[string]]::new(); Assignments = [collections.generic.list[string]]::new(); Rows = [collections.generic.list[object]]::new(); Warnings = @(); DenyAudit = $true; Restored = 0; Routes = [collections.generic.list[string]]::new(); Options = [collections.generic.list[string]]::new() }
@@ -2326,7 +2326,7 @@ try {
 		if (($irState.Assignments -join ',') -ne 'linked,unlinked,denied' -or $irState.Requests.Count -ne 4 -or $irState.Restored -ne 2) { throw 'Audit must reuse the selected-platform inventory and restore the overview after denial and success.' }
 		if (@($irState.Rows | Where-Object { $_.Application -eq 'Linked' -and $_.Target -match 'Group name' -and $_.Filter -match 'Filter name' }).Count -ne 1 -or @($irState.Rows | Where-Object { $_.Application -eq 'Unlinked' -and $_.Intent -eq 'Unassigned' }).Count -ne 1 -or @($irState.Rows | Where-Object { $_.Application -eq 'Denied' -and $_.Intent -eq 'Unavailable' }).Count -ne 1 -or ($irState.Warnings -join ' ') -notmatch 'HTTP 403') { throw 'Audit must retain assignment details and expose unavailable assignments.' }
 
-		Invoke-Expression ($functions | Where-Object Name -eq 'Invoke-IntunerReport' | Select-Object -First 1).Extent.Text
+		$irParsedFunction = ($functions | Where-Object Name -eq 'Invoke-IntunerReport' | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) return $irState.Answers.Dequeue() }
 		function Wait-IntunerReport { param($ReturnMenu) $irState.AuditVisits++; if ($irState.AuditVisits -eq 1) { $script:reloadReport = $true } }
 		$irState.AuditVisits = 0; $irState.Assignments.Clear(); $irState.Requests.Clear()
@@ -2347,7 +2347,7 @@ catch { $failures.Add(('Merged app report core regression: {0}' -f $_.Exception.
 
 try {
 	& {
-		Invoke-Expression ($functions | Where-Object Name -eq 'Show-HardwareModelsReport' | Select-Object -First 1).Extent.Text
+		$irParsedFunction = ($functions | Where-Object Name -eq 'Show-HardwareModelsReport' | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		$irOutput = [collections.generic.list[string]]::new()
 		function Test-GraphAccess { param($RequiredScopes) return $true }
 		function Read-IntunerPlatformSelection { param($ReportName) return 'Windows' }
@@ -2374,7 +2374,7 @@ catch { $failures.Add(('Hardware vendor core regression: {0}' -f $_.Exception.Me
 
 try {
 	& {
-		foreach ($irName in @('Show-IntunerHeader', 'Show-IntunerReportList')) { Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text }
+		foreach ($irName in @('Show-IntunerHeader', 'Show-IntunerReportList')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		function Write-IntunerTable { param($Rows, $Property) }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) return 'ESC' }
 		Show-IntunerHeader -View 'Previous'
@@ -2390,7 +2390,7 @@ catch { $failures.Add(('Drill-down navigation core regression: {0}' -f $_.Except
 
 try {
 	& {
-		foreach ($irName in @('Start-Intuner', 'Get-IntunerServiceHealthColor')) { Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text }
+		foreach ($irName in @('Start-Intuner', 'Get-IntunerServiceHealthColor')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Requests = 0; Alerts = [collections.generic.list[string]]::new(); Timeouts = [collections.generic.list[int]]::new(); Messages = [collections.generic.list[string]]::new(); Mode = '' }
 		function Clear-Host { }
 		function Connect-IntunerGraph { return $true }
@@ -2425,7 +2425,7 @@ catch { $failures.Add(('Main Menu idle health core regression: {0}' -f $_.Except
 
 try {
 	& {
-		Invoke-Expression ($functions | Where-Object Name -eq 'Start-Intuner' | Select-Object -First 1).Extent.Text
+		$irParsedFunction = ($functions | Where-Object Name -eq 'Start-Intuner' | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Options = [collections.generic.list[string]]::new(); Urls = [collections.generic.list[string]]::new(); Messages = [collections.generic.list[string]]::new(); Fail = $false }
 		function Clear-Host { }
 		function Connect-IntunerGraph { return $true }
@@ -2454,7 +2454,7 @@ catch { $failures.Add(('Main Menu news links core regression: {0}' -f $_.Excepti
 
 try {
 	& {
-		foreach ($irName in @('Get-IntunerAssignedObjects', 'Get-IntunerAppPlatforms', 'Get-IntunerAuditViews')) { Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text }
+		foreach ($irName in @('Get-IntunerAssignedObjects', 'Get-IntunerAppPlatforms', 'Get-IntunerAuditViews')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$irState = @{ BatchCount = 0; BatchUrls = [collections.generic.list[string]]::new() }
 		function Get-GraphCollection { param($Uri) @(@{ id = 'windows-app'; displayName = 'Windows app'; '@odata.type' = '#microsoft.graph.win32LobApp' }, @{ id = 'ios-app'; displayName = 'iOS app'; '@odata.type' = '#microsoft.graph.iosLobApp' }) }
 		function Get-IntunerBatchCollections {
@@ -2482,7 +2482,7 @@ catch { $failures.Add(('Batched query and configurable audit core regression: {0
 
 try {
 	& {
-		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections')) { Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text }
+		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$irProbe = @{ Calls = 0; Urls = [collections.generic.list[string]]::new(); Delays = [collections.generic.list[int]]::new() }
 		function Start-Sleep { param($Seconds) $irProbe.Delays.Add([int]$Seconds) }
 		function Get-GraphErrorDetail { param($ErrorRecord) $ErrorRecord.Exception.Message }
@@ -2519,7 +2519,7 @@ catch { $failures.Add(('Batch throttling core regression: {0}' -f $_.Exception.M
 try {
 	& {
 		foreach ($name in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections', 'Get-CompliancePolicyPlatform', 'Show-CompliancePoliciesReport')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $name | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$probe = @{ Urls = [collections.generic.list[string]]::new(); Rows = @(); Delays = [collections.generic.list[int]]::new(); Attempts = 0 }
 		function Get-IntunerGraphEndpoint { 'https://graph.microsoft.com' }
@@ -2557,7 +2557,7 @@ catch { $failures.Add(('Policy response and first-page batch core regression: {0
 
 try {
 	& {
-		foreach ($name in @('Get-IntunerReportDevices', 'Invoke-IntunerReport')) { Invoke-Expression ($functions | Where-Object Name -eq $name | Select-Object -First 1).Extent.Text }
+		foreach ($name in @('Get-IntunerReportDevices', 'Invoke-IntunerReport')) { $irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$script:irGraphCacheIdentity = 'identity'
 		$script:irReportForceDeviceRefresh = $false
 		$script:irLookupInventoryCache = @{ devices = @{ LoadedAtUtc = [datetime]::UtcNow; Fields = @('id', 'operatingSystem', 'model'); Items = @(@{ id = 'win'; operatingSystem = 'Windows'; model = 'M' }, @{ id = 'ios'; operatingSystem = 'iOS'; model = 'I' }) } }
@@ -2580,7 +2580,7 @@ catch { $failures.Add(('Report inventory reuse and reload core regression: {0}' 
 try {
 	& {
 		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections', 'ConvertFrom-IntunerSearchQuery', 'Get-IntunerSearchRank', 'Format-IntunerCatalogDescription', 'Get-IntunerSearchResults')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$irProbe = @{ Events = [collections.generic.list[string]]::new(); SlowAttempts = 0; FailNext = $false }
 		function Get-IntunerGraphEndpoint { 'https://graph.microsoft.com' }
@@ -2629,7 +2629,7 @@ catch { $failures.Add(('Search streaming and inventory cache core regression: {0
 
 try {
 	& {
-		Invoke-Expression ($functions | Where-Object Name -eq 'Show-IntunerGlobalSearch' | Select-Object -First 1).Extent.Text
+		$irParsedFunction = ($functions | Where-Object Name -eq 'Show-IntunerGlobalSearch' | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		$irProbe = @{ Choice = ''; Fail = $false }
 		function Show-IntunerHeader { param($View) }
 		function Get-IntunerSearchCategories { return @{ Name = 'Devices'; Scopes = @('read') } }
@@ -2660,7 +2660,7 @@ catch { $failures.Add(('Search refresh navigation core regression: {0}' -f $_.Ex
 try {
 	& {
 		foreach ($name in @('Get-IntunerSearchCategories', 'Show-IntunerGlobalSearch', 'Read-IntunerMenuSelection', 'ConvertFrom-IntunerSearchQuery')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $name | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$probe = @{ Inputs = [collections.generic.queue[string]]::new(); Options = [collections.generic.list[string]]::new(); Headings = [collections.generic.list[string]]::new(); Selected = @(); Scopes = @() }
 		function Show-IntunerHeader { param($View) }
@@ -2773,7 +2773,7 @@ catch { $failures.Add(('Lookup/Audit page benchmark core regression: {0}' -f $_.
 try {
 	& {
 		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-GraphCollection', 'Add-IntunerDeviceAppStates', 'Get-IntunerLayout', 'Write-IntunerTable')) {
-			Invoke-Expression ($functions | Where-Object Name -eq $irName | Select-Object -First 1).Extent.Text
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$irProbe = @{ Calls = 0; Delays = [collections.generic.list[int]]::new(); Colors = [collections.generic.list[object]]::new() }
 		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) return $Uri }
@@ -2872,11 +2872,11 @@ catch { $failures.Add(('Device policy and app state core regression: {0}' -f $_.
 try {
 	& {
 		foreach ($name in @('Invoke-IntunerReport', 'Wait-IntunerReport', 'Read-IntunerPlatformSelection', 'Show-DeviceSyncAgeReport')) {
-			$definition = ($functions | Where-Object Name -eq $name | Select-Object -First 1).Extent.Text
-			if ($name -eq 'Show-DeviceSyncAgeReport') { $definition = $definition.Replace('$now = [DateTimeOffset]::UtcNow', '$now = $irFixedNow') }
-			Invoke-Expression $definition
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $definition.Name) -Value ($definition.Body.GetScriptBlock())
 		}
 		$irFixedNow = [datetimeoffset]::Parse('2026-12-03T12:00:00Z')
+		function Get-Date { $irFixedNow.UtcDateTime }
 		$probe = @{ Answers = [collections.generic.queue[string]]::new(); Prompts = [collections.generic.list[string]]::new(); Counts = [collections.generic.list[object]]::new(); Headers = [collections.generic.list[object]]::new(); Platforms = [collections.generic.list[string]]::new(); Exports = [collections.generic.list[object]]::new(); Selects = [collections.generic.list[string]]::new(); Refresh = [collections.generic.list[bool]]::new() }
 		$devices = @(
 			@{ id = 'old'; deviceName = 'Old'; serialNumber = 'S1'; operatingSystem = 'Windows'; lastSyncDateTime = $irFixedNow.AddDays(-11).ToString('o') },
@@ -3098,7 +3098,7 @@ if (-not $aboutText.Contains("if (`$action -eq 'R')") -or
 try {
 	& {
 		$definition = $functions | Where-Object { $_.Name -eq 'Update-IntunerGraphScopes' }
-		Invoke-Expression $definition.Extent.Text
+		Set-Item -LiteralPath ('Function:\' + $definition.Name) -Value ($definition.Body.GetScriptBlock())
 		$irTestContext = [pscustomobject]@{ AuthType = 'Delegated'; Scopes = @('User.Read.All'); Account = 'user@contoso.com'; TenantId = 'tenant'; ClientId = 'client'; Environment = 'Global' }
 		$irTestState = @{ Mode = 'Success'; Parameters = $null }
 		function Get-MgContext { param($ErrorAction) return $irTestContext }
