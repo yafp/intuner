@@ -2195,17 +2195,11 @@ function Get-IntunerReportRows {
 			catch {
 				$errorText = '{0} {1}' -f $_.Exception.Message, $_.ErrorDetails.Message
 				$status = $_.Exception.Response.StatusCode
-				if ($attempt -ge 2 -or ($status -notin @(429, 503) -and $errorText -notmatch '(?i)\b429\b|TooManyRequests|Too Many Requests|\b503\b|ServiceUnavailable|Service Unavailable')) { throw }
-				$delay = 5 * [math]::Pow(2, $attempt)
+				if ($status -notin @(429, 503) -and $errorText -notmatch '(?i)\b429\b|TooManyRequests|Too Many Requests|\b503\b|ServiceUnavailable|Service Unavailable') { throw }
 				$retryAfter = [string]$_.Exception.Response.Headers.'Retry-After'
 				if (-not $retryAfter -and $errorText -match '(?im)^\s*Retry-After:\s*(\d+)') { $retryAfter = $Matches[1] }
-				$seconds = 0
-				if ([int]::TryParse($retryAfter, [ref]$seconds)) { $delay = [math]::Max(1, $seconds) }
-				elseif ($retryAfter) {
-					$retryDate = [datetimeoffset]::MinValue
-					if ([datetimeoffset]::TryParse($retryAfter, [ref]$retryDate)) { $delay = [math]::Max(1, [math]::Ceiling(($retryDate - [datetimeoffset]::UtcNow).TotalSeconds)) }
-				}
-				if ($delay -gt 60) { throw }
+				$delay = Get-IntunerGraphRetryDelay -Attempt $attempt -RetryAfter $retryAfter
+				if ($null -eq $delay) { throw }
 				Start-Sleep -Seconds $delay
 				$attempt++
 			}

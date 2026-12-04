@@ -53,7 +53,7 @@ function Write-IntunerDeviceProperty {
 		.EXAMPLE
 			Get-Help Write-IntunerDeviceProperty -Full
 		.NOTES
-			User searches treat punctuation literally. Device searches support * wildcards.
+			Null, empty, and unavailable values are shown as warnings.
 		.LINK
 			https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 		#>
@@ -521,7 +521,7 @@ function Show-DeviceLookupMenu {
 	.SYNOPSIS
 	    Repeats hostname lookups until the user chooses to return to the main menu.
 	.DESCRIPTION
-	    Repeats hostname lookups until the user chooses to return to the main menu. Menu keys are bold and magenta. Category menus return with ENTER or ESC; the main menu exits with E.
+	    Repeats hostname lookups until the user chooses to return to the main menu. At the hostname prompt, ENTER or ESC returns to the main menu; enter !refresh to clear device and assignment caches.
 	.EXAMPLE
 	    Show-DeviceLookupMenu
 	.EXAMPLE
@@ -541,7 +541,6 @@ function Show-DeviceLookupMenu {
 		if ($deviceName -ceq '!refresh') {
 			$script:irLookupInventoryCache.Remove('devices')
 			$script:irLookupSummaryCache.Remove('devices')
-			$script:irDeviceAssignmentSnapshot = $null
 			$script:irDeviceAssignmentCategorySnapshots = @{}
 			$script:irDeviceMembershipCache = $null
 			$script:irDeviceAppStateCache = $null

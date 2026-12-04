@@ -166,6 +166,11 @@ foreach ($function in $functions) {
 	}
 }
 
+foreach ($irHelperName in @('Get-IntunerGraphRetryDelay', 'ConvertTo-IntunerWrappedLines')) {
+	$irHelper = $functions | Where-Object Name -eq $irHelperName | Select-Object -First 1
+	Set-Item -LiteralPath ('Function:\' + $irHelperName) -Value ($irHelper.Body.GetScriptBlock())
+}
+
 # Area checks share the parsed source and failure list; keep their execution order.
 . (Join-Path $PSScriptRoot 'checks\ui-and-module.ps1')
 . (Join-Path $PSScriptRoot 'checks\graph-and-lookup.ps1')

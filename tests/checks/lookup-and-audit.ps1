@@ -538,7 +538,7 @@ try {
 		if ($functionBodies['Get-IntunerHygieneData'] -notmatch 'Get-IntunerBatchCollections -Collections \$groupRequests') { throw 'Hygiene group-membership probes must use retry-aware batching.' }
 		$irAssignmentBody = $functionBodies['Get-IntunerDeviceAssignments']
 		$irMembershipIndex = $irAssignmentBody.IndexOf('memberOf')
-		$irSnapshotIndex = $irAssignmentBody.IndexOf('$inventorySnapshot = if')
+		$irSnapshotIndex = $irAssignmentBody.IndexOf('$inventorySnapshot = $script:irDeviceAssignmentCategorySnapshots')
 		if ($irMembershipIndex -lt 0 -or $irSnapshotIndex -le $irMembershipIndex) { throw 'Device and user memberships must be refreshed before assignment inventories are reused.' }
 		if ($functionBodies['Invoke-DeviceLookup'] -match 'userExperienceAnalyticsDeviceScores|Write-EndpointAnalyticsScore') { throw 'Endpoint Analytics must not load in the basic Device Lookup view.' }
 		$irAuditViews = @(Get-IntunerAuditViews)

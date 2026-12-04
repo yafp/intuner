@@ -490,6 +490,12 @@ try {
 			[void]$irCapture.GetStringBuilder().Clear()
 			Write-IntunerScreen
 			if ($script:irUiPageIndex -ne 1 -or $irCapture.ToString() -notmatch 'Page 2 of') { throw 'Pagination navigation must advance by logical pages.' }
+			$irPreviousPageAnchor = $script:irUiPageAnchor
+			$irContentWidth = 60
+			Write-IntunerScreen
+			if ($irPreviousPageAnchor -notin $script:irUiPageItemIds) { throw 'Resizing after page navigation must retain the current logical record when possible.' }
+			$irContentWidth = 42
+			Write-IntunerScreen
 			$script:irUiPageIndex = 0
 			$script:irUiPageStartLine = [math]::Max(1, [int]($script:irUiWrappedAnchors.Count / 2))
 			Write-IntunerScreen
@@ -508,6 +514,22 @@ try {
 	}
 }
 catch { $failures.Add(('Resizable table and account badge core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	$irSource = @(
+		[pscustomobject]@{ Segments = @([pscustomobject]@{ Text = 'abcd'; Color = 'White'; Bold = $false; Background = '' }, [pscustomobject]@{ Text = 'ef'; Color = 'Green'; Bold = $true; Background = '' }); Block = 2; Offset = 1; ItemId = 'record' }
+		[pscustomobject]@{ Segments = @(); Block = 3; Offset = 0; ItemId = 'blank' }
+	)
+	$irNarrow = ConvertTo-IntunerWrappedLines -SourceLines $irSource -Width 4
+	$irWide = ConvertTo-IntunerWrappedLines -SourceLines $irSource -Width 6
+	if ($irNarrow.Lines.Count -ne 3 -or $irWide.Lines.Count -ne 2 -or
+		$irNarrow.Lines[1][0].Text -ne 'ef' -or $irNarrow.Lines[1][0].Color -ne 'Green' -or -not $irNarrow.Lines[1][0].Bold -or
+		($irNarrow.ItemIds -join ',') -ne 'record,record,blank' -or $irNarrow.Anchors[1].Block -ne 2 -or
+		$irWide.Lines[0][1].Text -ne 'ef' -or $irSource[0].Segments[0].Text -ne 'abcd') {
+		throw 'Wrapping must retain styles, source anchors, blank lines, and original content across widths.'
+	}
+}
+catch { $failures.Add(('Wrapped line core regression: {0}' -f $_.Exception.Message)) }
 
 try {
 	& {

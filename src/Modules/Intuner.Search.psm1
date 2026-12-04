@@ -512,19 +512,11 @@ function Get-IntunerBatchCollections {
 				$message = if ($null -eq $response) { 'Missing batch response' } else { 'HTTP {0}: {1}' -f $response.status, $response.body.error.message }
 				if ($null -ne $response -and [int]$response.status -in @(429, 503)) {
 					$retryAfter = [string]$response.headers.'Retry-After'
-					if ($page.Attempt -lt 2) {
-						$delay = 5 * [math]::Pow(2, $page.Attempt)
-						$seconds = 0
-						if ([int]::TryParse($retryAfter, [ref]$seconds)) { $delay = [math]::Max(1, $seconds) }
-						elseif ($retryAfter) {
-							$retryDate = [datetimeoffset]::MinValue
-							if ([datetimeoffset]::TryParse($retryAfter, [ref]$retryDate)) { $delay = [math]::Max(1, [math]::Ceiling(($retryDate - [datetimeoffset]::UtcNow).TotalSeconds)) }
-						}
-						if ($delay -le 60) {
-							if ($null -ne $metrics) { $metrics.Retries++ }
-							$pending.Add(@{ Index = $page.Index; Url = $page.Url; Attempt = $page.Attempt + 1; DelaySeconds = $delay })
-							continue
-						}
+					$delay = Get-IntunerGraphRetryDelay -Attempt $page.Attempt -RetryAfter $retryAfter
+					if ($null -ne $delay) {
+						if ($null -ne $metrics) { $metrics.Retries++ }
+						$pending.Add(@{ Index = $page.Index; Url = $page.Url; Attempt = $page.Attempt + 1; DelaySeconds = $delay })
+						continue
 					}
 					$message += ('; Retry-After: {0}' -f $retryAfter)
 				}
@@ -669,9 +661,9 @@ function Get-IntunerDeviceAssignments {
 	.PARAMETER device
 	    Managed device with id, azureADDeviceId, operatingSystem, and optional userId.
 	.PARAMETER category
-	    Optional assignment category to load: All, Apps, or Scripts.
+	    Assignment category to load: Apps or Scripts.
 	.EXAMPLE
-	    Get-IntunerDeviceAssignments -Device @{ id = 'MANAGED-ID'; azureADDeviceId = 'ENTRA-DEVICE-ID' }
+	    Get-IntunerDeviceAssignments -Device $device -Category Scripts
 	.EXAMPLE
 	    Get-IntunerDeviceAssignments -Device $device -Category Apps
 	.NOTES
@@ -679,7 +671,7 @@ function Get-IntunerDeviceAssignments {
 	.LINK
 	    https://learn.microsoft.com/graph/api/device-list-memberof
 	#>
-	param([Parameter(Mandatory)][object]$device, [ValidateSet('All', 'Apps', 'Scripts')][string]$category = 'All')
+	param([Parameter(Mandatory)][object]$device, [Parameter(Mandatory)][ValidateSet('Apps', 'Scripts')][string]$category)
 	$warnings = [System.Collections.Generic.List[string]]::new()
 	$contexts = [System.Collections.Generic.List[object]]::new()
 	$identity = $script:irGraphCacheIdentity
@@ -727,13 +719,12 @@ function Get-IntunerDeviceAssignments {
 	$snapshotKey = if ($category -eq 'Apps') {
 		if ($devicePlatform -in @('Windows', 'iOS', 'Android', 'macOS', 'Linux')) { 'Apps:' + $devicePlatform.ToLowerInvariant() } else { 'Apps:unsupported' }
 	} else { $category }
-	$inventorySnapshot = if ($category -eq 'All') { $script:irDeviceAssignmentSnapshot } else { $script:irDeviceAssignmentCategorySnapshots[$snapshotKey] }
+	$inventorySnapshot = $script:irDeviceAssignmentCategorySnapshots[$snapshotKey]
 	if ($null -eq $inventorySnapshot -or ([datetime]::UtcNow - $inventorySnapshot.CreatedAtUtc).TotalMinutes -ge 5) {
 		$snapshotStartedAtUtc = [datetime]::UtcNow
 		$snapshotWarnings = [System.Collections.Generic.List[string]]::new()
 		$searchCategories = @(Get-IntunerSearchCategories | Where-Object {
-			if ($category -eq 'All') { $_.Name -notin @('Devices', 'Available Catalog Settings') }
-			elseif ($category -eq 'Scripts') { $_.Name -in @('Scripts', 'Remediations') }
+			if ($category -eq 'Scripts') { $_.Name -in @('Scripts', 'Remediations') }
 			else { $_.Name -eq $category }
 		})
 		$collections = @(foreach ($searchCategory in $searchCategories) {
@@ -760,10 +751,8 @@ function Get-IntunerDeviceAssignments {
 		}
 		$incompleteSources = @($inventorySnapshot.Sources | Where-Object { $_.Errors.Count -gt 0 })
 		if ($identity -and $script:irGraphCacheIdentity -eq $identity -and ([datetime]::UtcNow - $snapshotStartedAtUtc).TotalMinutes -lt 5 -and $inventorySnapshot.Warnings.Count -eq 0 -and $incompleteSources.Count -eq 0) {
-			if ($category -eq 'All') { $script:irDeviceAssignmentSnapshot = $inventorySnapshot }
-			else { $script:irDeviceAssignmentCategorySnapshots[$snapshotKey] = $inventorySnapshot }
+			$script:irDeviceAssignmentCategorySnapshots[$snapshotKey] = $inventorySnapshot
 		}
-		elseif ($category -eq 'All') { $script:irDeviceAssignmentSnapshot = $null }
 		else { $script:irDeviceAssignmentCategorySnapshots.Remove($snapshotKey) }
 	}
 	foreach ($warning in $inventorySnapshot.Warnings) { $warnings.Add($warning) }
@@ -790,53 +779,4 @@ function Get-IntunerDeviceAssignments {
 	if ($unknownTargetCount -gt 0) { $warnings.Add(('{0} platform-matching app(s) have unsupported assignment targets that could not be evaluated.' -f $unknownTargetCount)) }
 	[pscustomobject]@{ Rows = @($rows.ToArray() | Sort-Object Category, Name, Context, Intent, Id, Target, Evaluation -Unique); Warnings = @($warnings.ToArray() | Select-Object -Unique) }
 }
-
-function Show-DeviceAssignments {
-	<#
-	.SYNOPSIS
-	    Appends reported policy states and current assignment target matches.
-	.DESCRIPTION
-	    Runs only after A is pressed in Device Lookup. Checks the inventory/directory scopes, fetches current targets with the shared spinner, and displays them beneath the device record without changing views. Unresolved applicability and source failures remain visible.
-	.PARAMETER device
-	    Loaded managed-device record.
-	.PARAMETER compliancePolicies
-	    Already loaded compliance policy states.
-	.PARAMETER configurationPolicies
-	    Already loaded configuration policy states.
-	.EXAMPLE
-	    Show-DeviceAssignments -Device @{ id = 'MANAGED-ID' }
-	.EXAMPLE
-	    Get-Help Show-DeviceAssignments -Full
-	.NOTES
-	    Intune has no single universal effective-assignment collection. Filters, licensing, platform applicability, and other signed-in users cannot be conclusively evaluated by this inventory snapshot.
-	.LINK
-	    https://learn.microsoft.com/intune/intune-service/configuration/device-profile-assign
-	#>
-	param([Parameter(Mandatory)][object]$device, [object[]]$compliancePolicies = @(), [object[]]$configurationPolicies = @())
-	$requiredScopes = @(Get-IntunerAssignmentRequiredScopes -AdditionalScopes @($script:deviceReportScopes + @(Get-IntunerSearchCategories | Where-Object { $_.Name -ne 'Devices' } | ForEach-Object { $_.Scopes })))
-	if (-not (Test-GraphAccess -RequiredScopes $requiredScopes -NoWaitOnMissingScopes)) { return }
-	try {
-		$data = Invoke-WithSpinner -Action { Get-IntunerDeviceAssignments -Device $device }
-		Write-Host
-		Write-IntunerBold -Text ('Assignments for {0} - {1}' -f $device.deviceName, (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')) -ForegroundColor Cyan
-		Write-IntunerBold -Text 'Device-reported policy states (may reflect earlier assignments)' -ForegroundColor Cyan
-		$states = @(
-			foreach ($policy in $compliancePolicies) { [pscustomobject]@{ Category = 'Compliance'; Name = $policy.displayName; State = $policy.state } }
-			foreach ($policy in $configurationPolicies) { [pscustomobject]@{ Category = 'Configuration'; Name = $policy.displayName; State = $policy.state } }
-		)
-		Write-IntunerTable -Rows $states -Property @('Category', 'Name', 'State')
-		Write-Host
-		Write-IntunerBold -Text ('Current assignment target matches / unresolved: {0}' -f $data.Rows.Count) -ForegroundColor Cyan
-		Write-IntunerTable -Rows $data.Rows -Property @('Category', 'Name', 'Context', 'Intent', 'Target', 'Evaluation')
-		Write-Host 'Target matches are not deployment proof. Verify platform/licensing and unresolved filters in Intune.' -ForegroundColor Yellow
-		Write-Host 'User targets cover associated/primary users only; other device sign-in users cannot be inferred.' -ForegroundColor Yellow
-		Write-IntunerReportWarnings -Warnings $data.Warnings
-	}
-	catch { Write-Host ('Assignment lookup failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
-}
-
-
-
-
-
 

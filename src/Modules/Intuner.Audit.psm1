@@ -29,7 +29,7 @@ function Select-IntunerAuditRows {
 	.PARAMETER events
 	    Retrieved Intune audit events.
 	.PARAMETER mode
-	    Menu choice 1 through 10.
+	    Audit view number 1 through 9; the menu maps 0 to search (view 9).
 	.PARAMETER term
 	    Administrator identity substring or audit-search substring.
 	.PARAMETER since
@@ -86,7 +86,7 @@ function Show-IntunerAuditHistory {
 	.SYNOPSIS
 	    Displays one Audit & Change History query.
 	.DESCRIPTION
-	    Checks Intune audit read permissions, limits the request by UTC time, follows all pages, and filters the selected activity type locally. R retains query parameters; ENTER/ESC returns to the audit menu.
+	    Checks Intune audit read permissions, limits the request by UTC time, follows all pages, and filters the selected activity type locally. R retains query parameters; ENTER/ESC returns to the audit menu. Remote-action filters reset on reload.
 	.PARAMETER mode
 	    Menu choice from Get-IntunerAuditViews.
 	.EXAMPLE

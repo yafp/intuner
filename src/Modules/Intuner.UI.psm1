@@ -161,6 +161,64 @@ function Get-IntunerActionRows {
 	return [pscustomobject]@{ Rows = $rows.ToArray() }
 }
 
+function ConvertTo-IntunerWrappedLines {
+	<#
+	.SYNOPSIS
+		Wraps styled content into terminal-width lines.
+	.DESCRIPTION
+		Preserves each segment's style and associates every wrapped line with its source anchor and item ID.
+	.PARAMETER sourceLines
+		Buffered lines containing Segments, Block, Offset, and ItemId.
+	.PARAMETER width
+		Available content width in characters.
+	.EXAMPLE
+		ConvertTo-IntunerWrappedLines -SourceLines $lines -Width 52
+
+		Reflows buffered lines for a 52-character content pane.
+	.EXAMPLE
+		ConvertTo-IntunerWrappedLines -SourceLines @() -Width 52
+
+		Returns a single empty line for an empty view.
+	.NOTES
+		The returned Lines, ItemIds, and Anchors preserve input order without changing source data.
+	.LINK
+		https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_functions
+	#>
+	param([AllowEmptyCollection()][object[]]$sourceLines, [ValidateRange(1, [int]::MaxValue)][int]$width)
+
+	$wrapped = [System.Collections.Generic.List[object]]::new()
+	$itemIds = [System.Collections.Generic.List[string]]::new()
+	$anchors = [System.Collections.Generic.List[object]]::new()
+	foreach ($sourceLine in $sourceLines) {
+		$line = $sourceLine.Segments
+		$pieces = [System.Collections.Generic.List[object]]::new()
+		$pieceLength = 0
+		foreach ($segment in $line) {
+			$remaining = [string]$segment.Text
+			while ($remaining.Length -gt 0) {
+				$take = [math]::Min($remaining.Length, $width - $pieceLength)
+				$pieces.Add([pscustomobject]@{ Text = $remaining.Substring(0, $take); Color = $segment.Color; Bold = $segment.Bold; Background = $segment.Background })
+				$pieceLength += $take
+				$remaining = $remaining.Substring($take)
+				if ($pieceLength -ge $width) {
+					$wrapped.Add($pieces.ToArray())
+					$itemIds.Add([string]$sourceLine.ItemId)
+					$anchors.Add([pscustomobject]@{ Block = $sourceLine.Block; Offset = $sourceLine.Offset })
+					$pieces = [System.Collections.Generic.List[object]]::new()
+					$pieceLength = 0
+				}
+			}
+		}
+		if ($pieces.Count -gt 0 -or $line.Count -eq 0) {
+			$wrapped.Add($pieces.ToArray())
+			$itemIds.Add([string]$sourceLine.ItemId)
+			$anchors.Add([pscustomobject]@{ Block = $sourceLine.Block; Offset = $sourceLine.Offset })
+		}
+	}
+	if ($wrapped.Count -eq 0) { $wrapped.Add(@()); $itemIds.Add('empty') }
+	[pscustomobject]@{ Lines = $wrapped; ItemIds = $itemIds; Anchors = $anchors }
+}
+
 function Write-IntunerScreen {
 	<#
 	.SYNOPSIS
@@ -348,32 +406,10 @@ function Write-IntunerScreen {
 			$irSourceLines.Add([pscustomobject]@{ Segments = $irBlock; Block = $irBlockIndex; Offset = 0; ItemId = $irItemId })
 		}
 	}
-	$wrapped = [System.Collections.Generic.List[object]]::new()
-	$irWrappedItemIds = [System.Collections.Generic.List[string]]::new()
-	$irAnchors = [System.Collections.Generic.List[object]]::new()
-	foreach ($irSourceLine in $irSourceLines) {
-		$line = $irSourceLine.Segments
-		$pieces = [System.Collections.Generic.List[object]]::new()
-		$pieceLength = 0
-		foreach ($segment in $line) {
-			$remaining = [string]$segment.Text
-			while ($remaining.Length -gt 0) {
-				$take = [math]::Min($remaining.Length, $contentWidth - $pieceLength)
-				$pieces.Add([pscustomobject]@{ Text = $remaining.Substring(0, $take); Color = $segment.Color; Bold = $segment.Bold; Background = $segment.Background })
-				$pieceLength += $take
-				$remaining = $remaining.Substring($take)
-				if ($pieceLength -ge $contentWidth) {
-					$wrapped.Add($pieces.ToArray())
-					$irWrappedItemIds.Add([string]$irSourceLine.ItemId)
-					$irAnchors.Add([pscustomobject]@{ Block = $irSourceLine.Block; Offset = $irSourceLine.Offset })
-					$pieces = [System.Collections.Generic.List[object]]::new()
-					$pieceLength = 0
-				}
-			}
-		}
-		if ($pieces.Count -gt 0 -or $line.Count -eq 0) { $wrapped.Add($pieces.ToArray()); $irWrappedItemIds.Add([string]$irSourceLine.ItemId); $irAnchors.Add([pscustomobject]@{ Block = $irSourceLine.Block; Offset = $irSourceLine.Offset }) }
-	}
-	if ($wrapped.Count -eq 0) { $wrapped.Add(@()); $irWrappedItemIds.Add('empty') }
+	$irWrappedContent = ConvertTo-IntunerWrappedLines -SourceLines $irSourceLines.ToArray() -Width $contentWidth
+	$wrapped = $irWrappedContent.Lines
+	$irWrappedItemIds = $irWrappedContent.ItemIds
+	$irAnchors = $irWrappedContent.Anchors
 	if ($null -ne $irOldAnchor) {
 		$irFallbackIndex = -1
 		for ($irAnchorIndex = 0; $irAnchorIndex -lt $irAnchors.Count; $irAnchorIndex++) {

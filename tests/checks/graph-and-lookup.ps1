@@ -1,5 +1,19 @@
 ﻿
 try {
+	$pastDate = [datetimeoffset]::UtcNow.AddMinutes(-1).ToString('r')
+	if ((Get-IntunerGraphRetryDelay -Attempt 0) -ne 5 -or
+		(Get-IntunerGraphRetryDelay -Attempt 1) -ne 10 -or
+		(Get-IntunerGraphRetryDelay -Attempt 0 -RetryAfter '7') -ne 7 -or
+		(Get-IntunerGraphRetryDelay -Attempt 0 -RetryAfter $pastDate) -ne 1 -or
+		(Get-IntunerGraphRetryDelay -Attempt 0 -RetryAfter 'invalid') -ne 5 -or
+		$null -ne (Get-IntunerGraphRetryDelay -Attempt 0 -RetryAfter '61') -or
+		$null -ne (Get-IntunerGraphRetryDelay -Attempt 2 -RetryAfter '1')) {
+		throw 'Retry delays must honor Retry-After, fallback, attempt and maximum-delay limits.'
+	}
+}
+catch { $failures.Add(('Graph retry policy core regression: {0}' -f $_.Exception.Message)) }
+
+try {
 	& {
 		Add-Type -AssemblyName System.Net.Http -ErrorAction Stop
 		$irReportBody = '{"Schema":[{"Column":"DeviceId"}],"Values":[["device-1"]],"TotalRowCount":1}'
@@ -167,7 +181,6 @@ try {
 		$script:irLookupInventoryCache['users'] = 'cached'
 		$script:irLookupSummaryCache['users'] = 'cached'
 		$script:irSearchInventoryCache['apps'] = 'cached'
-		$script:irDeviceAssignmentSnapshot = 'cached'
 		$script:irDeviceAssignmentCategorySnapshots['Apps'] = 'cached'
 		$script:irDeviceMembershipCache = 'cached'
 		$script:irDeviceAppStateCache = 'cached'
@@ -176,11 +189,10 @@ try {
 		foreach ($field in @('Account', 'TenantId', 'ClientId', 'Environment', 'Scopes', 'AuthType')) {
 			$irProbe.Context[$field] = switch ($field) { 'Scopes' { @('User.Read.All', 'Device.Read.All', 'new-scope') } 'AuthType' { 'AppOnly' } default { 'changed-' + $field } }
 			[void](Test-GraphAccess -RequiredScopes @('User.Read.All') -NoWaitOnMissingScopes)
-			if ($script:irLookupInventoryCache.Count -or $script:irLookupSummaryCache.Count -or $script:irSearchInventoryCache.Count -or $script:irDeviceAssignmentSnapshot -or $script:irDeviceAssignmentCategorySnapshots.Count -or $script:irDeviceMembershipCache -or $script:irDeviceAppStateCache) { throw ('Changing {0} must clear all session caches.' -f $field) }
+			if ($script:irLookupInventoryCache.Count -or $script:irLookupSummaryCache.Count -or $script:irSearchInventoryCache.Count -or $script:irDeviceAssignmentCategorySnapshots.Count -or $script:irDeviceMembershipCache -or $script:irDeviceAppStateCache) { throw ('Changing {0} must clear all session caches.' -f $field) }
 			$script:irLookupInventoryCache['users'] = 'cached'
 			$script:irLookupSummaryCache['users'] = 'cached'
 			$script:irSearchInventoryCache['apps'] = 'cached'
-			$script:irDeviceAssignmentSnapshot = 'cached'
 			$script:irDeviceAssignmentCategorySnapshots['Apps'] = 'cached'
 			$script:irDeviceMembershipCache = 'cached'
 			$script:irDeviceAppStateCache = 'cached'
@@ -301,7 +313,6 @@ try {
 		$script:policyReportScopes = @('DeviceManagementConfiguration.Read.All')
 		$script:appReportScopes = @('DeviceManagementApps.Read.All')
 		$script:serviceConfigScopes = @('DeviceManagementServiceConfig.Read.All')
-		$script:irDeviceAssignmentSnapshot = $null
 		$script:irDeviceAssignmentCategorySnapshots = @{}
 		$script:irGraphCacheIdentity = 'test-identity'
 		$script:irDeviceMembershipCache = $null
