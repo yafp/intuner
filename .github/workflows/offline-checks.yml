@@ -1,0 +1,47 @@
+name: Offline PowerShell checks
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Offline check suite
+        type: choice
+        options:
+          - core
+          - full
+        default: core
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shell: powershell
+            version: '5.1'
+          - shell: pwsh
+            version: '7.6'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run offline checks
+        shell: ${{ matrix.shell }}
+        env:
+          INTUNER_CHECK_SUITE: ${{ inputs.suite }}
+          INTUNER_EXPECTED_VERSION: ${{ matrix.version }}
+        run: |
+          $PSVersionTable | Out-String | Write-Output
+          $actualVersion = '{0}.{1}' -f $PSVersionTable.PSVersion.Major, $PSVersionTable.PSVersion.Minor
+          if ($actualVersion -ne $env:INTUNER_EXPECTED_VERSION) {
+            throw "Expected PowerShell $env:INTUNER_EXPECTED_VERSION, but the runner provides $actualVersion."
+          }
+          if ($env:INTUNER_CHECK_SUITE -eq 'full') {
+            & .\tests\intunerDevChecks.ps1 -FullTestSuite
+          } else {
+            & .\tests\intunerDevChecks.ps1
+          }
+          if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
