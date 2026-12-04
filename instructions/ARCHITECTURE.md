@@ -81,7 +81,7 @@ Where applicable, view state should preserve:
 - Breadcrumb path
 - Relevant feature-specific parameters
 
-`R`/reload may refresh remote data but should preserve the user's logical location where practical.
+The reload action may refresh remote data but should preserve the user's logical location where practical.
 
 Returning from a detail/result view should restore the previous view rather than reconstructing or re-querying it unnecessarily.
 

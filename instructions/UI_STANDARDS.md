@@ -109,12 +109,13 @@ Examples:
 Example:
 
 ```text
-[H]elp
-[S]earch
-[R]eload
+[1] Help
+[2] Search
+[3] Reload
 ```
 
 - Highlight actionable keys in bold magenta.
+- Use numeric shortcuts for contextual actions in every view. Preserve existing numeric action keys and assign unused digits to the remaining actions; shortcuts may differ between views.
 - Keep surrounding descriptions non-bold.
 - The Sidebar must not contain information required to understand the primary Content area.
 - Essential information belongs in the Content area.
@@ -167,7 +168,7 @@ Used when the terminal is too narrow to display Content and Sidebar simultaneous
 
 - Hide the Sidebar.
 - Give the Content area the available width.
-- Sidebar Function Key actions must remain operational.
+- Sidebar shortcuts must remain operational and visible in the content area.
 - Remove or truncate lower-priority information as required.
 
 - Responsive thresholds and minimum widths must be defined centrally rather than duplicated across individual views.
@@ -259,7 +260,7 @@ These are global requirements applying to report CSV exports.
 
 Intuner comes with reporting functionality which should be used wherever possible to allow the user to export data.
 
-- On a report screen with structured rows, press **C** to export its tables and count summaries as UTF-8 CSV files.
+- On a report screen with structured rows, use its numbered export action to export tables and count summaries as UTF-8 CSV files.
 - Files are saved directly in the user's configured **Downloads** folder, including redirected Downloads folders.
 - Multiple tables are written as separate files.
 - Existing files are not overwritten.
@@ -317,7 +318,7 @@ Reports are specialized views and must follow all general `UI-STANDARDS`.
 - Render the completed report into the Content area.
 - Expose available report actions through the standard navigation/sidebar system.
 - Unless otherwise specified, provide:
-  - `R` - Reload/refresh the current report.
+  - A numbered action - Reload/refresh the current report.
   - `ESC` - Return to the previous view.
 - Follow `NAVIGATION & INPUT` standards for immediate single-key handling.
 
@@ -325,7 +326,7 @@ Reports are specialized views and must follow all general `UI-STANDARDS`.
 
 The following requirements define report-view-specific export behavior in addition to the global `REPORT CSV EXPORT` requirements.
 
-- Offer **C** when structured report data is available; export already-loaded rows without new Graph requests.
+- Offer a numbered export action when structured report data is available; export already-loaded rows without new Graph requests.
 - Save CSV files directly in the current user's configured Downloads folder, respecting redirection.
 - Do not introduce a project-specific subfolder.
 - Preserve full captured rows and configured columns across all pages, independent of terminal width.
@@ -374,9 +375,7 @@ Use colors consistently throughout the application:
 
 Preferred global conventions:
 
-- `R` - Refresh/reload the current view where applicable.
-- `S` - New search on the current view where applicable.
-- `A` - For optional loadable assignments.
+- Numbered contextual actions - Refresh, search, export, and optional data loading where applicable; use the numbers displayed in the current view.
 - `ESC` - Cancel or return to the previous view where appropriate.
 - `PAGE UP` - Previous page.
 - `PAGE DOWN` - Next page.

@@ -125,6 +125,15 @@ function Write-IntunerPrompt {
 			$description = $match.Groups['description'].Value.Trim()
 			if (-not @($script:irUiActions | Where-Object { $_.Key -eq $key }).Count) { $script:irUiActions.Add([pscustomobject]@{ Key = $key; Text = $description }) }
 		}
+		if ($prompt -match '^Press ') {
+			$numberedActions = @(Get-IntunerNumberedActions -Actions $script:irUiActions.ToArray())
+			$prompt = [regex]::Replace($prompt, '(?i)\b(?<key>[A-Z])(?=\s+(?:to|for)\s+)', {
+				param($match)
+				$action = @($numberedActions | Where-Object { $_.OriginalKey -eq $match.Groups['key'].Value } | Select-Object -First 1)
+				if ($action.Count) { return $action[0].Key }
+				return $match.Value
+			})
+		}
 	}
 	try {
 	Write-Host
@@ -217,15 +226,15 @@ function Invoke-IntunerReport {
 function Wait-IntunerReport {
 	<#
 	.SYNOPSIS
-	    Waits after report output or a fetch error; R requests an iterative reload.
+	    Waits after report output or a fetch error and offers an iterative reload.
 	.DESCRIPTION
-	    Waits after report output or a fetch error; R requests an iterative reload. When enabled, S clears cached search inputs and requests another iteration for a new search. N remains a supported shortcut.
+	    Waits after report output or a fetch error. Numbered actions offer reload, export, and optionally a new search with cleared inputs. N remains a supported shortcut for a new search.
 	.PARAMETER returnMenu
 	    Name of the menu reached with ENTER or ESC.
 	.PARAMETER allowNextSearch
-	    Offer S to start a new search with fresh category and term inputs.
+	    Offer an action to start a new search with fresh category and term inputs.
 	.PARAMETER unlinkedRows
-	    When supplied, offers L to list already-fetched unlinked remediation records.
+	    When supplied, offers an action to list already-fetched unlinked remediation records.
 	.PARAMETER navigationChoice
 	    Optional reference receiving the final navigation key.
 	.PARAMETER additionalActionKey
@@ -233,7 +242,7 @@ function Wait-IntunerReport {
 	.PARAMETER additionalActionText
 	    Description of the report-specific action for the navigation prompt.
 	.NOTES
-	    PowerShell 5.1 or newer. Offers C to export structured report tables and count summaries as CSV.
+	    PowerShell 5.1 or newer. Offers a numbered action to export structured report tables and count summaries as CSV.
 	.EXAMPLE
 	    Wait-IntunerReport -ReturnMenu 'Device Reports'
 
@@ -315,6 +324,7 @@ function Read-IntunerInput {
 	$cacheSelection = $null -ne $script:reportSelections -and $prompt -match '^Select a platform|^Enter battery-health threshold|^Select search categories|^Enter search term|^Search with words|^Enter audit|^Enter hygiene|^Select hygiene'
 	if ($cacheSelection -and $script:reportSelections.ContainsKey($prompt)) { return $script:reportSelections[$prompt] }
 	Write-IntunerPrompt -Prompt $prompt
+	$numberedActions = if ($singleKey -and $script:irUiActive) { @(Get-IntunerNumberedActions -Actions $script:irUiActions.ToArray()) } else { @() }
 	$script:irUiInputBuffer = ''
 	Write-IntunerScreen -Prompt $prompt
 	$inputText = [System.Text.StringBuilder]::new()
@@ -381,8 +391,10 @@ function Read-IntunerInput {
 			default {
 				if (-not [char]::IsControl($key.KeyChar)) {
 					if ($singleKey) {
+						$pressed = Resolve-IntunerActionKey -Key $key.KeyChar.ToString().ToUpperInvariant() -Actions $numberedActions
+						if ($null -eq $pressed) { continue }
 						$script:irUiPromptSegments.Clear()
-						return $key.KeyChar.ToString().ToUpperInvariant()
+						return $pressed
 					}
 					[void]$inputText.Append($key.KeyChar)
 					Write-IntunerScreen -Prompt $prompt -InputText $inputText.ToString()
@@ -629,8 +641,8 @@ function Test-GraphAccess {
 				Write-Host 'Ask an administrator to grant the required application permissions to this app, then reconnect.' -ForegroundColor Yellow
 			}
 			else {
-				Write-Host 'In Main Menu > About Intuner, use M to request all missing listed permissions; administrator approval may be needed.' -ForegroundColor Yellow
-				Write-Host 'After approval, use R to reconnect with all listed permissions.' -ForegroundColor Yellow
+				Write-Host 'In Main Menu > About Intuner, use the action to request all missing listed permissions; administrator approval may be needed.' -ForegroundColor Yellow
+				Write-Host 'After approval, use the reconnect action to load all listed permissions.' -ForegroundColor Yellow
 			}
 			[void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ')
 		}
@@ -1560,7 +1572,7 @@ function Start-IntunerGraphScopeRequest {
 	  .EXAMPLE
 		  Get-Help Start-IntunerGraphScopeRequest -Full
 	  .NOTES
-		  No access token is passed to the child process. Use R in About Intuner after consent to reconnect with newly granted scopes.
+		  No access token is passed to the child process. Use the reconnect action in About Intuner after consent to load newly granted scopes.
 	  .LINK
 		  https://learn.microsoft.com/powershell/module/microsoft.graph.authentication/connect-mggraph
 	  #>
@@ -1681,7 +1693,7 @@ function Show-AboutIntuner {
 	.SYNOPSIS
 	    Displays INTUNER identity and Microsoft Graph scope status.
 	.DESCRIPTION
-		Lists the sorted, unique Graph scopes used by all features, including optional data sources and device sync. Omits a missing organization-read scope when an existing alternative can read the tenant name. Shows whether each scope is present in the active context, not whether tenant consent exists. M opens an isolated Microsoft Graph consent flow for missing scopes. R reconnects this session with all listed scopes after approval.
+		Lists the sorted, unique Graph scopes used by all features, including optional data sources and device sync. Omits a missing organization-read scope when an existing alternative can read the tenant name. Shows whether each scope is present in the active context, not whether tenant consent exists. Numbered actions open an isolated consent flow or reconnect after approval.
 	.EXAMPLE
 	    Show-AboutIntuner
 	.EXAMPLE
@@ -1737,7 +1749,7 @@ function Show-AboutIntuner {
 		   Write-Host ('Requesting Microsoft Graph scope(s): {0}' -f ($missingScopes -join ', ')) -ForegroundColor Yellow
 		   try {
 			   Start-IntunerGraphScopeRequest -Scopes $missingScopes -LoginHint ([string]$context.Account) -ClientId ([string]$context.ClientId) -TenantId ([string]$context.TenantId) -Environment ([string]$context.Environment)
-			   Write-Host 'A separate PowerShell window was opened. Enter the reason in the approval window if prompted; use R in About Intuner after approval to reconnect with the scopes.' -ForegroundColor Green
+			   Write-Host 'A separate PowerShell window was opened. Enter the reason in the approval window if prompted; use the reconnect action in About Intuner after approval.' -ForegroundColor Green
 		   }
 		   catch {
 			   Write-Host ('Could not open the Microsoft Graph scope request: {0}' -f $_.Exception.Message) -ForegroundColor Red

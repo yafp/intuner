@@ -754,7 +754,7 @@ function Show-RemediationsOverviewReport {
 	.SYNOPSIS
 	    Shows all Windows remediation packages and whether they have assignments.
 	.DESCRIPTION
-	    Shows all Windows remediation packages and whether they have assignments. Checks Graph access before queries, fetches current data with the shared spinner, and offers R to reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Shows all Windows remediation packages and whether they have assignments. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-RemediationsOverviewReport }
 	.EXAMPLE
@@ -800,7 +800,7 @@ function Show-RemediationFailuresReport {
 	.SYNOPSIS
 	    Reports current remediation execution failures, as requested, without inventing history.
 	.DESCRIPTION
-	    Reports current remediation execution failures, as requested, without inventing history. Checks Graph access before queries, fetches current data with the shared spinner, and offers R to reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Reports current remediation execution failures, as requested, without inventing history. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-RemediationFailuresReport }
 	.EXAMPLE
@@ -855,7 +855,7 @@ function Show-PlatformScriptsOverviewReport {
 	.SYNOPSIS
 	    Splits Windows platform scripts by assignment and latest device execution errors.
 	.DESCRIPTION
-	    Splits Windows platform scripts by assignment and latest device execution errors. Checks Graph access before queries, fetches current data with the shared spinner, and offers R to reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Splits Windows platform scripts by assignment and latest device execution errors. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-PlatformScriptsOverviewReport }
 	.EXAMPLE
@@ -1067,7 +1067,7 @@ function Show-IntunerAppReport {
 	.SYNOPSIS
 	    Loads app assignments once per report and resolves audit targets only when needed.
 	.DESCRIPTION
-	    Loads app assignments once per report and resolves audit targets only when needed. Checks Graph access before queries, fetches current data with the shared spinner, and offers R to reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Loads app assignments once per report and resolves audit targets only when needed. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
 	.PARAMETER kind
 	    App report to run: Overview, Deployment, or Audit.
 	.PARAMETER selectedPlatforms
@@ -1320,7 +1320,7 @@ function Show-DeviceComplianceReport {
 	.SYNOPSIS
 	    Summarizes compliant, non-compliant, and other compliance states by platform.
 	.DESCRIPTION
-	    Summarizes compliant, non-compliant, and other compliance states by platform. The Windows view offers an on-demand Graph setting-summary drill-down; its snapshot and coverage can differ from the device counts. Offers R to reload, C to export, or ENTER/ESC to return.
+	    Summarizes compliant, non-compliant, and other compliance states by platform. The Windows view offers an on-demand Graph setting-summary drill-down; its snapshot and coverage can differ from the device counts. Offers numbered reload and export actions or ENTER/ESC to return.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-DeviceComplianceReport }
 
@@ -1397,7 +1397,7 @@ function Show-OsVersionsReport {
 	.SYNOPSIS
 	    Counts friendly OS release labels within each selected platform.
 	.DESCRIPTION
-	    Counts friendly OS release labels within each selected platform. Checks Graph access before queries, fetches current data with the shared spinner, and offers R to reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Counts friendly OS release labels within each selected platform. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-OsVersionsReport }
 	.EXAMPLE
@@ -1451,7 +1451,7 @@ function Show-HardwareModelsReport {
 	.SYNOPSIS
 	    Counts normalized manufacturer/model labels within each selected platform.
 	.DESCRIPTION
-	    Counts normalized manufacturer/model labels within each selected platform. Checks Graph access before queries, fetches current data with the shared spinner, and offers R to reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Counts normalized manufacturer/model labels within each selected platform. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-HardwareModelsReport }
 	.EXAMPLE
@@ -1637,7 +1637,7 @@ function Show-DeviceLifecycleReport {
 	.SYNOPSIS
 	    Uses enrolledDateTime as a proxy for device lifecycle age, not hardware manufacture age.
 	.DESCRIPTION
-	    Uses enrolledDateTime as a proxy for device lifecycle age, not hardware manufacture age. Checks Graph access before queries, fetches current data with the shared spinner, and offers R to reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Uses enrolledDateTime as a proxy for device lifecycle age, not hardware manufacture age. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-DeviceLifecycleReport }
 	.EXAMPLE
@@ -1731,7 +1731,7 @@ function Show-DuplicatedDevicesReport {
 	.SYNOPSIS
 	    Detects repeated serial numbers per platform and reports missing serial numbers.
 	.DESCRIPTION
-	    Detects repeated serial numbers per platform and reports missing serial numbers. Checks Graph access before queries, fetches current data with the shared spinner, and offers R to reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Detects repeated serial numbers per platform and reports missing serial numbers. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-DuplicatedDevicesReport }
 	.EXAMPLE
@@ -1795,7 +1795,7 @@ function Show-CompliancePoliciesReport {
 	.SYNOPSIS
 	    Lists policies by platform and ranks them by distinct non-compliant devices.
 	.DESCRIPTION
-	    Lists policies by platform and ranks them by distinct non-compliant devices. Checks Graph access before queries, fetches current data with the shared spinner, and offers R to reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Lists policies by platform and ranks them by distinct non-compliant devices. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-CompliancePoliciesReport }
 	.EXAMPLE
@@ -1896,7 +1896,7 @@ function Show-WindowsBatteryReport {
 	.SYNOPSIS
 	    Compares Windows Endpoint Analytics battery-health scores with a user threshold.
 	.DESCRIPTION
-	    Compares Windows Endpoint Analytics battery-health scores with a user threshold. Checks Graph access before queries, fetches current data with the shared spinner, and offers R to reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Compares Windows Endpoint Analytics battery-health scores with a user threshold. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-WindowsBatteryReport }
 	.EXAMPLE
@@ -1998,7 +1998,7 @@ function Show-WindowsPrimaryUserReport {
 	.SYNOPSIS
 	    Counts Windows devices with and without a populated primary-user identity.
 	.DESCRIPTION
-	    Counts Windows devices with and without a populated primary-user identity. Checks Graph access before queries, fetches current data with the shared spinner, and offers R to reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Counts Windows devices with and without a populated primary-user identity. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-WindowsPrimaryUserReport }
 	.EXAMPLE
@@ -2090,7 +2090,7 @@ function Show-IntuneServiceHealthReport {
 	.EXAMPLE
 	    Get-Help Show-IntuneServiceHealthReport -Full
 	.NOTES
-	    Requires ServiceHealth.Read.All and an authorized service-health role. R reloads; ENTER/ESC returns to Main Menu.
+	    Requires ServiceHealth.Read.All and an authorized service-health role. A numbered action reloads; ENTER/ESC returns to Main Menu.
 	.LINK
 	    https://learn.microsoft.com/graph/api/serviceannouncement-list-healthoverviews
 	#>

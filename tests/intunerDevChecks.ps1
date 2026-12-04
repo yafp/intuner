@@ -166,7 +166,7 @@ foreach ($function in $functions) {
 	}
 }
 
-foreach ($irHelperName in @('Get-IntunerGraphRetryDelay', 'ConvertTo-IntunerWrappedLines')) {
+foreach ($irHelperName in @('Get-IntunerGraphRetryDelay', 'ConvertTo-IntunerWrappedLines', 'Get-IntunerNumberedActions', 'Resolve-IntunerActionKey')) {
 	$irHelper = $functions | Where-Object Name -eq $irHelperName | Select-Object -First 1
 	Set-Item -LiteralPath ('Function:\' + $irHelperName) -Value ($irHelper.Body.GetScriptBlock())
 }

@@ -329,7 +329,7 @@ try {
 		function Write-IntunerBold { param($Text, $ForegroundColor, [switch]$NoNewline) $irState.Colors.Add(@{ Text = [string]$Text; Color = [string]$ForegroundColor }) }
 		Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'Config [x] [X]'; Id = 'one' }) -Property @('Name', 'Id') -SearchTerm '[x]'
 		if (@($irState.Colors | Where-Object { $_.Color -eq 'Green' -and $_.Text -imatch '^\[x\]$' }).Count -ne 2) { throw 'Literal repeated result highlighting failed.' }
-		function Write-IntunerTable { param($Rows, $Property, $SearchTerm, [switch]$ColorAppState) $irState.Rows = $Rows; $irState.TableProperty = @($Property); $irState.SearchTerm = $SearchTerm; if ('Number' -in $Property) { $irState.Choices = $Rows } }
+		function Write-IntunerTable { param($Rows, $Property, $SearchTerm, [switch]$ColorAppState, [switch]$ColorResult) $irState.Rows = $Rows; $irState.TableProperty = @($Property); $irState.ColorResult = $ColorResult; $irState.SearchTerm = $SearchTerm; if ('Number' -in $Property) { $irState.Choices = $Rows } }
 		function Find-IntunerLookupMatches { param($Collection, $SearchTerm, $Select) return @([pscustomobject]@{ id = 'b'; deviceName = 'ASC-DE32'; serialNumber = 'B'; complianceState = 'noncompliant' }, [pscustomobject]@{ id = 'a'; deviceName = 'ASC-DE31'; serialNumber = 'A'; complianceState = 'compliant' }) }
 		function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) $irState.Events.Add($Uri); return @{} }
 		function Get-GraphCollection {
@@ -387,7 +387,11 @@ try {
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) if ($Prompt -like 'Press ENTER for another device*') { $irState.ActionSnapshots.Add(($script:irUiActions.Key -join ',')) }; return $irState.Answers.Dequeue() }
 		$irState.Answers.Enqueue('1'); $irState.Answers.Enqueue('C'); $irState.Answers.Enqueue('ESC')
 		[void](Invoke-DeviceLookup -DeviceName 'SC-DE3')
-		if ($irState.ActionSnapshots.Count -ne 2 -or @($irState.ActionSnapshots | Where-Object { $_ -ne 'S,C,P,A,T' }).Count) { throw 'Device sidebar actions must survive detail-view redraws.' }
+		if ($irState.ActionSnapshots.Count -ne 2 -or @($irState.ActionSnapshots | Where-Object { $_ -ne 'S,C,P,A,T,L' }).Count) { throw 'Device sidebar actions must survive detail-view redraws.' }
+		function Get-IntunerDeviceTimeline { param($Device) $irState.Events.Add(('timeline:{0}' -f $Device.id)); return [pscustomobject]@{ Rows = @([pscustomobject]@{ Date = '2026-12-04'; Result = 'success'; Event = 'Sync'; Source = 'Device' }); Warnings = @() } }
+		$irState.Events.Clear(); $irState.Answers.Enqueue('1'); $irState.Answers.Enqueue('L'); $irState.Answers.Enqueue('ESC')
+		[void](Invoke-DeviceLookup -DeviceName 'SC-DE3')
+		if ('timeline:a' -notin $irState.Events -or -not $irState.ColorResult -or ($irState.TableProperty -join ',') -ne 'Date,Result,Event,Source') { throw 'Timeline must load on demand for the selected device and render colored results.' }
 		$script:irUiActive = $false
 		function Show-IntunerHeader { param($View) }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $irState.Prompts.Add([string]$Prompt); return $irState.Answers.Dequeue() }

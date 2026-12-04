@@ -232,12 +232,82 @@ function Add-IntunerDeviceAppStates {
 	$assignmentData.Warnings = @($warnings.ToArray())
 }
 
+function Get-IntunerDeviceTimeline {
+	<#
+	.SYNOPSIS
+	    Retrieves timestamped activity for one managed device.
+	.DESCRIPTION
+	    Combines the latest reported sync and remote-action states with matching Intune audit events from the last 30 days.
+	.PARAMETER device
+	    Selected managed device, including its managed and Entra device IDs.
+	.EXAMPLE
+	    Get-IntunerDeviceTimeline -Device $device
+	.EXAMPLE
+	    Get-Help Get-IntunerDeviceTimeline -Full
+	.NOTES
+	    Audit matching uses exact resource IDs; retention, RBAC and missing timestamps limit coverage.
+	.LINK
+	    https://learn.microsoft.com/graph/api/intune-auditing-auditevent-list
+	#>
+	param([Parameter(Mandatory)][object]$device)
+	if ([string]::IsNullOrWhiteSpace([string]$device.id)) { throw 'The selected device has no managed-device ID.' }
+	$since = [datetimeoffset]::UtcNow.AddDays(-30)
+	$now = [datetimeoffset]::UtcNow
+	$candidates = [System.Collections.Generic.List[object]]::new()
+	$warnings = [System.Collections.Generic.List[string]]::new()
+	if (Test-GraphAccess -RequiredScopes $script:deviceLookupScopes -NoWaitOnMissingScopes) {
+		try {
+			$uri = Resolve-IntunerGraphUri -Uri ('https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/{0}?$select=lastSyncDateTime,deviceActionResults' -f [uri]::EscapeDataString([string]$device.id)) -AllowGlobalTemplate
+			$details = Invoke-MgGraphRequest -Method GET -Uri $uri -ErrorAction Stop
+			if ($null -eq $details) { throw 'Graph returned no managed-device details.' }
+			foreach ($property in @('lastSyncDateTime', 'deviceActionResults')) {
+				$present = if ($details -is [System.Collections.IDictionary]) { $details.Contains($property) } else { $null -ne $details.PSObject.Properties[$property] }
+				if (-not $present) { $warnings.Add(('Device activity is incomplete: Graph did not return {0}.' -f $property)) }
+			}
+			$candidates.Add([pscustomobject]@{ Time = $details.lastSyncDateTime; Result = 'success'; Event = 'Last reported device sync'; Source = 'Device' })
+			foreach ($action in @($details.deviceActionResults | Where-Object { $null -ne $_ })) {
+				$state = [string]$action.actionState
+				$result = if ($state -eq 'done') { 'success' } elseif ($state -in @('failed', 'canceled')) { 'failed' } else { 'unknown' }
+				$time = if ($action.lastUpdatedDateTime) { $action.lastUpdatedDateTime } else { $action.startDateTime }
+				$candidates.Add([pscustomobject]@{ Time = $time; Result = $result; Event = ('Device action {0}: {1}' -f $action.actionName, $state); Source = 'Device' })
+			}
+		}
+		catch { $warnings.Add(('Device activity unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_))) }
+	}
+	else { $warnings.Add('Device activity unavailable: missing Graph access.') }
+	if (Test-GraphAccess -RequiredScopes $script:auditHistoryScopes -NoWaitOnMissingScopes) {
+		try {
+			$filter = [uri]::EscapeDataString('activityDateTime ge ' + $since.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))
+			$ids = @($device.id, $device.azureADDeviceId | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+			$auditCandidates = [System.Collections.Generic.List[object]]::new()
+			Get-GraphCollection -Uri ('https://graph.microsoft.com/v1.0/deviceManagement/auditEvents?$filter={0}' -f $filter) -OnPage {
+				param($events)
+				foreach ($event in $events) {
+					if (-not @($event.resources | Where-Object { [string]$_.resourceId -in $ids }).Count) { continue }
+					$result = if ([string]$event.activityResult -ieq 'success') { 'success' } elseif ([string]$event.activityResult -match '(?i)fail|error|denied|blocked|cancel') { 'failed' } else { 'unknown' }
+					$label = if ($event.activity) { [string]$event.activity } elseif ($event.displayName) { [string]$event.displayName } else { 'Intune audit event' }
+					$auditCandidates.Add([pscustomobject]@{ Time = $event.activityDateTime; Result = $result; Event = $label; Source = 'Intune audit' })
+				}
+			}
+			foreach ($candidate in $auditCandidates) { $candidates.Add($candidate) }
+		}
+		catch { $warnings.Add(('Intune audit activity unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_))) }
+	}
+	else { $warnings.Add('Intune audit activity unavailable: missing Graph access.') }
+	$rows = foreach ($candidate in $candidates) {
+		$time = [datetimeoffset]::MinValue
+		if (-not [datetimeoffset]::TryParse([string]$candidate.Time, [ref]$time) -or $time -lt $since -or $time -gt $now) { continue }
+		[pscustomobject]@{ Timestamp = $time; Date = $time.ToLocalTime().ToString('yyyy-MM-dd HH:mm'); Result = $candidate.Result; Event = $candidate.Event; Source = $candidate.Source }
+	}
+	[pscustomobject]@{ Rows = @($rows | Sort-Object Timestamp -Descending); Warnings = $warnings.ToArray() }
+}
+
 function Invoke-DeviceLookup {
 	<#
 	.SYNOPSIS
 	    Loads a managed device and its basic details, then fetches selected related data on demand.
 	.DESCRIPTION
-	    Requires explicit selection when multiple managed devices match. Initially shows only the device details; C, P, A, and T load one related-data table at a time. S requests a sync.
+	    Requires explicit selection when multiple managed devices match. Initially shows only device details; sidebar actions load related data on demand or request a sync.
 	.PARAMETER deviceName
 	    Case-insensitive hostname substring or * wildcard used to find managed devices.
 	.EXAMPLE
@@ -311,7 +381,7 @@ function Invoke-DeviceLookup {
 			$policyCacheIdentity = $script:irGraphCacheIdentity
 			while ($true) {
 				if ($script:irUiActive) {
-					foreach ($irAction in @(@('S', 'Sync'), @('C', 'Compliance policies'), @('P', 'Configuration policies'), @('A', 'Apps'), @('T', 'Scripts'))) {
+					foreach ($irAction in @(@('S', 'Sync'), @('C', 'Compliance policies'), @('P', 'Configuration policies'), @('A', 'Apps'), @('T', 'Scripts'), @('L', 'Timeline'))) {
 						if (-not @($script:irUiActions | Where-Object { $_.Key -eq $irAction[0] }).Count) { $script:irUiActions.Add([pscustomobject]@{ Key = $irAction[0]; Text = $irAction[1] }) }
 					}
 				}
@@ -321,11 +391,22 @@ function Invoke-DeviceLookup {
 					continue
 				}
 				if ($actionChoice -in @('', 'ESC')) { return $actionChoice }
-				if ($actionChoice -notin @('C', 'P', 'A', 'T')) { continue }
+				if ($actionChoice -notin @('C', 'P', 'A', 'T', 'L')) { continue }
 
 				Show-IntunerHeader -View ('Device Lookup -> {0}' -f $device.deviceName)
 				Write-IntunerDeviceDetails -Device $device -HardwareDetails $hardwareDetails
 				foreach ($warning in ($detailWarnings | Select-Object -Unique)) { Write-Host $warning -ForegroundColor Yellow }
+
+				if ($actionChoice -eq 'L') {
+					$timeline = Invoke-WithSpinner -Action { Get-IntunerDeviceTimeline -Device $device }
+					Write-IntunerBold -Text 'Device timeline - last 30 days' -ForegroundColor Cyan
+					if ($timeline.Rows.Count) { Write-IntunerTable -Rows $timeline.Rows -Property @('Date', 'Result', 'Event', 'Source') -ColorResult }
+					elseif ($timeline.Warnings.Count) { Write-Host 'Timeline activity is unavailable or incomplete; see warnings.' -ForegroundColor Yellow }
+					else { Write-Host 'No timestamped activity was reported in this period.' -ForegroundColor Yellow }
+					Write-Host 'Sync is the latest reported snapshot; audit coverage depends on retention, RBAC and matching device IDs. Compliance, app-install and Defender history are not included.' -ForegroundColor Yellow
+					Write-IntunerReportWarnings -Warnings $timeline.Warnings
+					continue
+				}
 
 				if ($actionChoice -in @('C', 'P')) {
 					$isCompliance = $actionChoice -eq 'C'

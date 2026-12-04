@@ -5,7 +5,7 @@
 - Users can establish a Microsoft Graph connection before launching Intuner, but do not have to.
 - With no active connection, startup offers an explicit Y/N sign-in prompt; it does not sign in without user approval.
 - Startup refreshes delegated sessions using already-consented `.default` permissions and retains existing app-only sessions.
-- About Intuner shows scopes present in the current session. Its **M** action opens a separate missing-scope request, and **R** reconnects after approval.
+- About Intuner shows scopes present in the current session. Its numbered actions open a separate missing-scope request or reconnect after approval.
 - Individual feature operations must not silently request additional permissions.
 - Before every Microsoft Graph operation:
   - Verify that an active connection exists.

@@ -1,4 +1,21 @@
-﻿try {
+try {
+	$irNumbered = @(Get-IntunerNumberedActions -Actions @(
+		[pscustomobject]@{ Key = '1'; Text = 'Existing' }
+		[pscustomobject]@{ Key = 'L'; Text = 'Timeline' }
+		[pscustomobject]@{ Key = '4'; Text = 'Existing four' }
+		[pscustomobject]@{ Key = 'R'; Text = 'Reload' }
+	))
+	if (($irNumbered.Key -join ',') -ne '1,2,4,3' -or
+		(Resolve-IntunerActionKey -Key '2' -Actions $irNumbered) -ne 'L' -or
+		(Resolve-IntunerActionKey -Key '4' -Actions $irNumbered) -ne '4' -or
+		$null -ne (Resolve-IntunerActionKey -Key 'L' -Actions $irNumbered) -or
+		(Resolve-IntunerActionKey -Key 'Z' -Actions $irNumbered) -ne 'Z') {
+		throw 'Numeric action keys must preserve existing digits, route to their handlers and reject replaced letter shortcuts.'
+	}
+}
+catch { $failures.Add(('Numbered actions core regression: {0}' -f $_.Exception.Message)) }
+
+try {
 	$moduleInfo = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
 	if ($moduleInfo.ExportedCommands.Count -ne 1 -or -not $moduleInfo.ExportedCommands.ContainsKey('Start-Intuner')) {
 		throw 'The root module must export only Start-Intuner.'
@@ -271,12 +288,12 @@ try {
 				if (@($script:irUiPromptSegments | Where-Object { $_.Color -ne 'White' -or $_.Bold }).Count) { throw 'Ordinary prompt words such as Enter and a must stay white.' }
 			}
 			foreach ($irCase in @(
-				@{ Prompt = 'Press S for a new search, R to reload, or ENTER or ESC to return: '; Keys = @('S', 'R'); Expected = 'Press ENTER or ESC to return: ' }
-				@{ Prompt = 'Press L to list unlinked, R to reload, or ENTER or ESC to return, C to export CSV: '; Keys = @('L', 'R', 'C'); Expected = 'Press ENTER or ESC to return: ' }
-				@{ Prompt = 'Press ENTER or ESC to return to Main Menu, M to request missing scopes, R to reconnect after approval: '; Keys = @('M', 'R'); Expected = 'Press ENTER or ESC to return to Main Menu: ' }
-				@{ Prompt = 'Press C to export CSV, or ENTER or ESC to return: '; Keys = @('C'); Expected = 'Press ENTER or ESC to return: ' }
-				@{ Prompt = 'Press R to reload: '; Keys = @('1', '2', '3', '4', 'R'); Expected = '' }
-				@{ Prompt = 'Press L to list devices without user, R to reload: '; Keys = @('L'); Expected = 'Press R to reload: ' }
+				@{ Prompt = 'Press S for a new search, R to reload, or ENTER or ESC to return: '; Keys = @('1', '2'); Expected = 'Press ENTER or ESC to return: ' }
+				@{ Prompt = 'Press L to list unlinked, R to reload, or ENTER or ESC to return, C to export CSV: '; Keys = @('1', '2', '3'); Expected = 'Press ENTER or ESC to return: ' }
+				@{ Prompt = 'Press ENTER or ESC to return to Main Menu, M to request missing scopes, R to reconnect after approval: '; Keys = @('1', '2'); Expected = 'Press ENTER or ESC to return to Main Menu: ' }
+				@{ Prompt = 'Press C to export CSV, or ENTER or ESC to return: '; Keys = @('1'); Expected = 'Press ENTER or ESC to return: ' }
+				@{ Prompt = 'Press R to reload: '; Keys = @('1'); Expected = '' }
+				@{ Prompt = 'Press L to list devices without user, R to reload: '; Keys = @('1'); Expected = 'Press 2 to reload: ' }
 			)) {
 				Show-IntunerHeader -View 'Test detail'
 				Write-IntunerPrompt -Prompt $irCase.Prompt
@@ -310,7 +327,7 @@ try {
 				[void]$irCapture.GetStringBuilder().Clear()
 				Write-IntunerScreen
 				$irMinimalFrame = $irCapture.ToString()
-				foreach ($irKey in @('S', 'C', 'P', 'A', 'T')) {
+				foreach ($irKey in @('1', '2', '3', '4', '5')) {
 					if (-not $irMinimalFrame.Contains(("[1;95m[{0}]" -f $irKey))) { throw 'Minimal layout must expose all device actions.' }
 				}
 				if ($irMinimalFrame -match 'ACTIONS') { throw 'Minimal layout must not draw a Sidebar.' }

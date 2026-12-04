@@ -1,4 +1,56 @@
 ﻿
+$previousDeviceTimelineScopes = $script:deviceLookupScopes
+$previousAuditTimelineScopes = $script:auditHistoryScopes
+try {
+	& {
+		$definition = $functions | Where-Object Name -eq 'Get-IntunerDeviceTimeline' | Select-Object -First 1
+		Set-Item -LiteralPath ('Function:\' + $definition.Name) -Value ($definition.Body.GetScriptBlock())
+		$script:deviceLookupScopes = @('device-read')
+		$script:auditHistoryScopes = @('audit-read')
+		$probe = @{ DenyAudit = $false; FailAudit = $false; FailDevice = $false; AuditCalls = 0; DeviceCalls = 0 }
+		function Test-GraphAccess { param($RequiredScopes, [switch]$NoWaitOnMissingScopes) return -not ($probe.DenyAudit -and 'audit-read' -in $RequiredScopes) }
+		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) return $Uri }
+		function Get-GraphErrorDetail { param($ErrorRecord) return $ErrorRecord.Exception.Message }
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $ErrorAction)
+			$probe.DeviceCalls++
+			if ($probe.FailDevice) { throw 'HTTP 503' }
+			return @{ lastSyncDateTime = [datetimeoffset]::UtcNow.AddHours(-2).ToString('o'); deviceActionResults = @(
+				@{ actionName = 'reboot'; actionState = 'failed'; lastUpdatedDateTime = [datetimeoffset]::UtcNow.AddHours(-1).ToString('o') },
+				@{ actionName = 'old'; actionState = 'done'; lastUpdatedDateTime = [datetimeoffset]::UtcNow.AddDays(-31).ToString('o') }
+			) }
+		}
+		function Get-GraphCollection {
+			param($Uri, $OnPage)
+			$probe.AuditCalls++
+			if ($Uri -notmatch 'auditEvents\?\$filter=') { throw 'Expected a bounded audit query.' }
+			& $OnPage @(
+				@{ activityDateTime = [datetimeoffset]::UtcNow.AddMinutes(-10).ToString('o'); activity = 'Matched audit'; activityResult = 'success'; resources = @(@{ resourceId = 'device-id' }) },
+				@{ activityDateTime = [datetimeoffset]::UtcNow.AddMinutes(-5).ToString('o'); activity = 'Other device'; activityResult = 'success'; resources = @(@{ resourceId = 'other-id' }) },
+				@{ activityDateTime = 'invalid'; activity = 'Bad date'; resources = @(@{ resourceId = 'device-id' }) }
+			)
+			if ($probe.FailAudit) { throw 'HTTP 403' }
+		}
+		$device = @{ id = 'device-id'; azureADDeviceId = 'entra-id' }
+		$result = Get-IntunerDeviceTimeline -Device $device
+		if (($result.Rows.Event -join ',') -ne 'Matched audit,Device action reboot: failed,Last reported device sync' -or ($result.Rows.Result -join ',') -ne 'success,failed,success' -or $result.Warnings.Count -ne 0 -or $probe.AuditCalls -ne 1 -or $probe.DeviceCalls -ne 1) { throw 'Timeline must filter device IDs and dates, sort newest first and preserve source states.' }
+		$probe.DenyAudit = $true
+		$result = Get-IntunerDeviceTimeline -Device $device
+		if ($result.Rows.Count -ne 2 -or $result.Warnings.Count -ne 1 -or $probe.AuditCalls -ne 1) { throw 'Missing audit permission must retain device activity and skip the audit request with a warning.' }
+		$probe.DenyAudit = $false; $probe.FailAudit = $true
+		$result = Get-IntunerDeviceTimeline -Device $device
+		if ($result.Rows.Count -ne 2 -or ($result.Warnings -join ' ') -notmatch 'HTTP 403') { throw 'Audit failures must be surfaced without losing device activity.' }
+		$probe.FailAudit = $false; $probe.FailDevice = $true
+		$result = Get-IntunerDeviceTimeline -Device $device
+		if ($result.Rows.Count -ne 1 -or $result.Rows[0].Source -ne 'Intune audit' -or ($result.Warnings -join ' ') -notmatch 'HTTP 503') { throw 'Device request failures must be surfaced without losing audit activity.' }
+	}
+}
+catch { $failures.Add(('Device timeline core regression: {0}' -f $_.Exception.Message)) }
+finally {
+	$script:deviceLookupScopes = $previousDeviceTimelineScopes
+	$script:auditHistoryScopes = $previousAuditTimelineScopes
+}
+
 try {
 	$pastDate = [datetimeoffset]::UtcNow.AddMinutes(-1).ToString('r')
 	if ((Get-IntunerGraphRetryDelay -Attempt 0) -ne 5 -or
@@ -225,7 +277,7 @@ try {
 		$irAcknowledgements.Clear()
 		if (Test-GraphAccess -RequiredScopes @('User.Read.All', 'Device.Read.All', 'Group.Read.All')) { throw 'Missing permissions must block access.' }
 		$irText = $irAccessMessages -join ' '
-		if ($irText -notmatch 'Device\.Read\.All' -or $irText -notmatch 'Group\.Read\.All' -or $irText -match 'User\.Read\.All' -or $irText -notmatch 'About Intuner' -or $irText -notmatch 'all missing listed' -or $irText -notmatch 'R to reconnect' -or $irAcknowledgements.Count -ne 1) { throw 'Delegated missing-scope feedback must identify only missing scopes and explain the explicit About workflow.' }
+		if ($irText -notmatch 'Device\.Read\.All' -or $irText -notmatch 'Group\.Read\.All' -or $irText -match 'User\.Read\.All' -or $irText -notmatch 'About Intuner' -or $irText -notmatch 'all missing listed' -or $irText -notmatch 'reconnect action' -or $irAcknowledgements.Count -ne 1) { throw 'Delegated missing-scope feedback must identify only missing scopes and explain the explicit About workflow.' }
 		$irProbe.Context.AuthType = 'AppOnly'
 		$irAccessMessages.Clear()
 		if (Test-GraphAccess -RequiredScopes @('Device.Read.All')) { throw 'Missing application permissions must block access.' }

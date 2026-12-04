@@ -86,7 +86,7 @@ function Show-IntunerAuditHistory {
 	.SYNOPSIS
 	    Displays one Audit & Change History query.
 	.DESCRIPTION
-	    Checks Intune audit read permissions, limits the request by UTC time, follows all pages, and filters the selected activity type locally. R retains query parameters; ENTER/ESC returns to the audit menu. Remote-action filters reset on reload.
+	    Checks Intune audit read permissions, limits the request by UTC time, follows all pages, and filters the selected activity type locally. Reload retains query parameters; ENTER/ESC returns to the audit menu. Remote-action filters reset on reload.
 	.PARAMETER mode
 	    Menu choice from Get-IntunerAuditViews.
 	.EXAMPLE

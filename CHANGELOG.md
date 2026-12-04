@@ -12,6 +12,7 @@
   - [#18](https://github.com/yafp/intuner/issues/18) - Improving menu for Global Search
 
 - **Device Lookup:** Minor improvements to the following actions
+  - [#32](https://github.com/yafp/intuner/issues/32) - Adding new action: Timeline
   - Show 'Compliance policies' 		-> removing duplicates
   - Show 'Configuration policies'	-> Adding supprt for throttling (KNOWN ISSUE - still persists)
 	Configuration policies unavailable: Microsoft Graph is throttling requests (HTTP 429). Try again later; automatic retries may already have been attempted. 
@@ -44,7 +45,7 @@
   - Review text now appears only for findings. Incomplete or contradictory app-assignment responses are no longer treated as proof an app is unassigned.
 
 - **General/Misc:**
-  
+  - [#36](https://github.com/yafp/intuner/issues/36) - Migrated sidebar actions to numeric shortcuts
   - Improved responsive UI
   - Sessions - Implemented session-aware cache clearing
   - Staged Device Lookup permissions, app-only assignment permission checks, and bounded Global Search retries.

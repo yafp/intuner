@@ -363,7 +363,7 @@ function Show-IntunerGlobalSearch {
 	.SYNOPSIS
 	    Runs the main-menu Global-search workflow.
 	.DESCRIPTION
-	    Accepts immediate category shortcuts, 0 for ALL or M for comma-separated numbers, then a query of words and quoted phrases. Checks only selected read scopes, uses the shared spinner, and ranks matches within each category. R retains the scope and term; S starts a new search with fresh inputs. N remains supported.
+	    Accepts immediate category shortcuts, 0 for ALL or M for comma-separated numbers, then a query of words and quoted phrases. Checks only selected read scopes, uses the shared spinner, and ranks matches within each category. Numbered actions reload with the same scope and term or start a new search. N remains supported.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-IntunerGlobalSearch }
 	.EXAMPLE

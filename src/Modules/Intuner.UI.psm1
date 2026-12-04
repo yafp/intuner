@@ -87,7 +87,7 @@ function Get-IntunerDisplayedPrompt {
 
 	$text = ($segments | ForEach-Object { [string]$_.Text }) -join ''
 	if ($visibleKeys.Count -eq 0 -or $text -notmatch '^Press ') { return $segments }
-	$display = [regex]::Replace($text, '(?i)\b(?<key>[A-Z])\s+(?:to|for)\s+[^,;:.]+', {
+	$display = [regex]::Replace($text, '(?i)\b(?<key>[A-Z0-9])\s+(?:to|for)\s+[^,;:.]+', {
 		param($match)
 		if ($match.Groups['key'].Value.ToUpperInvariant() -in $visibleKeys) { return '' }
 		return $match.Value
@@ -106,6 +106,65 @@ function Get-IntunerDisplayedPrompt {
 	}
 	if ($offset -lt $display.Length) { $result.Add([pscustomobject]@{ Text = $display.Substring($offset); Color = 'White'; Bold = $false; Background = '' }) }
 	return $result.ToArray()
+}
+
+function Get-IntunerNumberedActions {
+	<#
+	.SYNOPSIS
+		Assigns numeric shortcuts to contextual actions.
+	.DESCRIPTION
+		Preserves existing numeric keys and assigns unused digits to other actions in display order.
+	.PARAMETER actions
+		Current contextual actions.
+	.EXAMPLE
+		Get-IntunerNumberedActions -Actions @([pscustomobject]@{ Key = 'R'; Text = 'Reload' })
+	.EXAMPLE
+		Get-Help Get-IntunerNumberedActions -Full
+	.NOTES
+		OriginalKey identifies the action for its existing handler.
+	.LINK
+		https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_functions
+	#>
+	param([AllowEmptyCollection()][object[]]$actions)
+	$digits = @('1', '2', '3', '4', '5', '6', '7', '8', '9', '0')
+	$used = @($actions | Where-Object { [string]$_.Key -match '^[0-9]$' } | ForEach-Object { [string]$_.Key })
+	foreach ($action in $actions) {
+		$original = [string]$action.Key
+		if ($original -match '^[0-9]$') { $number = $original }
+		else {
+			$number = @($digits | Where-Object { $_ -notin $used } | Select-Object -First 1)
+			if ($number.Count -eq 0) { throw 'Too many contextual actions for numeric shortcuts.' }
+			$number = [string]$number[0]
+			$used += $number
+		}
+		[pscustomobject]@{ Key = $number; OriginalKey = $original; Text = $action.Text }
+	}
+}
+
+function Resolve-IntunerActionKey {
+	<#
+	.SYNOPSIS
+		Resolves a displayed numeric action to its internal key.
+	.DESCRIPTION
+		Rejects the former letter shortcut when a numbered action replaces it.
+	.PARAMETER key
+		Single key entered by the user.
+	.PARAMETER actions
+		Numbered actions from Get-IntunerNumberedActions.
+	.EXAMPLE
+		Resolve-IntunerActionKey -Key '1' -Actions $actions
+	.EXAMPLE
+		Get-Help Resolve-IntunerActionKey -Full
+	.NOTES
+		Unrelated input is returned unchanged for the current view to handle.
+	.LINK
+		https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_functions
+	#>
+	param([Parameter(Mandatory)][string]$key, [AllowEmptyCollection()][object[]]$actions)
+	$mapped = @($actions | Where-Object { $_.Key -eq $key } | Select-Object -First 1)
+	if ($mapped.Count) { return [string]$mapped[0].OriginalKey }
+	if (@($actions | Where-Object { $_.OriginalKey -eq $key -and $_.Key -ne $key }).Count) { return }
+	return $key
 }
 
 function Get-IntunerActionRows {
@@ -333,7 +392,7 @@ function Write-IntunerScreen {
 	$sidebarX = 1 + $layout.ContentWidth
 	$irMainMenu = $script:irUiView -eq 'Main Menu'
 	$irEmptySidebar = $script:irUiView -in @('Main Menu', 'Global Search', 'Device Lookup', 'Device Lookup (only Intune-managed devices)', 'User Lookup', 'Reports -> Report Categories', 'Audit & Change History', 'Hygiene Scanner')
-	$irSidebarActions = if ($irEmptySidebar) { @() } else { @($script:irUiActions.ToArray() | Where-Object { $_.Key -notin @('ENTER', 'ESC') }) }
+	$irSidebarActions = if ($irEmptySidebar) { @() } else { @(Get-IntunerNumberedActions -Actions @($script:irUiActions.ToArray() | Where-Object { $_.Key -notin @('ENTER', 'ESC') })) }
 	$irVisibleActionKeys = [System.Collections.Generic.List[string]]::new()
 	if ($layout.HasSidebar) {
 		for ($row = 5; $row -lt ($height - 3); $row++) { & $drawAt $row $sidebarX '|' 'DarkGray' }
