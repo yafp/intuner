@@ -1,8 +1,6 @@
 <div align="center">
 
-<img src=".github/logo/intuner_logo.png" width="112" alt="Intuner logo"/>
-
-![Intuner Logo](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/logo/intuner_logo.png)
+<img src=".github/logo/intuner_logo.png" width="256" alt="Intuner logo"/>
 
 # INTUNER
 
