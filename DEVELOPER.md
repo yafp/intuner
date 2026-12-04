@@ -11,9 +11,11 @@ The PowerShell manifest requires a numeric version, so store that example as `0.
 
 
 ## REQUIREMENTS AND STARTUP
-- Windows with PowerShell 5.1 or newer.
+- Windows PowerShell 5.1 or PowerShell 7.6 are the current compatibility targets.
 - The `Microsoft.Graph.Authentication` module, an Intune tenant, and permission to access the selected feature's data.
 - An interactive terminal supporting ANSI output. The responsive UI requires at least 56 columns and 12 rows.
+
+On 2026-12-04, offline core checks passed on Windows PowerShell 5.1.26100.9711 and PowerShell 7.6.10. `Microsoft.Graph.Authentication` 2.25.0 and 2.41.2, respectively, were imported and their required commands resolved. This does not verify Graph authentication, permissions, API behavior, or other runtime/module versions against a live tenant. The manifest's 5.1 minimum is not a guarantee that every newer version has been tested.
 
 Run from the project directory:
 
@@ -42,6 +44,8 @@ The optional extended suite uses `.\tests\intunerDevChecks.ps1 -FullTestSuite`.
 Follow the contributor confirmation rules before running it.
  Offline checks do not verify live tenant access, Microsoft Graph service availability, or end-to-end interactive behavior.
 
+The **Offline PowerShell checks** GitHub Actions workflow is manually dispatched. Choose `core` or `full`; it runs the Windows runner's preinstalled Windows PowerShell 5.1 and PowerShell 7.6 and prints their exact versions. It fails explicitly if the runner does not provide those versions rather than testing a different version silently. These checks use mocks and do not install or exercise Microsoft Graph Authentication.
+
 To compare Global Search's default Graph page size with `$top=100`, connect to Graph with all Global Search read scopes, then explicitly run:
 
 ```powershell
@@ -69,3 +73,25 @@ To compare page sizes for user inventory and seven days of Intune audit events, 
 ```
 
 The benchmark runs the offline checks first and reports aggregate counts, timings and errors only. It reads both collections twice, may cause throttling, and does not change production page sizes.
+
+## RELEASE TERMINAL SMOKE TEST
+
+Before a release, record the application, Windows, terminal, PowerShell and Graph Authentication versions and test results. Use an authorized test tenant and accounts with only the permissions needed; do not capture tenant data in screenshots or logs. Repeat for each targeted PowerShell host. This checklist is manual and is not covered by the offline suite.
+
+- Start with and without a Graph connection; verify sign-in requires consent, and missing scopes block the selected operation with a clear message.
+- Check the main menu and a report at full (110+ columns), compact (78-109), and minimal (56-77) widths. Confirm borders, breadcrumbs, actions and readable content; sidebar shortcuts still work when hidden.
+- Shrink below 56 columns or 12 rows, then restore the window. Verify the size warning and automatic recovery without losing the view.
+- On a multi-page result, use PgUp/PgDn and resize while on a later page. Confirm the logical position and loaded data remain intact. Resize while entering a search and confirm input is retained.
+- Run a read-only search and report, including reload and CSV export where offered. Confirm return navigation restores the report and export contains the expected rows, not just the visible page.
+- If safe to simulate, verify a denied or failed Graph request produces an error or incomplete-coverage warning rather than a clean result. Do not trigger device sync as part of this read-only smoke test.
+- Exit and verify the disconnect prompt and terminal restoration.
+
+## MODULE OWNERSHIP
+
+The root [Intuner.psm1](src/Intuner.psm1) loads feature files into one module scope; most `Modules\*.psm1` files are therefore not isolated modules. Shared script variables and function names form an internal contract across these files.
+
+- `Intuner.UI` owns the frame, layout, rendering and output buffering; `Intuner.Core` owns shared input, session, Graph collection and general helpers.
+- `Intuner.Search` owns search, batch collection and assignment lookup; report, lookup, audit and hygiene files own their respective workflows and use the shared helpers.
+- `Intuner.AppUpdateData` is separately imported and owns mapping validation and version comparison; `Intuner.AppUpdates` owns its report.
+
+Keep Graph access and permission checks with their existing owners, and preserve view state when changing UI code. Extract small private helpers only when they have a clear responsibility; do not split the shared scope into separate modules without tracing its dependencies and testing affected workflows.

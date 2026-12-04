@@ -4,6 +4,11 @@ try {
 		foreach ($irName in @('Get-IntunerSearchCategories', 'Get-IntunerHygieneChecks', 'Get-IntunerSearchRank', 'ConvertFrom-IntunerSearchQuery', 'Write-IntunerReportWarnings', 'Read-IntunerMenuSelection', 'Read-IntunerPlatformSelection')) {
 			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
+		$irReadme = Get-Content -LiteralPath (Join-Path $irProjectPath 'README.md') -Raw
+		$irCountClaims = [regex]::Matches($irReadme, '(?i)Hygiene Scanner offers\s+(\d+)\s+review-only checks\b')
+		if ($irCountClaims.Count -ne 1 -or [int]$irCountClaims[0].Groups[1].Value -ne @(Get-IntunerHygieneChecks).Count) {
+			throw 'README Hygiene Scanner count must match the defined checks.'
+		}
 		if (@(Get-IntunerHygieneChecks | Where-Object { 'Available Catalog Settings' -in $_.Categories }).Count) { throw 'Catalog definitions must not enter hygiene scans.' }
 		$irTerms = @(ConvertFrom-IntunerSearchQuery 'alpha beta')
 		$irTitle = Get-IntunerSearchRank -Name 'Alpha control' -SearchableText 'Alpha control beta' -QueryTerms $irTerms -AllowPartialMatches

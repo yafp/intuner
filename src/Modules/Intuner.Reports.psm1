@@ -2160,7 +2160,7 @@ function Get-IntunerReportRows {
 	.SYNOPSIS
 	    Reads structured Intune reporting data without export files.
 	.DESCRIPTION
-	    Parses JSON, UTF-8 streams, and base64-wrapped report responses using their Schema and Values arrays. Follows skip/top pagination and retains a returned session ID. Missing or changing schemas, repeated pages, and incomplete responses are errors, not empty reports.
+	    Parses JSON, UTF-8 streams, and base64-wrapped report responses using their Schema and Values arrays. Follows skip/top pagination and retains a returned session ID. Missing or changing schemas, changing totals, repeated pages, and incomplete responses are errors, not empty reports.
 	.PARAMETER action
 	    Documented report action under deviceManagement/reports.
 	.PARAMETER name
@@ -2181,6 +2181,7 @@ function Get-IntunerReportRows {
 	param([Parameter(Mandatory)][string]$action, [Parameter(Mandatory)][string]$name, [Parameter(Mandatory)][string[]]$select, [string]$filter = '')
 	$results = [System.Collections.Generic.List[object]]::new()
 	$skip = 0; $sessionId = ''; $seenPages = @{}
+	$previousColumns = $null; $expectedTotal = $null
 	do {
 		$body = @{ name = $name; select = $select; skip = $skip; top = 500; filter = $filter; orderBy = @() }
 		if ($sessionId) { $body.sessionId = $sessionId }
@@ -2223,9 +2224,14 @@ function Get-IntunerReportRows {
 		if ($response.value -is [string]) { $response = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($response.value)) | ConvertFrom-Json -ErrorAction Stop }
 		$columnNames = @($response.Schema | ForEach-Object { [string]$_.Column })
 		foreach ($column in $select) { if ($column -notin $columnNames) { throw ('Report {0} did not return required column {1}.' -f $name, $column) } }
+		if ($null -ne $previousColumns -and (Compare-Object -ReferenceObject $previousColumns -DifferenceObject $columnNames -SyncWindow 0)) { throw ('Report {0} changed schema between pages.' -f $name) }
+		$previousColumns = $columnNames
 		$pageValues = @($response.Values)
 		if ($null -eq $response.TotalRowCount) { throw ('Report {0} omitted TotalRowCount.' -f $name) }
 		$total = [int]$response.TotalRowCount
+		if ($total -lt 0 -or ($null -ne $expectedTotal -and $total -ne $expectedTotal)) { throw ('Report {0} returned an invalid or changing TotalRowCount.' -f $name) }
+		$expectedTotal = $total
+		if (($skip + $pageValues.Count) -gt $total) { throw ('Report {0} returned more rows than TotalRowCount.' -f $name) }
 		if ($pageValues.Count -eq 0 -and $skip -lt $total) { throw ('Report {0} stopped before all rows were returned.' -f $name) }
 		if ($pageValues.Count) {
 			$fingerprint = ConvertTo-Json -InputObject $pageValues -Depth 10 -Compress

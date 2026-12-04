@@ -28,6 +28,25 @@ try {
 		$probe.Calls = 0; $probe.Delays.Clear(); $probe.Failure = '403'; $failed = $false
 		try { [void](Get-IntunerReportRows -Action 'mockReport' -Name 'mockDataset' -Select @('DeviceId')) } catch { $failed = $true }
 		if (-not $failed -or $probe.Calls -ne 1 -or $probe.Delays.Count) { throw 'Permanent report request failures must not be retried.' }
+		$reportPages = @{ Mode = 'valid'; Calls = 0 }
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $Body, $ContentType, $OutputType, $ErrorAction)
+			$reportPages.Calls++
+			$columns = @(@{ Column = 'DeviceId' }, @{ Column = 'State' })
+			if ($reportPages.Mode -eq 'schema' -and $reportPages.Calls -eq 2) { $columns = @(@{ Column = 'State' }, @{ Column = 'DeviceId' }) }
+			$total = if ($reportPages.Mode -eq 'total' -and $reportPages.Calls -eq 2) { 1 } elseif ($reportPages.Mode -in @('excess', 'empty')) { 0 } else { 2 }
+			if ($reportPages.Mode -eq 'empty') { return @{ Schema = $columns; Values = @(); TotalRowCount = $total } }
+			return @{ Schema = $columns; Values = ,@("device-$($reportPages.Calls)", 'ready'); TotalRowCount = $total }
+		}
+		$rows = @(Get-IntunerReportRows -Action 'mockReport' -Name 'mockDataset' -Select @('DeviceId'))
+		if ($rows.Count -ne 2 -or $rows[1].DeviceId -ne 'device-2') { throw 'Valid report pages must retain all rows.' }
+		$reportPages.Mode = 'empty'; $reportPages.Calls = 0
+		if (@(Get-IntunerReportRows -Action 'mockReport' -Name 'mockDataset' -Select @('DeviceId')).Count -ne 0) { throw 'An empty report must remain valid.' }
+		foreach ($case in @(@{ Mode = 'schema'; Error = 'changed schema' }, @{ Mode = 'total'; Error = 'changing TotalRowCount' }, @{ Mode = 'excess'; Error = 'more rows than TotalRowCount' })) {
+			$reportPages.Mode = $case.Mode; $reportPages.Calls = 0; $rows = @(); $errorMessage = ''
+			try { $rows = @(Get-IntunerReportRows -Action 'mockReport' -Name 'mockDataset' -Select @('DeviceId')) } catch { $errorMessage = $_.Exception.Message }
+			if ($errorMessage -notlike ('*' + $case.Error + '*') -or $rows.Count -ne 0) { throw ('Report {0} must fail without returning partial rows: {1}' -f $case.Mode, $errorMessage) }
+		}
 	}
 }
 catch { $failures.Add(('Raw report response core regression: {0}' -f $_.Exception.Message)) }
