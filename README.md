@@ -1,13 +1,21 @@
+<div align="center">
+
+![Intuner Logo](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/logo/intuner_logo.png)
+
 # INTUNER
 
-## ABOUT
 Intuner is a modular PowerShell terminal application that provides 
 a consolidated administrative and reporting interface for Microsoft Intune through Microsoft Graph, 
 with a strong focus on EUC/Service Desk usability, least-privilege Graph permissions, 
 and a consistent responsive console UI.
 
-## PREVIEW
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
+![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207%2B-5391FE)
+![License](https://img.shields.io/badge/license-MIT-green)
+
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_UI.png)
+
+</div>
 
 
 ## VERSION
