@@ -37,6 +37,35 @@ try {
 	if ($irLauncherHelp.Synopsis -ne 'Starts the interactive Intuner application.' -or @($irLauncherHelp.Examples.Example).Count -lt 2) {
 		throw 'The launcher must expose its comment-based help and examples without starting Intuner.'
 	}
+	$irExpectedMetadata = Import-PowerShellDataFile -Path (Join-Path $irSourcePath 'Intuner.psd1')
+	if ('Microsoft.Graph.Authentication' -notin @($irExpectedMetadata.RequiredModules)) {
+		throw 'The module manifest must declare Microsoft.Graph.Authentication as a required module.'
+	}
+	$irDependencyDefinition = $functions | Where-Object { $_.Name -eq 'Test-IntunerGraphAuthenticationDependency' }
+	if ($null -eq $irDependencyDefinition) {
+		throw 'The launcher must check for the Microsoft Graph Authentication dependency.'
+	}
+	& {
+		$irDependencyTest = @{ Available = $false; Messages = [System.Collections.Generic.List[string]]::new() }
+		Set-Item -LiteralPath ('Function:\' + $irDependencyDefinition.Name) -Value ($irDependencyDefinition.Body.GetScriptBlock())
+		function Get-Module {
+			param([switch]$ListAvailable, [string]$Name)
+			if ($ListAvailable -and $Name -eq 'Microsoft.Graph.Authentication' -and $irDependencyTest.Available) {
+				return [pscustomobject]@{ Name = $Name }
+			}
+		}
+		function Write-Host { param($Object, $ForegroundColor) $irDependencyTest.Messages.Add([string]$Object) }
+		if (Test-IntunerGraphAuthenticationDependency) { throw 'A missing Graph dependency must fail its check.' }
+		if (-not ($irDependencyTest.Messages -contains 'Required PowerShell module Microsoft.Graph.Authentication is not installed.') -or
+			-not ($irDependencyTest.Messages -contains 'Install-Module -Name Microsoft.Graph.Authentication -Scope CurrentUser -Repository PSGallery')) {
+			throw 'A missing Graph dependency must display installation guidance.'
+		}
+		$irDependencyTest.Available = $true
+		$irDependencyTest.Messages.Clear()
+		if (-not (Test-IntunerGraphAuthenticationDependency) -or $irDependencyTest.Messages.Count -ne 0) {
+			throw 'An installed Graph dependency must pass without displaying a warning.'
+		}
+	}
 	$irHelpProbe = [scriptblock]::Create(@'
 foreach ($name in @('Start-Intuner', 'Get-IntunerAppUpdateMappings', 'Compare-IntunerAppVersion')) {
 	$help = Get-Help $name -Full
@@ -56,7 +85,6 @@ $script:intunerVersion
 '@)
 	$boundProbe = $moduleInfo.NewBoundScriptBlock($moduleProbe)
 	$irProbeResults = @(& $boundProbe)
-	$irExpectedMetadata = @(Import-PowerShellDataFile -Path (Join-Path $irSourcePath 'Intuner.psd1'))
 	$irModuleVersion = [version]$irExpectedMetadata.ModuleVersion
 	$irExpectedVersion = if ($irModuleVersion.Revision -ge 0) { '{0}.{1}.{2:D8}-{3:D6}' -f $irModuleVersion.Major, $irModuleVersion.Minor, $irModuleVersion.Build, $irModuleVersion.Revision } else { $irModuleVersion.ToString() }
 	$irExpectedValues = @('Show-IntunerHeader', 'Write-IntunerMenuOption', 'Connect-IntunerGraph', $irExpectedMetadata.PrivateData.Intuner.Name, $irExpectedMetadata.PrivateData.Intuner.Description, $irExpectedVersion)

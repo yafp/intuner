@@ -45,6 +45,7 @@
   - Review text now appears only for findings. Incomplete or contradictory app-assignment responses are no longer treated as proof an app is unassigned.
 
 - **General/Misc:**
+  - [#37](https://github.com/yafp/intuner/issues/37) - Dependency check for Microsoft.Graph.Authentication #37
   - [#36](https://github.com/yafp/intuner/issues/36) - Migrated sidebar actions to numeric shortcuts
   - Improved responsive UI
   - Sessions - Implemented session-aware cache clearing
