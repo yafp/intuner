@@ -19,23 +19,25 @@ and a consistent responsive console UI.
 <summary>📸 View more screenshots</summary>
 
 <br>
-**Global Search:**
+<b>Global Search:</b>
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_01_GlobalSearch.png)
 
-<br><br>
-
+<b>Device Lookup:</b>
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_02_DeviceLookup.png)
 
-<br><br>
-
+<b>User Lookup:</b>
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_03_UserLookup.png)
 
+<b>Report Categories:</b>
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_04_Reports.png)
+
+<b>Audit:</b>
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_05_Audit.png)
+
+<b>Hygiene:</b>
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_06_Hygiene.png)
+
 </details>
-
-
-
-
-
 
 </div>
 
