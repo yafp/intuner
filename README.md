@@ -13,16 +13,13 @@ and a consistent responsive console UI.
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207.6-5391FE)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_UI.png)
-
-
 
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_00_MainMenu.png)
 <details>
 <summary>📸 View more screenshots</summary>
 
 <br>
-
+**Global Search:**
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_01_GlobalSearch.png)
 
 <br><br>
