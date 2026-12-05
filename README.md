@@ -17,12 +17,43 @@ and a consistent responsive console UI.
 
 </div>
 
-
 ## VERSION
 0.4.20261204-153152
 
+## COMPATIBILITY
+- Windows PowerShell 5.1 and PowerShell 7.6 are the current compatibility targets. Offline core checks were run on 5.1.26100.9711 and 7.6.10.
+- Microsoft.Graph.Authentication 2.25.0 on 5.1 and 2.41.2 on 7.6.10 were verified to import and expose the required commands. Live Graph behavior and other versions were not verified in these checks.
 
-## FUNCTIONS
+## GETTING STARTED
+### DEPENDENCIES
+#### POWERSHELL MODULES
+You need at least the following Powershell module installed
+- `Microsoft.Graph.Authentication`
+  
+#### MICROSOFT GRAPH PERMISSIONS
+To be able to use all functions within Intuner you will need the following scopes:
+- `Device.Read.All`
+- `DeviceManagementApps.Read.All`
+- `DeviceManagementConfiguration.Read.All`
+- `DeviceManagementManagedDevices.PrivilegedOperations.All`
+- `DeviceManagementManagedDevices.Read.All`
+- `DeviceManagementRBAC.Read.All`
+- `DeviceManagementScripts.Read.All`
+- `DeviceManagementServiceConfig.Read.All`
+- `Directory.Read.All`
+- `Group.Read.All`
+- `Organization.Read.All`
+- `ServiceHealth.Read.All`
+- `User.Read.All`
+The **About Intuner** view shows an overview about all scopes and their availability for the account.
+
+### LAUNCHING IT
+Currently Intuner does not yet support an install routine. Therefor you have to
+- Download / unpack the current source
+- Execute `intuner.ps1`
+
+## USAGE
+### FUNCTIONS
 The following describes the Intuner functionality on a high-level. Only major functions are listed:
 
 - **Global Search**
@@ -48,41 +79,7 @@ The following describes the Intuner functionality on a high-level. Only major fu
 - **Intune Service Health**
   - Gives insights about the current health state of the Intune service by Microsoft
 
-
-## COMPATIBILITY
-- Windows PowerShell 5.1 and PowerShell 7.6 are the current compatibility targets. Offline core checks were run on 5.1.26100.9711 and 7.6.10.
-- Microsoft.Graph.Authentication 2.25.0 on 5.1 and 2.41.2 on 7.6.10 were verified to import and expose the required commands. Live Graph behavior and other versions were not verified in these checks.
-
-## GETTING STARTED
-
-### DEPENDENCIES
-
-#### POWERSHELL MODULES
-You need at least the following Powershell module installed
-- `Microsoft.Graph.Authentication`
-  
-#### MICROSOFT GRAPH PERMISSIONS
-To be able to use all functions within Intuner you will need the following scopes:
-- `Device.Read.All`
-- `DeviceManagementApps.Read.All`
-- `DeviceManagementConfiguration.Read.All`
-- `DeviceManagementManagedDevices.PrivilegedOperations.All`
-- `DeviceManagementManagedDevices.Read.All`
-- `DeviceManagementRBAC.Read.All`
-- `DeviceManagementScripts.Read.All`
-- `DeviceManagementServiceConfig.Read.All`
-- `Directory.Read.All`
-- `Group.Read.All`
-- `Organization.Read.All`
-- `ServiceHealth.Read.All`
-- `User.Read.All`
-  
-### LAUNCHING IT
-Currently Intuner does not yet support an install routine. Therefor you have to
-- Download / unpack the current code
-- Execute `intuner.ps1`
-
-## NAVIGATION
+### NAVIGATION
 - Menu shortcuts and contextual single-key actions execute without ENTER.
 - **ENTER** confirms text input; 
 - **ESC** cancels or returns.
