@@ -53,6 +53,14 @@ The following describes the Intuner functionality on a high-level. Only major fu
 - Windows PowerShell 5.1 and PowerShell 7.6 are the current compatibility targets. Offline core checks were run on 5.1.26100.9711 and 7.6.10.
 - Microsoft.Graph.Authentication 2.25.0 on 5.1 and 2.41.2 on 7.6.10 were verified to import and expose the required commands. Live Graph behavior and other versions were not verified in these checks.
 
+## GETTING STARTED
+### DEPENDENCIES
+You need at least the following Powershell module installed
+- `Microsoft.Graph.Authentication`
+### LAUNCHING IT
+Currently Intuner does not yet support an install routine. Therefor you have to
+- Download / unpack the current code
+- Execute `intuner.ps1`
 
 ## NAVIGATION
 - Menu shortcuts and contextual single-key actions execute without ENTER.
