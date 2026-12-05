@@ -15,6 +15,31 @@ and a consistent responsive console UI.
 
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_UI.png)
 
+
+
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_00_MainMenu.png)
+<details>
+<summary>📸 View more screenshots</summary>
+
+<br>
+
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_01_GlobalSearch.png)
+
+<br><br>
+
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_02_DeviceLookup.png)
+
+<br><br>
+
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_03_UserLookup.png)
+
+</details>
+
+
+
+
+
+
 </div>
 
 ## VERSION
