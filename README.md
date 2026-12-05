@@ -54,9 +54,29 @@ The following describes the Intuner functionality on a high-level. Only major fu
 - Microsoft.Graph.Authentication 2.25.0 on 5.1 and 2.41.2 on 7.6.10 were verified to import and expose the required commands. Live Graph behavior and other versions were not verified in these checks.
 
 ## GETTING STARTED
+
 ### DEPENDENCIES
+
+#### POWERSHELL MODULES
 You need at least the following Powershell module installed
 - `Microsoft.Graph.Authentication`
+  
+#### MICROSOFT GRAPH PERMISSIONS
+To be able to use all functions within Intuner you will need the following scopes:
+- `Device.Read.All`
+- `DeviceManagementApps.Read.All`
+- `DeviceManagementConfiguration.Read.All`
+- `DeviceManagementManagedDevices.PrivilegedOperations.All`
+- `DeviceManagementManagedDevices.Read.All`
+- `DeviceManagementRBAC.Read.All`
+- `DeviceManagementScripts.Read.All`
+- `DeviceManagementServiceConfig.Read.All`
+- `Directory.Read.All`
+- `Group.Read.All`
+- `Organization.Read.All`
+- `ServiceHealth.Read.All`
+- `User.Read.All`
+  
 ### LAUNCHING IT
 Currently Intuner does not yet support an install routine. Therefor you have to
 - Download / unpack the current code
@@ -73,19 +93,3 @@ Currently Intuner does not yet support an install routine. Therefor you have to
 - **E** exits from the Main Menu and offers to disconnect Microsoft Graph.
 
 Contextual actions appear in the sidebar when space permits. The same shortcuts remain usable when the sidebar is hidden.
-
-
-## GRAPH SCOPES
-- `Device.Read.All`
-- `DeviceManagementApps.Read.All`
-- `DeviceManagementConfiguration.Read.All`
-- `DeviceManagementManagedDevices.PrivilegedOperations.All`
-- `DeviceManagementManagedDevices.Read.All`
-- `DeviceManagementRBAC.Read.All`
-- `DeviceManagementScripts.Read.All`
-- `DeviceManagementServiceConfig.Read.All`
-- `Directory.Read.All`
-- `Group.Read.All`
-- `Organization.Read.All`
-- `ServiceHealth.Read.All`
-- `User.Read.All`
