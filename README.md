@@ -74,24 +74,20 @@ Overall the following scopes are used:
 - `ServiceHealth.Read.All`
 - `User.Read.All`
 
-
-
-The **About Intuner** view shows an overview about all scopes and their availability for the account.
-
 ### LAUNCHING IT
 Currently Intuner does not yet support an install routine. Therefore you have to
 - Download / unpack the current source
 - Execute `.\src\intuner.ps1`
-
 
 ## USAGE
 ### FUNCTIONS
 The following describes the Intuner functionality on a high-level. Only major functions are listed:
 
 - **Global Search**
-  - Global Search covers devices, scripts, remediations, compliance/configuration policies, available catalog settings, apps, app configuration/protection policies, enrollment configurations, Autopilot profiles, and Windows update policies. Queries support required words, quoted phrases, and `*` wildcards; catalog settings are definitions, not configured policy instances. Complete inventories may be reused for two minutes within the same identifiable Graph session; **R** refreshes them. Incomplete or oversized inventories are not cached.
+  - Global Search covers devices, apps, scripts, remediations, policies, enrollment, Autopilot, and Windows updates. Supports required words, quoted phrases, and * wildcards.
 - **Device Lookup**
-  - Device Lookup provides managed-device details, optional policy/assignment data, and an explicit device-sync action. Basic lookup requires device-read permission; policy actions additionally require configuration-read permission. App-only and managed-identity assignment lookup also require the application permission `Directory.Read.All`; supplied tokens without an identifiable user are treated conservatively as app-only. Compliance rows are grouped by name, with different reported states retained; distinct policies with the same name are therefore combined. Policy results are reused for two minutes while viewing a device. Configuration states may not cover every policy type, and throttled requests can still fail after retries. App assignments show platform-matching targets for the device or its associated users; unknown platforms and unresolved targets can make the list incomplete. Target matches are not proof of applicability; installation states use the Graph beta device-status endpoint and may be unavailable or not reported. User Lookup provides user details and optional related data. Sync requires privileged operations permission; reports do not silently perform device actions.
+  - Device Lookup provides device details, policies, assignments, and manual sync. Requires device-read, additional configuration-read for policies, and Directory.Read.All application permission for app-only assignment queries. 
+User Lookup provides user details and optional related data.
 - **User Lookup**
   - Provides access to details about single users.
 - **Reports**
