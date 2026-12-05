@@ -17,7 +17,7 @@ and a consistent responsive console UI.
 
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_00_MainMenu.png)
 <details>
-<summary>More screenshots</summary>
+<summary>Show all screenshots</summary>
 
 <b>Global Search:</b>
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_01_GlobalSearch.png)
