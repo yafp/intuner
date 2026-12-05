@@ -16,24 +16,16 @@ permissions:
   contents: read
 
 jobs:
-  checks:
+  powershell-51:
+    name: PowerShell 5.1
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - shell: powershell
-            version: '5.1'
-            graphAuthVersion: '2.25.0'
-          - shell: pwsh
-            version: '7.6'
-            graphAuthVersion: '2.41.2'
+    env:
+      INTUNER_EXPECTED_VERSION: '5.1'
+      INTUNER_GRAPH_AUTH_VERSION: '2.25.0'
     steps:
       - uses: actions/checkout@v4
       - name: Install Microsoft Graph Authentication
-        shell: ${{ matrix.shell }}
-        env:
-          INTUNER_GRAPH_AUTH_VERSION: ${{ matrix.graphAuthVersion }}
+        shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           Install-Module `
@@ -51,10 +43,52 @@ jobs:
             Select-Object Name, Version |
             Format-Table -AutoSize
       - name: Run offline checks
-        shell: ${{ matrix.shell }}
+        shell: powershell
         env:
           INTUNER_CHECK_SUITE: ${{ inputs.suite }}
-          INTUNER_EXPECTED_VERSION: ${{ matrix.version }}
+        run: |
+          $PSVersionTable | Out-String | Write-Output
+          $actualVersion = '{0}.{1}' -f $PSVersionTable.PSVersion.Major, $PSVersionTable.PSVersion.Minor
+          if ($actualVersion -ne $env:INTUNER_EXPECTED_VERSION) {
+            throw "Expected PowerShell $env:INTUNER_EXPECTED_VERSION, but the runner provides $actualVersion."
+          }
+          if ($env:INTUNER_CHECK_SUITE -eq 'full') {
+            & .\tests\intunerDevChecks.ps1 -FullTestSuite
+          } else {
+            & .\tests\intunerDevChecks.ps1
+          }
+          if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  powershell-76:
+    name: PowerShell 7.6
+    runs-on: windows-latest
+    env:
+      INTUNER_EXPECTED_VERSION: '7.6'
+      INTUNER_GRAPH_AUTH_VERSION: '2.41.2'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Microsoft Graph Authentication
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-Module `
+            -Name Microsoft.Graph.Authentication `
+            -RequiredVersion $env:INTUNER_GRAPH_AUTH_VERSION `
+            -Scope CurrentUser `
+            -Repository PSGallery `
+            -Force `
+            -ErrorAction Stop
+          Import-Module `
+            -Name Microsoft.Graph.Authentication `
+            -RequiredVersion $env:INTUNER_GRAPH_AUTH_VERSION `
+            -ErrorAction Stop
+          Get-Module -Name Microsoft.Graph.Authentication |
+            Select-Object Name, Version |
+            Format-Table -AutoSize
+      - name: Run offline checks
+        shell: pwsh
+        env:
+          INTUNER_CHECK_SUITE: ${{ inputs.suite }}
         run: |
           $PSVersionTable | Out-String | Write-Output
           $actualVersion = '{0}.{1}' -f $PSVersionTable.PSVersion.Major, $PSVersionTable.PSVersion.Minor
