@@ -92,10 +92,10 @@ User Lookup provides user details and optional related data.
   - Provides access to details about single users.
 - **Reports**
   - Offers a large number of pre-compiled reports
-    - 1. **Application Reports**: Deployment Health, App overview and assignment audit, and Windows app updates. Select platforms for the overview; press **A** to load assignment audit details with the additional required permissions.
-    - 2. **Device Reports**: Device Compliance, OS Versions, Hardware Models, Device Sync Age, Enrollment-Age, Duplicated Devices, Windows Battery, and Windows Primary User.
-    - 3. **Policy Reports**: Compliance policies.
-    - 4. **Script Reports**: Windows remediation overview, remediation failures, and platform-script overview.
+    - **Application Reports**: Deployment Health, App overview and assignment audit, and Windows app updates. Select platforms for the overview; press **A** to load assignment audit details with the additional required permissions.
+    - **Device Reports**: Device Compliance, OS Versions, Hardware Models, Device Sync Age, Enrollment-Age, Duplicated Devices, Windows Battery, and Windows Primary User.
+    - **Policy Reports**: Compliance policies.
+    - **Script Reports**: Windows remediation overview, remediation failures, and platform-script overview.
 - **Audit & Change History**
   - Audit & Change History uses Intune audit events, not Entra directory audit logs. Views include recent activity, configurable lookback, failed operations, administrator/policy/app changes, deleted objects, filtered remote device actions, and audit search. Coverage depends on retention and RBAC.
 - **Hygiene Scanner**
