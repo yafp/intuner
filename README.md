@@ -58,6 +58,10 @@ Permissions are checked per feature, so you don’t need every scope below for e
 - see which are available
 - and request missing ones when needed (admin consent may be required).
 
+
+<details>
+<summary>Show all used scopes</summary>
+
 Overall the following scopes are used:
 
 - `Device.Read.All`
@@ -73,6 +77,7 @@ Overall the following scopes are used:
 - `Organization.Read.All`
 - `ServiceHealth.Read.All`
 - `User.Read.All`
+</details>
 
 ### LAUNCHING IT
 Currently Intuner does not yet support an install routine. Therefore you have to
