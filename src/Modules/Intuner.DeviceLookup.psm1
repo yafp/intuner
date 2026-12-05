@@ -232,6 +232,407 @@ function Add-IntunerDeviceAppStates {
 	$assignmentData.Warnings = @($warnings.ToArray())
 }
 
+function Get-IntunerDeviceComplianceDiagnostics {
+	<#
+	.SYNOPSIS
+		Retrieves a device's compliance policy and setting diagnostics.
+	.DESCRIPTION
+		Loads device-reported policy states with setting details and matching policy definitions, reusing a short-lived snapshot for the selected device.
+	.PARAMETER device
+		Selected Intune-managed device.
+	.PARAMETER cache
+		Per-device diagnostic cache maintained by the lookup view.
+	.EXAMPLE
+		Get-IntunerDeviceComplianceDiagnostics -Device $device -Cache $cache
+	.EXAMPLE
+		Get-Help Get-IntunerDeviceComplianceDiagnostics -Full
+	.NOTES
+		Requires managed-device and compliance-configuration read scopes. Missing sources are returned as warnings, not treated as healthy.
+	.LINK
+		https://learn.microsoft.com/graph/api/intune-devices-manageddevice-list-devicecompliancepolicystates
+	#>
+	param([Parameter(Mandatory)][object]$device, [Parameter(Mandatory)][hashtable]$cache)
+	$identity = [string]$script:irGraphCacheIdentity
+	$cached = $cache['ComplianceDiagnostics']
+	if ($null -ne $cached -and $cached.Identity -eq $identity -and ([datetime]::UtcNow - $cached.LoadedAtUtc).TotalMinutes -lt 2) {
+		return $cached.Data
+	}
+
+	$warnings = [System.Collections.Generic.List[string]]::new()
+	$records = [System.Collections.Generic.List[object]]::new()
+	$requiredScopes = @($script:deviceLookupScopes + $script:policyReportScopes | Sort-Object -Unique)
+	if (-not (Test-GraphAccess -RequiredScopes $requiredScopes -NoWaitOnMissingScopes)) {
+		$warnings.Add('Compliance diagnostics unavailable: required Graph access is missing.')
+		$data = [pscustomobject]@{ PolicyRecords = @(); Warnings = $warnings.ToArray(); Available = $false }
+		return $data
+	}
+
+	$policyStates = @()
+	try {
+		$policyStates = @(Invoke-WithSpinner -Action {
+			$encodedDeviceId = [uri]::EscapeDataString([string]$device.id)
+			Get-GraphCollection -Uri ('https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/{0}/deviceCompliancePolicyStates?$expand=settingStates' -f $encodedDeviceId) -RetryThrottle
+		})
+	}
+	catch {
+		$warnings.Add(('Compliance policy states unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)))
+	}
+
+	$policies = @()
+	try {
+		$policies = @(Invoke-WithSpinner -Action {
+			Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/deviceManagement/deviceCompliancePolicies?$expand=scheduledActionsForRule' -RetryThrottle
+		})
+	}
+	catch {
+		$warnings.Add(('Compliance policy definitions unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)))
+	}
+
+	foreach ($policyState in $policyStates) {
+		$policyMatches = @($policies | Where-Object { [string]$_.id -eq [string]$policyState.id })
+		if ($policyMatches.Count -eq 0 -and -not [string]::IsNullOrWhiteSpace([string]$policyState.displayName)) {
+			$policyMatches = @($policies | Where-Object { [string]$_.displayName -eq [string]$policyState.displayName })
+		}
+		$policy = if ($policyMatches.Count -eq 1) { $policyMatches[0] } else { $null }
+		foreach ($setting in @($policyState.settingStates)) {
+			if ($null -eq $setting) { continue }
+			$records.Add([pscustomobject]@{
+				PolicyState = $policyState
+				Policy = $policy
+				Setting = $setting
+			})
+		}
+		$records.Add([pscustomobject]@{
+			PolicyState = $policyState
+			Policy = $policy
+			Setting = $null
+		})
+	}
+
+	if ($policyStates.Count -gt 0 -and @($policyStates | Where-Object { @($_.settingStates).Count -gt 0 }).Count -eq 0) {
+		$warnings.Add('Graph returned policy states without per-setting details.')
+	}
+	if ($policyStates.Count -gt 0 -and $policies.Count -eq 0) {
+		$warnings.Add('Policy actions and configured requirements could not be matched to the reported policy states.')
+	}
+
+	$data = [pscustomobject]@{ PolicyRecords = $records.ToArray(); Warnings = $warnings.ToArray(); Available = $true }
+	$cache['ComplianceDiagnostics'] = @{ Identity = $identity; LoadedAtUtc = [datetime]::UtcNow; Data = $data }
+	return $data
+}
+
+function Format-IntunerDeviceAge {
+	<#
+	.SYNOPSIS
+		Formats the age of a timestamp without assigning a freshness threshold.
+	.DESCRIPTION
+		Returns a concise local-time-relative age or Unavailable when the timestamp cannot be parsed.
+	.PARAMETER value
+		Timestamp returned by Microsoft Graph.
+	.EXAMPLE
+		Format-IntunerDeviceAge -Value $device.lastSyncDateTime
+	.EXAMPLE
+		Format-IntunerDeviceAge -Value 'not-a-date'
+	.NOTES
+		This helper reports elapsed time only; freshness depends on tenant policy.
+	.LINK
+		https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_datetime
+	#>
+	param([AllowNull()][object]$value)
+	$timestamp = [datetimeoffset]::MinValue
+	if (-not [datetimeoffset]::TryParse([string]$value, [ref]$timestamp)) { return 'Unavailable' }
+	$age = [datetimeoffset]::UtcNow - $timestamp.ToUniversalTime()
+	if ($age.TotalMinutes -lt 0) { return 'timestamp is in the future' }
+	if ($age.TotalDays -ge 1) { return ('{0} days ago' -f [math]::Floor($age.TotalDays)) }
+	if ($age.TotalHours -ge 1) { return ('{0} hours ago' -f [math]::Floor($age.TotalHours)) }
+	if ($age.TotalMinutes -ge 1) { return ('{0} minutes ago' -f [math]::Floor($age.TotalMinutes)) }
+	return 'less than a minute ago'
+}
+
+function Show-IntunerDeviceHealthCheck {
+	<#
+	.SYNOPSIS
+		Displays an evidence-based health summary for a managed device.
+	.DESCRIPTION
+		Combines the selected device snapshot with available Entra, compliance, and app installation data. Unknown or unavailable signals are not treated as healthy.
+	.PARAMETER device
+		Selected Intune-managed device.
+	.PARAMETER managedDeviceDetails
+		Per-device Graph details including health attestation and device action results.
+	.PARAMETER cache
+		Per-device diagnostic cache maintained by the lookup view.
+	.EXAMPLE
+		Show-IntunerDeviceHealthCheck -Device $device -ManagedDeviceDetails $details -Cache $cache
+	.EXAMPLE
+		Get-Help Show-IntunerDeviceHealthCheck -Full
+	.NOTES
+		No fixed freshness or Windows support thresholds are used; unsupported telemetry is shown as unknown or unavailable.
+	.LINK
+		https://learn.microsoft.com/graph/api/intune-devices-manageddevice-get
+	#>
+	param(
+		[Parameter(Mandatory)][object]$device,
+		[AllowNull()][object]$managedDeviceDetails,
+		[Parameter(Mandatory)][hashtable]$cache
+	)
+
+	$diagnostics = Get-IntunerDeviceComplianceDiagnostics -Device $device -Cache $cache
+	$directoryDevice = $null
+	$directoryWarning = ''
+	$entraDeviceId = [guid]::Empty
+	if ([guid]::TryParse([string]$device.azureADDeviceId, [ref]$entraDeviceId) -and $entraDeviceId -ne [guid]::Empty) {
+		if (Test-GraphAccess -RequiredScopes @('Device.Read.All') -NoWaitOnMissingScopes) {
+			try {
+				$encodedDeviceId = [uri]::EscapeDataString($entraDeviceId.ToString())
+				$directoryDevice = Invoke-WithSpinner -Action {
+					$uri = Resolve-IntunerGraphUri -Uri "https://graph.microsoft.com/v1.0/devices(deviceId='$encodedDeviceId')?`$select=id,accountEnabled,trustType" -AllowGlobalTemplate
+					Invoke-MgGraphRequest -Method GET -Uri $uri -ErrorAction Stop
+				}
+			}
+			catch { $directoryWarning = 'Entra device details unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_) }
+		}
+		else { $directoryWarning = 'Entra device details unavailable: Device.Read.All is not available.' }
+	}
+	else { $directoryWarning = 'Entra device details unavailable: no valid Entra device ID was reported.' }
+
+	$appData = $null
+	$appWarning = ''
+	$appScopes = @(Get-IntunerAssignmentRequiredScopes -AdditionalScopes @($script:deviceReportScopes + $script:appReportScopes))
+	if (Test-GraphAccess -RequiredScopes $appScopes -NoWaitOnMissingScopes) {
+		try {
+			$appData = Invoke-WithSpinner -Action {
+				$data = Get-IntunerDeviceAssignments -Device $device -Category 'Apps'
+				Add-IntunerDeviceAppStates -Device $device -AssignmentData $data
+				$data
+			}
+		}
+		catch { $appWarning = 'Application installation data unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_) }
+	}
+	else { $appWarning = 'Application installation data unavailable: required Graph access is missing.' }
+
+	$settingRecords = @($diagnostics.PolicyRecords | Where-Object { $null -ne $_.Setting })
+	$healthCounts = @{ Warnings = 0; Unknown = 0 }
+	$healthLine = {
+		param([string]$status, [string]$label, [string]$value, [int]$issues = 1)
+		$marker = switch ($status) { 'OK' { '[OK]' }; 'WARNING' { '[!!]' }; 'INFO' { '[i]' }; default { '[??]' } }
+		$color = switch ($status) { 'OK' { 'Green' }; 'WARNING' { 'Red' }; 'INFO' { 'Cyan' }; default { 'Yellow' } }
+		if ($status -eq 'WARNING') { $healthCounts.Warnings += [math]::Max(1, $issues) }
+		if ($status -eq 'UNKNOWN') { $healthCounts.Unknown++ }
+		Write-Host ('{0} {1}: {2}' -f $marker, $label, $value) -ForegroundColor $color
+	}
+	$writeSection = { param([string]$title) Write-Host; Write-IntunerBold -Text $title -ForegroundColor Cyan }
+	$findSetting = {
+		param([string]$pattern)
+		@($settingRecords | Where-Object { [string]$_.Setting.settingName -match $pattern } | Sort-Object { [string]$_.Setting.settingName } | Select-Object -First 1)
+	}
+
+	Write-IntunerBold -Text 'DEVICE HEALTH CHECK' -ForegroundColor Cyan
+	& $writeSection 'GENERAL'
+	& $healthLine 'OK' 'Intune managed' 'Yes'
+	if ($null -eq $directoryDevice) {
+		& $healthLine 'UNKNOWN' 'Entra joined' $directoryWarning
+		& $healthLine 'UNKNOWN' 'Device enabled' 'Unavailable'
+	}
+	else {
+		$trustType = [string]$directoryDevice.trustType
+		$joinStatus = if ($trustType -eq 'AzureAd') { 'OK' } elseif ($trustType -eq 'ServerAd') { 'INFO' } else { 'UNKNOWN' }
+		$joinValue = if ($trustType) { $trustType } else { 'Not reported' }
+		& $healthLine $joinStatus 'Entra join type' $joinValue
+		if ($directoryDevice.accountEnabled -is [bool]) {
+			$enabledStatus = if ($directoryDevice.accountEnabled) { 'OK' } else { 'WARNING' }
+			$enabledValue = if ($directoryDevice.accountEnabled) { 'Yes' } else { 'No' }
+			& $healthLine $enabledStatus 'Device enabled' $enabledValue
+		}
+		else { & $healthLine 'UNKNOWN' 'Device enabled' 'Not reported' }
+	}
+	$syncAge = Format-IntunerDeviceAge -Value $device.lastSyncDateTime
+	if ($syncAge -eq 'Unavailable' -or $syncAge -eq 'timestamp is in the future') {
+		& $healthLine 'UNKNOWN' 'Last sync' $syncAge
+	}
+	else { & $healthLine 'INFO' 'Last sync' $syncAge }
+	$complianceStatus = [string]$device.complianceState
+	if ($complianceStatus -ieq 'compliant') { & $healthLine 'OK' 'Compliance' 'Compliant' }
+	elseif ($complianceStatus -ieq 'noncompliant') { & $healthLine 'WARNING' 'Compliance' 'Noncompliant' }
+	else { & $healthLine 'UNKNOWN' 'Compliance' $(if ($complianceStatus) { $complianceStatus } else { 'Not reported' }) }
+
+	& $writeSection 'SECURITY'
+	$attestation = if ($null -ne $managedDeviceDetails) { $managedDeviceDetails.deviceHealthAttestationState } else { $null }
+	$bitLockerStatus = [string]$attestation.bitLockerStatus
+	if ($bitLockerStatus -match '^(?i:on|enabled|true)$' -or ($null -ne $managedDeviceDetails -and $managedDeviceDetails.isEncrypted -eq $true)) {
+		& $healthLine 'OK' 'BitLocker' 'Enabled'
+	}
+	elseif ($bitLockerStatus -match '^(?i:off|disabled|false)$' -or ($null -ne $managedDeviceDetails -and $managedDeviceDetails.isEncrypted -eq $false)) {
+		& $healthLine 'WARNING' 'BitLocker' 'Disabled'
+	}
+	else { & $healthLine 'UNKNOWN' 'BitLocker' 'Not reported' }
+	$threatState = [string]$device.partnerReportedThreatState
+	if (-not $threatState -and $null -ne $managedDeviceDetails) { $threatState = [string]$managedDeviceDetails.partnerReportedThreatState }
+	if ($threatState -ieq 'secured') { & $healthLine 'OK' 'Threat protection' 'Secured' }
+	elseif ($threatState -match '^(?i:compromised|highSeverity)$') { & $healthLine 'WARNING' 'Threat protection' $threatState }
+	else { & $healthLine 'UNKNOWN' 'Threat protection' $(if ($threatState) { $threatState } else { 'Not reported' }) }
+	$firewallRecord = & $findSetting '(?i)firewall'
+	if ($firewallRecord.Count -gt 0) {
+		$firewallState = [string]$firewallRecord[0].Setting.state
+		if ($firewallState -in @('compliant', 'remediated')) { & $healthLine 'OK' 'Firewall' $firewallState }
+		elseif ($firewallState -in @('nonCompliant', 'error', 'conflict')) { & $healthLine 'WARNING' 'Firewall' $firewallState }
+		else { & $healthLine 'UNKNOWN' 'Firewall' $firewallState }
+	}
+	else { & $healthLine 'UNKNOWN' 'Firewall' 'No firewall compliance setting was reported' }
+
+	& $writeSection 'UPDATES'
+	& $healthLine 'UNKNOWN' 'Last quality update' 'Not reported by the available Graph device data'
+	$minimumOsRecord = & $findSetting '(?i)minimum.*(?:operating system|os).*version'
+	if ($minimumOsRecord.Count -gt 0) {
+		$minimumOs = $minimumOsRecord[0]
+		$minimumOsState = [string]$minimumOs.Setting.state
+		if ($minimumOsState -in @('compliant', 'remediated')) { & $healthLine 'OK' 'Minimum OS policy' 'Compliant' }
+		elseif ($minimumOsState -in @('nonCompliant', 'error', 'conflict')) { & $healthLine 'WARNING' 'Minimum OS policy' $minimumOsState }
+		else { & $healthLine 'UNKNOWN' 'Minimum OS policy' $minimumOsState }
+	}
+	else { & $healthLine 'UNKNOWN' 'Minimum OS policy' 'No minimum-version result was reported' }
+
+	& $writeSection 'APPLICATIONS'
+	if ($null -eq $appData) {
+		& $healthLine 'UNKNOWN' 'Managed applications' $appWarning
+		& $healthLine 'UNKNOWN' 'Failed installations' 'Unavailable'
+	}
+	else {
+		$appRows = @($appData.Rows | Where-Object { $_.Category -eq 'Apps' })
+		& $healthLine 'OK' 'Managed applications' ([string]$appRows.Count) 0
+		$failedApps = @($appRows | Where-Object { [string]$_.State -match '(?i)(^|,\s*)(failed|error|installFailed)(\s*,|$)' })
+		if ($failedApps.Count -gt 0) { & $healthLine 'WARNING' 'Failed installations' ([string]$failedApps.Count) $failedApps.Count }
+		elseif (@($appData.Warnings).Count -gt 0) { & $healthLine 'UNKNOWN' 'Failed installations' 'Incomplete device installation data' }
+		else { & $healthLine 'OK' 'Failed installations' '0' 0 }
+	}
+	if ($appWarning) { Write-Host $appWarning -ForegroundColor Yellow }
+
+	& $writeSection 'ACTIVITY'
+	$deviceActions = if ($null -ne $managedDeviceDetails) { @($managedDeviceDetails.deviceActionResults | Where-Object { $null -ne $_ } | Sort-Object { [string]$_.lastUpdatedDateTime } -Descending | Select-Object -First 3) } else { @() }
+	if ($deviceActions.Count -gt 0) {
+		foreach ($action in $deviceActions) {
+			$actionName = if ($action.actionName) { [string]$action.actionName } else { 'Device action' }
+			$actionState = if ($action.actionState) { [string]$action.actionState } else { 'unknown' }
+			Write-Host ('{0}: {1} ({2})' -f $actionName, $actionState, (Format-IntunerDeviceAge -Value $action.lastUpdatedDateTime)) -ForegroundColor White
+		}
+	}
+	else { Write-Host 'No device action activity was reported.' -ForegroundColor Yellow }
+
+	$overallStatus = if ($healthCounts.Warnings -gt 0) { 'WARNING' } elseif ($healthCounts.Unknown -gt 0) { 'UNKNOWN' } else { 'HEALTHY' }
+	$overallColor = if ($overallStatus -eq 'WARNING') { 'Red' } elseif ($overallStatus -eq 'UNKNOWN') { 'Yellow' } else { 'Green' }
+	Write-Host
+	Write-IntunerBold -Text ('OVERALL HEALTH: {0}' -f $overallStatus) -ForegroundColor $overallColor
+	Write-Host ('Detected issues: {0}' -f $healthCounts.Warnings) -ForegroundColor $overallColor
+	foreach ($warning in @($appData.Warnings | Where-Object { $_ } | Select-Object -Unique)) { Write-Host $warning -ForegroundColor Yellow }
+	foreach ($warning in @($diagnostics.Warnings | Select-Object -Unique)) { Write-Host $warning -ForegroundColor Yellow }
+}
+
+function Show-IntunerComplianceTroubleshooter {
+	<#
+	.SYNOPSIS
+		Explains reported compliance failures for a managed device.
+	.DESCRIPTION
+		Shows device-reported failing settings, actual values and errors, policy evaluation times, configured grace periods, and policy noncompliance actions where Graph provides them.
+	.PARAMETER device
+		Selected Intune-managed device.
+	.PARAMETER cache
+		Per-device diagnostic cache maintained by the lookup view.
+	.EXAMPLE
+		Show-IntunerComplianceTroubleshooter -Device $device -Cache $cache
+	.EXAMPLE
+		Get-Help Show-IntunerComplianceTroubleshooter -Full
+	.NOTES
+		Does not infer requirements or causes when policy configuration or device telemetry is unavailable.
+	.LINK
+		https://learn.microsoft.com/graph/api/intune-devices-manageddevice-list-devicecompliancepolicystates
+	#>
+	param([Parameter(Mandatory)][object]$device, [Parameter(Mandatory)][hashtable]$cache)
+	$diagnostics = Get-IntunerDeviceComplianceDiagnostics -Device $device -Cache $cache
+	$records = @($diagnostics.PolicyRecords)
+	$settings = @($records | Where-Object { $null -ne $_.Setting })
+	$failedSettings = @($settings | Where-Object { [string]$_.Setting.state -in @('nonCompliant', 'error', 'conflict') })
+	$noncompliantPolicies = @($records | Where-Object { $null -eq $_.Setting -and [string]$_.PolicyState.state -ieq 'noncompliant' })
+
+	Write-IntunerBold -Text 'COMPLIANCE TROUBLESHOOTER' -ForegroundColor Cyan
+	Write-Host
+	Write-IntunerBold -Text 'FAILED CHECKS' -ForegroundColor Cyan
+	Write-Host ('-' * 42) -ForegroundColor Cyan
+	if ($failedSettings.Count -gt 0) {
+		foreach ($record in $failedSettings) {
+			$setting = $record.Setting
+			$settingName = if ($setting.settingName) { [string]$setting.settingName } elseif ($setting.setting) { [string]$setting.setting } else { 'Unknown setting' }
+			$statusText = [string]$setting.state
+			$color = if ($statusText -ieq 'conflict') { 'Yellow' } else { 'Red' }
+			Write-Host ('[!!] {0} ({1})' -f $settingName, $statusText) -ForegroundColor $color
+			if ($record.PolicyState.displayName) { Write-Host ('     Policy: {0}' -f $record.PolicyState.displayName) -ForegroundColor White }
+			$expected = $null
+			if ($settingName -match '(?i)minimum.*(?:operating system|os).*version' -and $null -ne $record.Policy) { $expected = $record.Policy.minimumOsVersion }
+			if (-not [string]::IsNullOrWhiteSpace([string]$expected)) { Write-Host ('     Required: {0}' -f $expected) -ForegroundColor White }
+			if (-not [string]::IsNullOrWhiteSpace([string]$setting.currentValue)) { Write-Host ('     Actual:   {0}' -f $setting.currentValue) -ForegroundColor White }
+			if ($setting.errorCode) { Write-Host ('     Error code: {0}' -f $setting.errorCode) -ForegroundColor Yellow }
+			if ($setting.errorDescription) { Write-Host ('     Error: {0}' -f $setting.errorDescription) -ForegroundColor Yellow }
+			if ($statusText -ieq 'conflict' -and @($setting.sources).Count -gt 0) {
+				$sourceNames = @($setting.sources | ForEach-Object { if ($_.displayName) { [string]$_.displayName } elseif ($_.id) { [string]$_.id } } | Where-Object { $_ } | Sort-Object -Unique)
+				if ($sourceNames.Count -gt 0) { Write-Host ('     Conflicting sources: {0}' -f ($sourceNames -join ', ')) -ForegroundColor Yellow }
+			}
+			$graceExpiry = [datetimeoffset]::MinValue
+			if ([datetimeoffset]::TryParse([string]$setting.complianceGracePeriodExpirationDateTime, [ref]$graceExpiry)) {
+				Write-Host ('     Compliance grace expires: {0}' -f $graceExpiry.ToLocalTime().ToString('yyyy-MM-dd HH:mm zzz')) -ForegroundColor White
+			}
+			Write-Host
+		}
+	}
+	elseif ($noncompliantPolicies.Count -gt 0) {
+		foreach ($record in $noncompliantPolicies) { Write-Host ('[!!] {0}: noncompliant; Graph did not report failing setting details.' -f $record.PolicyState.displayName) -ForegroundColor Red }
+	}
+	elseif ($settings.Count -gt 0) { Write-Host '[OK] No noncompliant, error, or conflict setting states were reported.' -ForegroundColor Green }
+	elseif ($records.Count -eq 0) { Write-Host 'No compliance policy state details were reported.' -ForegroundColor Yellow }
+	else { Write-Host 'No per-setting results were reported.' -ForegroundColor Yellow }
+
+	Write-Host
+	Write-IntunerBold -Text 'COMPLIANCE DETAILS' -ForegroundColor Cyan
+	Write-Host ('-' * 42) -ForegroundColor Cyan
+	Write-Host ('Last check-in:       {0}' -f (Format-IntunerDeviceAge -Value $device.lastSyncDateTime)) -ForegroundColor White
+	$policyStates = @($records | Where-Object { $null -eq $_.Setting } | ForEach-Object { $_.PolicyState })
+	$lastEvaluation = @($policyStates | Where-Object { $_.lastReportedDateTime } | Sort-Object { [datetimeoffset]::Parse([string]$_.lastReportedDateTime) } -Descending | Select-Object -First 1)
+	$lastEvaluationText = if ($lastEvaluation.Count -gt 0) { Format-IntunerDeviceAge -Value $lastEvaluation[0].lastReportedDateTime } else { 'Unavailable' }
+	Write-Host ('Last evaluation:     {0}' -f $lastEvaluationText) -ForegroundColor White
+	$validityDays = @($records | Where-Object { $null -eq $_.Setting -and $null -ne $_.Policy -and $null -ne $_.Policy.validityPeriodInDays } | ForEach-Object { [string]$_.Policy.validityPeriodInDays } | Sort-Object -Unique)
+	$validityText = if ($validityDays.Count -gt 0) { '{0} days' -f ($validityDays -join ', ') } else { 'Not exposed by the available policy data' }
+	Write-Host ('Compliance validity: {0}' -f $validityText) -ForegroundColor White
+	$reportedActions = [System.Collections.Generic.List[string]]::new()
+	foreach ($record in $records | Where-Object { $null -eq $_.Setting -and $null -ne $_.Policy }) {
+		foreach ($rule in @($record.Policy.scheduledActionsForRule)) {
+			foreach ($action in @($rule.scheduledActionConfigurations)) {
+				if ($null -eq $action) { continue }
+				$reportedActions.Add(('{0}: {1} (grace period {2} hours)' -f $record.Policy.displayName, $action.actionType, $action.gracePeriodHours))
+			}
+		}
+	}
+	if ($reportedActions.Count -gt 0) {
+		Write-Host 'Configured noncompliance actions:' -ForegroundColor White
+		foreach ($action in @($reportedActions | Sort-Object -Unique)) { Write-Host ('  {0}' -f $action) -ForegroundColor White }
+	}
+	else { Write-Host 'Configured noncompliance actions: Unavailable' -ForegroundColor Yellow }
+
+	Write-Host
+	Write-IntunerBold -Text 'POSSIBLE CAUSE' -ForegroundColor Cyan
+	Write-Host ('-' * 42) -ForegroundColor Cyan
+	if ($failedSettings.Count -gt 0) {
+		Write-Host 'Intune reported the settings marked above as noncompliant, errored, or conflicting.' -ForegroundColor White
+		if (@($failedSettings | Where-Object { $_.Setting.state -ieq 'conflict' }).Count -gt 0) {
+			Write-Host 'Conflicting setting sources are shown where Graph returned them; review overlapping policy assignments.' -ForegroundColor Yellow
+		}
+	}
+	elseif ($noncompliantPolicies.Count -gt 0) {
+		Write-Host 'The device reports noncompliant policies, but Graph did not include per-setting details. Check the device in and review the policy states in Intune.' -ForegroundColor Yellow
+	}
+	elseif ($records.Count -eq 0) {
+		Write-Host 'The cause cannot be determined because no device compliance policy states were reported.' -ForegroundColor Yellow
+	}
+	else { Write-Host 'No failing setting was reported in this snapshot.' -ForegroundColor Green }
+	foreach ($warning in @($diagnostics.Warnings | Select-Object -Unique)) { Write-Host $warning -ForegroundColor Yellow }
+}
+
 function Get-IntunerDeviceTimeline {
 	<#
 	.SYNOPSIS
@@ -364,7 +765,8 @@ function Invoke-DeviceLookup {
 			try {
 				if (-not (Test-GraphAccess -RequiredScopes $script:deviceLookupScopes)) { return }
 				$hardwareDetails = Invoke-WithSpinner -Action {
-					$uri = Resolve-IntunerGraphUri -Uri "https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/$($device.id)?`$select=physicalMemoryInBytes,totalStorageSpaceInBytes,freeStorageSpaceInBytes" -AllowGlobalTemplate
+					$encodedDeviceId = [uri]::EscapeDataString([string]$device.id)
+					$uri = Resolve-IntunerGraphUri -Uri "https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/$($encodedDeviceId)?`$select=physicalMemoryInBytes,totalStorageSpaceInBytes,freeStorageSpaceInBytes,isEncrypted,partnerReportedThreatState,deviceHealthAttestationState,deviceActionResults" -AllowGlobalTemplate
 					Invoke-MgGraphRequest -Method GET -Uri $uri -ErrorAction Stop
 				}
 			}
@@ -379,9 +781,10 @@ function Invoke-DeviceLookup {
 
 			$policyCache = @{}
 			$policyCacheIdentity = $script:irGraphCacheIdentity
+			$diagnosticCache = @{}
 			while ($true) {
 				if ($script:irUiActive) {
-					foreach ($irAction in @(@('S', 'Sync'), @('C', 'Compliance policies'), @('P', 'Configuration policies'), @('A', 'Apps'), @('T', 'Scripts'), @('L', 'Timeline'))) {
+					foreach ($irAction in @(@('S', 'Sync'), @('C', 'Compliance policies'), @('P', 'Configuration policies'), @('A', 'Apps'), @('T', 'Scripts'), @('L', 'Timeline'), @('H', 'Health check'), @('X', 'Compliance troubleshooter'))) {
 						if (-not @($script:irUiActions | Where-Object { $_.Key -eq $irAction[0] }).Count) { $script:irUiActions.Add([pscustomobject]@{ Key = $irAction[0]; Text = $irAction[1] }) }
 					}
 				}
@@ -391,11 +794,22 @@ function Invoke-DeviceLookup {
 					continue
 				}
 				if ($actionChoice -in @('', 'ESC')) { return $actionChoice }
-				if ($actionChoice -notin @('C', 'P', 'A', 'T', 'L')) { continue }
+				if ($actionChoice -notin @('C', 'P', 'A', 'T', 'L', 'H', 'X')) { continue }
 
 				Show-IntunerHeader -View ('Device Lookup -> {0}' -f $device.deviceName)
 				Write-IntunerDeviceDetails -Device $device -HardwareDetails $hardwareDetails
 				foreach ($warning in ($detailWarnings | Select-Object -Unique)) { Write-Host $warning -ForegroundColor Yellow }
+
+				if ($actionChoice -eq 'H') {
+					$diagnosticDetails = $hardwareDetails
+					if ($null -eq $diagnosticDetails) { $diagnosticDetails = $device }
+					Show-IntunerDeviceHealthCheck -Device $device -ManagedDeviceDetails $diagnosticDetails -Cache $diagnosticCache
+					continue
+				}
+				if ($actionChoice -eq 'X') {
+					Show-IntunerComplianceTroubleshooter -Device $device -Cache $diagnosticCache
+					continue
+				}
 
 				if ($actionChoice -eq 'L') {
 					$timeline = Invoke-WithSpinner -Action { Get-IntunerDeviceTimeline -Device $device }

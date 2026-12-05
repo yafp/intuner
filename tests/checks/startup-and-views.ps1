@@ -306,7 +306,7 @@ catch { $failures.Add(('Service health core regression: {0}' -f $_.Exception.Mes
 
 try {
 	& {
-		foreach ($irName in @('Get-IntunerLayout', 'Get-GraphErrorDetail', 'Write-IntunerDeviceDetails', 'Invoke-DeviceLookup', 'Test-IntunerApplicationAuth', 'Get-IntunerAssignmentRequiredScopes', 'Show-IntunerGlobalSearch', 'Read-IntunerMenuSelection', 'Write-IntunerTable', 'Write-IntunerCatalogSearchResults', 'ConvertFrom-IntunerSearchQuery', 'Wait-IntunerReport', 'Show-ReportCategoriesMenu', 'Show-RemediationsOverviewReport')) {
+		foreach ($irName in @('Get-IntunerLayout', 'Get-GraphErrorDetail', 'Write-IntunerDeviceDetails', 'Get-IntunerDeviceComplianceDiagnostics', 'Format-IntunerDeviceAge', 'Show-IntunerDeviceHealthCheck', 'Show-IntunerComplianceTroubleshooter', 'Invoke-DeviceLookup', 'Test-IntunerApplicationAuth', 'Get-IntunerAssignmentRequiredScopes', 'Show-IntunerGlobalSearch', 'Read-IntunerMenuSelection', 'Write-IntunerTable', 'Write-IntunerCatalogSearchResults', 'ConvertFrom-IntunerSearchQuery', 'Wait-IntunerReport', 'Show-ReportCategoriesMenu', 'Show-RemediationsOverviewReport')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
 			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
@@ -318,7 +318,7 @@ try {
 		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) return $Uri }
 		function Show-IntunerHeader { param($View) }
 		function Test-GraphAccess {
-			param($RequiredScopes)
+			param($RequiredScopes, [switch]$NoWaitOnMissingScopes)
 			$irState.CheckedScopes = @($RequiredScopes)
 			if ($irState.DenyPolicy -and 'DeviceManagementConfiguration.Read.All' -in $RequiredScopes) { return $false }
 			return $true
@@ -327,16 +327,37 @@ try {
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $irState.Prompts.Add([string]$Prompt); return $irState.Answers.Dequeue() }
 		function Write-Host { param($Object, $ForegroundColor, $BackgroundColor, [switch]$NoNewline) $irState.Colors.Add(@{ Text = [string]$Object; Color = [string]$ForegroundColor; Background = [string]$BackgroundColor }) }
 		function Write-IntunerBold { param($Text, $ForegroundColor, [switch]$NoNewline) $irState.Colors.Add(@{ Text = [string]$Text; Color = [string]$ForegroundColor }) }
+		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) return $Uri }
 		Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'Config [x] [X]'; Id = 'one' }) -Property @('Name', 'Id') -SearchTerm '[x]'
 		if (@($irState.Colors | Where-Object { $_.Color -eq 'Green' -and $_.Text -imatch '^\[x\]$' }).Count -ne 2) { throw 'Literal repeated result highlighting failed.' }
 		function Write-IntunerTable { param($Rows, $Property, $SearchTerm, [switch]$ColorAppState, [switch]$ColorResult) $irState.Rows = $Rows; $irState.TableProperty = @($Property); $irState.ColorResult = $ColorResult; $irState.SearchTerm = $SearchTerm; if ('Number' -in $Property) { $irState.Choices = $Rows } }
-		function Find-IntunerLookupMatches { param($Collection, $SearchTerm, $Select) return @([pscustomobject]@{ id = 'b'; deviceName = 'ASC-DE32'; serialNumber = 'B'; complianceState = 'noncompliant' }, [pscustomobject]@{ id = 'a'; deviceName = 'ASC-DE31'; serialNumber = 'A'; complianceState = 'compliant' }) }
-		function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) $irState.Events.Add($Uri); return @{} }
+		function Find-IntunerLookupMatches { param($Collection, $SearchTerm, $Select) return @([pscustomobject]@{ id = 'b'; deviceName = 'ASC-DE32'; serialNumber = 'B'; complianceState = 'noncompliant'; azureADDeviceId = '11111111-1111-1111-1111-111111111111' }, [pscustomobject]@{ id = 'a'; deviceName = 'ASC-DE31'; serialNumber = 'A'; complianceState = 'compliant'; azureADDeviceId = '22222222-2222-2222-2222-222222222222' }) }
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $ErrorAction)
+			$irState.Events.Add($Uri)
+			if ($Uri -match '/devices\(deviceId=') { return [pscustomobject]@{ trustType = 'AzureAd'; accountEnabled = $true } }
+			return [pscustomobject]@{ deviceHealthAttestationState = [pscustomobject]@{ bitLockerStatus = 'On' }; partnerReportedThreatState = 'secured'; deviceActionResults = @() }
+		}
 		function Get-GraphCollection {
 			param($Uri, [switch]$RetryThrottle)
-			if ($Uri -match '/deviceCompliancePolicyStates$') { $irState.Events.Add('compliance') }
+			if ($Uri -match '/deviceCompliancePolicyStates(?:\?.*)?$') { $irState.Events.Add('compliance') }
+			if ($Uri -match '/deviceCompliancePolicies(?:\?.*)?$') {
+				return @([pscustomobject]@{
+					id = 'policy-a'; displayName = 'Compliance A'; minimumOsVersion = '10.0.26200'; validityPeriodInDays = 30
+					scheduledActionsForRule = @([pscustomobject]@{ scheduledActionConfigurations = @([pscustomobject]@{ actionType = 'block'; gracePeriodHours = 24 }) })
+				})
+			}
 			if ($irState.Throttle -and $Uri -match '/device(?:CompliancePolicy|Configuration)States$') { throw ('TooManyRequests: internal payload ' * 100) }
-			if ($Uri -match '/deviceCompliancePolicyStates$') { return @([pscustomobject]@{ displayName = 'Compliance A'; state = 'compliant' }, [pscustomobject]@{ displayName = 'Compliance A'; state = 'compliant' }, [pscustomobject]@{ displayName = 'Compliance A'; state = 'error' }) }
+			if ($Uri -match '/deviceCompliancePolicyStates(?:\?.*)?$') {
+				return @(
+					[pscustomobject]@{ id = 'policy-a'; displayName = 'Compliance A'; state = 'compliant'; lastReportedDateTime = '2026-12-05T10:00:00Z'; settingStates = @([pscustomobject]@{ settingName = 'BitLocker'; state = 'compliant'; currentValue = 'On' }) }
+					[pscustomobject]@{ id = 'policy-a'; displayName = 'Compliance A'; state = 'compliant'; lastReportedDateTime = '2026-12-05T10:00:00Z'; settingStates = @([pscustomobject]@{ settingName = 'BitLocker'; state = 'compliant'; currentValue = 'On' }) }
+					[pscustomobject]@{ id = 'policy-a'; displayName = 'Compliance A'; state = 'error'; lastReportedDateTime = '2026-12-05T10:00:00Z'; settingStates = @(
+						[pscustomobject]@{ settingName = 'Minimum OS version'; state = 'nonCompliant'; currentValue = '10.0.26100' }
+						[pscustomobject]@{ settingName = 'Firewall'; state = 'conflict'; sources = @([pscustomobject]@{ displayName = 'Firewall Policy A' }, [pscustomobject]@{ displayName = 'Firewall Policy B' }) }
+					) }
+				)
+			}
 			if ($Uri -match '/deviceConfigurationStates$') { $irState.Events.Add('configuration'); return @([pscustomobject]@{ displayName = 'Configuration A'; state = 'succeeded' }) }
 			return @()
 		}
@@ -387,11 +408,21 @@ try {
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) if ($Prompt -like 'Press ENTER for another device*') { $irState.ActionSnapshots.Add(($script:irUiActions.Key -join ',')) }; return $irState.Answers.Dequeue() }
 		$irState.Answers.Enqueue('1'); $irState.Answers.Enqueue('C'); $irState.Answers.Enqueue('ESC')
 		[void](Invoke-DeviceLookup -DeviceName 'SC-DE3')
-		if ($irState.ActionSnapshots.Count -ne 2 -or @($irState.ActionSnapshots | Where-Object { $_ -ne 'S,C,P,A,T,L' }).Count) { throw 'Device sidebar actions must survive detail-view redraws.' }
+		if ($irState.ActionSnapshots.Count -ne 2 -or @($irState.ActionSnapshots | Where-Object { $_ -ne 'S,C,P,A,T,L,H,X' }).Count) { throw 'Device sidebar actions must survive detail-view redraws.' }
 		function Get-IntunerDeviceTimeline { param($Device) $irState.Events.Add(('timeline:{0}' -f $Device.id)); return [pscustomobject]@{ Rows = @([pscustomobject]@{ Date = '2026-12-04'; Result = 'success'; Event = 'Sync'; Source = 'Device' }); Warnings = @() } }
 		$irState.Events.Clear(); $irState.Answers.Enqueue('1'); $irState.Answers.Enqueue('L'); $irState.Answers.Enqueue('ESC')
 		[void](Invoke-DeviceLookup -DeviceName 'SC-DE3')
 		if ('timeline:a' -notin $irState.Events -or -not $irState.ColorResult -or ($irState.TableProperty -join ',') -ne 'Date,Result,Event,Source') { throw 'Timeline must load on demand for the selected device and render colored results.' }
+		$irState.Events.Clear(); $irState.Colors.Clear()
+		$irState.Answers.Enqueue('1'); $irState.Answers.Enqueue('H'); $irState.Answers.Enqueue('ESC')
+		[void](Invoke-DeviceLookup -DeviceName 'SC-DE3')
+		$irHealthOutput = ($irState.Colors | ForEach-Object { $_.Text }) -join ' '
+		if ($irHealthOutput -notmatch 'DEVICE HEALTH CHECK' -or $irHealthOutput -notmatch 'Entra join type: AzureAd' -or $irHealthOutput -notmatch 'BitLocker: Enabled' -or $irHealthOutput -notmatch 'Firewall: conflict' -or $irHealthOutput -notmatch 'Minimum OS policy: nonCompliant' -or $irHealthOutput -notmatch 'OVERALL HEALTH: WARNING' -or 'compliance' -notin $irState.Events) { throw 'Health check must combine managed-device, Entra, compliance-setting, and severity evidence.' }
+		$irState.Events.Clear(); $irState.Colors.Clear()
+		$irState.Answers.Enqueue('1'); $irState.Answers.Enqueue('X'); $irState.Answers.Enqueue('ESC')
+		[void](Invoke-DeviceLookup -DeviceName 'SC-DE3')
+		$irComplianceOutput = ($irState.Colors | ForEach-Object { $_.Text }) -join ' '
+		if ($irComplianceOutput -notmatch 'Minimum OS version' -or $irComplianceOutput -notmatch 'Required: 10\.0\.26200' -or $irComplianceOutput -notmatch 'Actual:\s+10\.0\.26100' -or $irComplianceOutput -notmatch 'Conflicting sources: Firewall Policy A, Firewall Policy B' -or $irComplianceOutput -notmatch 'block \(grace period 24 hours\)' -or 'compliance' -notin $irState.Events) { throw 'Compliance troubleshooter must show failing values, conflicts and configured grace actions.' }
 		$script:irUiActive = $false
 		function Show-IntunerHeader { param($View) }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $irState.Prompts.Add([string]$Prompt); return $irState.Answers.Dequeue() }
