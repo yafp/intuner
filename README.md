@@ -13,6 +13,7 @@ and a consistent responsive console UI.
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207.6-5391FE)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
+</div>
 
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_00_MainMenu.png)
 <details>
@@ -38,7 +39,7 @@ and a consistent responsive console UI.
 
 </details>
 
-</div>
+
 
 ## VERSION
 0.4.20261205-205517
