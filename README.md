@@ -50,7 +50,8 @@ and a consistent responsive console UI.
 You need at least the following PowerShell module installed
 - `Microsoft.Graph.Authentication`
 
-In case you are missing it - execute:
+In case you are missing it - please execute:
+
 `Install-Module -Name Microsoft.Graph.Authentication -Scope CurrentUser -Repository PSGallery`
 
   
