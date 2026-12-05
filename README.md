@@ -46,11 +46,20 @@ and a consistent responsive console UI.
 ## GETTING STARTED
 ### DEPENDENCIES
 #### POWERSHELL MODULES
-You need at least the following Powershell module installed
+You need at least the following PowerShell module installed
 - `Microsoft.Graph.Authentication`
+
+In case you are missing it - execute:
+`Install-Module -Name Microsoft.Graph.Authentication -Scope CurrentUser -Repository PSGallery`
+
   
 #### MICROSOFT GRAPH PERMISSIONS
-To be able to use all functions within Intuner you will need the following scopes:
+Permissions are checked per feature, so you don’t need every scope below for every task; use **About Intuner** to 
+- see which are available
+- and request missing ones when needed (admin consent may be required).
+
+Overall the following scopes are used:
+
 - `Device.Read.All`
 - `DeviceManagementApps.Read.All`
 - `DeviceManagementConfiguration.Read.All`
@@ -65,12 +74,15 @@ To be able to use all functions within Intuner you will need the following scope
 - `ServiceHealth.Read.All`
 - `User.Read.All`
 
+
+
 The **About Intuner** view shows an overview about all scopes and their availability for the account.
 
 ### LAUNCHING IT
-Currently Intuner does not yet support an install routine. Therefor you have to
+Currently Intuner does not yet support an install routine. Therefore you have to
 - Download / unpack the current source
-- Execute `intuner.ps1`
+- Execute `.\src\intuner.ps1`
+
 
 ## USAGE
 ### FUNCTIONS
