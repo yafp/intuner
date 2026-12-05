@@ -24,10 +24,32 @@ jobs:
         include:
           - shell: powershell
             version: '5.1'
+            graphAuthVersion: '2.25.0'
           - shell: pwsh
             version: '7.6'
+            graphAuthVersion: '2.41.2'
     steps:
       - uses: actions/checkout@v4
+      - name: Install Microsoft Graph Authentication
+        shell: ${{ matrix.shell }}
+        env:
+          INTUNER_GRAPH_AUTH_VERSION: ${{ matrix.graphAuthVersion }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-Module `
+            -Name Microsoft.Graph.Authentication `
+            -RequiredVersion $env:INTUNER_GRAPH_AUTH_VERSION `
+            -Scope CurrentUser `
+            -Repository PSGallery `
+            -Force `
+            -ErrorAction Stop
+          Import-Module `
+            -Name Microsoft.Graph.Authentication `
+            -RequiredVersion $env:INTUNER_GRAPH_AUTH_VERSION `
+            -ErrorAction Stop
+          Get-Module -Name Microsoft.Graph.Authentication |
+            Select-Object Name, Version |
+            Format-Table -AutoSize
       - name: Run offline checks
         shell: ${{ matrix.shell }}
         env:
