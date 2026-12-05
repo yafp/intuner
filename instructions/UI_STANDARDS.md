@@ -109,13 +109,23 @@ Examples:
 Example:
 
 ```text
-[1] Help
-[2] Search
-[3] Reload
+[ESC] Return
+
+[R] Reload
+[C] CSV
+[S] Search
+[PgUp] Previous page
+[PgDn] Next page
+
+[1] View-specific action
 ```
 
 - Highlight actionable keys in bold magenta.
-- Use numeric shortcuts for contextual actions in every view. Preserve existing numeric action keys and assign unused digits to the remaining actions; shortcuts may differ between views.
+- Group sidebar actions in this order: universal actions, a blank line, shared Graph-view actions, a blank line, and view-specific actions.
+- Except on Main Menu, show `[ESC] Return` as the universal action.
+- Keep shared character shortcuts consistent across Graph views: `[R]` Reload, `[C]` CSV export, and `[S]` Search when available. Show `[PgUp]` and `[PgDn]` when the current view has multiple pages.
+- Use numeric shortcuts for view-specific actions. Preserve explicit numeric keys and assign unused digits to other view-specific actions.
+- Main Menu has no sidebar actions.
 - Keep surrounding descriptions non-bold.
 - The Sidebar must not contain information required to understand the primary Content area.
 - Essential information belongs in the Content area.
@@ -375,7 +385,8 @@ Use colors consistently throughout the application:
 
 Preferred global conventions:
 
-- Numbered contextual actions - Refresh, search, export, and optional data loading where applicable; use the numbers displayed in the current view.
+- Shared character shortcuts - Reload (`R`), CSV export (`C`), and new search (`S`) when available in Graph views.
+- Numbered contextual actions - View-specific actions; use the numbers displayed in the current view.
 - `ESC` - Cancel or return to the previous view where appropriate.
 - `PAGE UP` - Previous page.
 - `PAGE DOWN` - Next page.

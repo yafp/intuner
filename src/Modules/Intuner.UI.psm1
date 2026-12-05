@@ -111,9 +111,9 @@ function Get-IntunerDisplayedPrompt {
 function Get-IntunerNumberedActions {
 	<#
 	.SYNOPSIS
-		Assigns numeric shortcuts to contextual actions.
+		Assigns shared character or view-specific numeric shortcuts to contextual actions.
 	.DESCRIPTION
-		Preserves existing numeric keys and assigns unused digits to other actions in display order.
+		Preserves R for reload, C for CSV export, and S for search; preserves existing numeric keys and assigns unused digits to view-specific actions.
 	.PARAMETER actions
 		Current contextual actions.
 	.EXAMPLE
@@ -121,7 +121,7 @@ function Get-IntunerNumberedActions {
 	.EXAMPLE
 		Get-Help Get-IntunerNumberedActions -Full
 	.NOTES
-		OriginalKey identifies the action for its existing handler.
+		OriginalKey identifies the action for its existing handler. Group identifies shared or view-specific sidebar actions.
 	.LINK
 		https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_functions
 	#>
@@ -130,29 +130,43 @@ function Get-IntunerNumberedActions {
 	$used = @($actions | Where-Object { [string]$_.Key -match '^[0-9]$' } | ForEach-Object { [string]$_.Key })
 	foreach ($action in $actions) {
 		$original = [string]$action.Key
-		if ($original -match '^[0-9]$') { $number = $original }
+		$text = [string]$action.Text
+		$group = 'View'
+		$isSharedAction = ($original -eq 'R' -and $text -match '(?i)\b(?:reload|refresh)\b') -or
+			($original -eq 'C' -and $text -match '(?i)\b(?:csv|export)\b') -or
+			($original -eq 'S' -and $text -match '(?i)\bsearch\b')
+		if ($isSharedAction) {
+			$number = $original
+			$group = 'Shared'
+			$text = switch ($original) {
+				'R' { 'Reload' }
+				'C' { 'CSV' }
+				'S' { 'Search' }
+			}
+		}
+		elseif ($original -match '^[0-9]$') { $number = $original }
 		else {
 			$number = @($digits | Where-Object { $_ -notin $used } | Select-Object -First 1)
 			if ($number.Count -eq 0) { throw 'Too many contextual actions for numeric shortcuts.' }
 			$number = [string]$number[0]
 			$used += $number
 		}
-		[pscustomobject]@{ Key = $number; OriginalKey = $original; Text = $action.Text }
+		[pscustomobject]@{ Key = $number; OriginalKey = $original; Text = $text; Group = $group }
 	}
 }
 
 function Resolve-IntunerActionKey {
 	<#
 	.SYNOPSIS
-		Resolves a displayed numeric action to its internal key.
+		Resolves a displayed action shortcut to its internal key.
 	.DESCRIPTION
-		Rejects the former letter shortcut when a numbered action replaces it.
+		Resolves shared character shortcuts and view-specific numeric shortcuts, rejecting replaced view-specific letters.
 	.PARAMETER key
 		Single key entered by the user.
 	.PARAMETER actions
-		Numbered actions from Get-IntunerNumberedActions.
+		Actions from Get-IntunerNumberedActions.
 	.EXAMPLE
-		Resolve-IntunerActionKey -Key '1' -Actions $actions
+		Resolve-IntunerActionKey -Key 'R' -Actions $actions
 	.EXAMPLE
 		Get-Help Resolve-IntunerActionKey -Full
 	.NOTES
@@ -391,23 +405,28 @@ function Write-IntunerScreen {
 	$contentWidth = [math]::Max(1, $layout.ContentWidth - 2)
 	$sidebarX = 1 + $layout.ContentWidth
 	$irMainMenu = $script:irUiView -eq 'Main Menu'
-	$irEmptySidebar = $script:irUiView -in @('Main Menu', 'Global Search', 'Device Lookup', 'Device Lookup (only Intune-managed devices)', 'User Lookup', 'Reports -> Report Categories', 'Audit & Change History', 'Hygiene Scanner')
-	$irSidebarActions = if ($irEmptySidebar) { @() } else { @(Get-IntunerNumberedActions -Actions @($script:irUiActions.ToArray() | Where-Object { $_.Key -notin @('ENTER', 'ESC') })) }
+	$irSidebarActions = if ($irMainMenu) { @() } else { @(Get-IntunerNumberedActions -Actions @($script:irUiActions.ToArray() | Where-Object { $_.Key -notin @('ENTER', 'ESC') })) }
+	$irReturnAction = if ($irMainMenu) { @() } else { @([pscustomobject]@{ Key = 'ESC'; OriginalKey = 'ESC'; Text = 'Return'; Group = 'Universal' }) }
+	$irSharedActions = @($irSidebarActions | Where-Object Group -eq 'Shared' | Sort-Object { @('R', 'C', 'S').IndexOf([string]$_.Key) })
+	$irViewActions = @($irSidebarActions | Where-Object Group -ne 'Shared')
+	$irVisibleSidebarActions = [System.Collections.Generic.List[object]]::new()
 	$irVisibleActionKeys = [System.Collections.Generic.List[string]]::new()
 	if ($layout.HasSidebar) {
 		for ($row = 5; $row -lt ($height - 3); $row++) { & $drawAt $row $sidebarX '|' 'DarkGray' }
-		if ($irSidebarActions.Count -gt 0) { & $drawAt 5 ($sidebarX + 2) 'ACTIONS' 'Cyan' -Bold }
-		$actionRow = 6
-		foreach ($action in $irSidebarActions) {
-			if ($actionRow -ge ($height - 4)) { break }
-			$irVisibleActionKeys.Add([string]$action.Key)
-			& $drawAt $actionRow ($sidebarX + 2) ('[{0}]' -f $action.Key) 'Magenta' -Bold
-			& $drawAt $actionRow ($sidebarX + 2 + [string]$action.Key.Length + 2) ([string]$action.Text) 'White'
-			$actionRow++
+		if (-not $irMainMenu) { & $drawAt 5 ($sidebarX + 2) 'ACTIONS' 'Cyan' -Bold }
+		# Reserve space for Return, both group separators, and page controls before view-specific actions.
+		$irSidebarActionSlots = [math]::Max(0, $height - 15)
+		foreach ($action in $irReturnAction) { $irVisibleSidebarActions.Add($action) }
+		foreach ($action in @($irSharedActions) + @($irViewActions)) {
+			if ($irSidebarActionSlots -le 0) { break }
+			$irVisibleSidebarActions.Add($action)
+			$irSidebarActionSlots--
 		}
 	}
 
-	$irSupplementalActions = @($irSidebarActions | Where-Object { $_.Key -notin $irVisibleActionKeys })
+	$irVisibleSidebarKeys = @($irVisibleSidebarActions | ForEach-Object { [string]$_.Key })
+	$irAllSidebarActions = @($irReturnAction) + @($irSidebarActions)
+	$irSupplementalActions = @($irAllSidebarActions | Where-Object { $_.Key -notin $irVisibleSidebarKeys })
 	$irActionRows = (Get-IntunerActionRows -Actions $irSupplementalActions -Width $contentWidth -MaximumRows ([math]::Min(2, $layout.BodyHeight - 2))).Rows
 	foreach ($action in $irSupplementalActions) { $irVisibleActionKeys.Add([string]$action.Key) }
 	$irEffectiveBodyHeight = $layout.BodyHeight - @($irActionRows).Count
@@ -543,6 +562,34 @@ function Write-IntunerScreen {
 	$script:irUiPageItemIds = @($currentPage.ItemIds)
 	$script:irUiPageStartLine = [int]$currentPage.Lines[0]
 	$script:irUiPageAnchor = [string]$currentPage.ItemIds[0]
+
+	if ($layout.HasSidebar -and -not $irMainMenu) {
+		$irSidebarCursor = [pscustomobject]@{ Row = 6 }
+		$irSidebarLastRow = $height - 4
+		$drawSidebarAction = {
+			param($action)
+			if ($irSidebarCursor.Row -ge $irSidebarLastRow) { return }
+			$irVisibleActionKeys.Add([string]$action.Key)
+			& $drawAt $irSidebarCursor.Row ($sidebarX + 2) ('[{0}]' -f $action.Key) 'Magenta' -Bold
+			& $drawAt $irSidebarCursor.Row ($sidebarX + 2 + [string]$action.Key.Length + 2) ([string]$action.Text) 'White'
+			$irSidebarCursor.Row++
+		}
+		foreach ($action in $irVisibleSidebarActions | Where-Object Group -eq 'Universal') { & $drawSidebarAction $action }
+		if ($irSidebarCursor.Row -lt $irSidebarLastRow) { $irSidebarCursor.Row++ }
+		foreach ($action in $irVisibleSidebarActions | Where-Object Group -eq 'Shared') { & $drawSidebarAction $action }
+		if ($pageCount -gt 1) {
+			foreach ($action in @(
+				[pscustomobject]@{ Key = 'PgUp'; Text = 'Previous page' }
+				[pscustomobject]@{ Key = 'PgDn'; Text = 'Next page' }
+			)) {
+				if ($irSidebarCursor.Row -ge $irSidebarLastRow) { break }
+				& $drawSidebarAction $action
+			}
+		}
+		if ($irSidebarCursor.Row -lt $irSidebarLastRow) { $irSidebarCursor.Row++ }
+		foreach ($action in $irVisibleSidebarActions | Where-Object Group -eq 'View') { & $drawSidebarAction $action }
+	}
+
 	for ($offset = 0; $offset -lt [math]::Min($pageSize, $currentPage.Lines.Count); $offset++) {
 		$lineIndex = $currentPage.Lines[$offset]
 		& $drawSegments (5 + $offset) ($contentX + 1) $wrapped[$lineIndex] $contentWidth

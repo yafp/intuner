@@ -20,10 +20,6 @@ and a consistent responsive console UI.
 ## VERSION
 0.4.20261204-153152
 
-## COMPATIBILITY
-- Windows PowerShell 5.1 and PowerShell 7.6 are the current compatibility targets. Offline core checks were run on 5.1.26100.9711 and 7.6.10.
-- Microsoft.Graph.Authentication 2.25.0 on 5.1 and 2.41.2 on 7.6.10 were verified to import and expose the required commands. Live Graph behavior and other versions were not verified in these checks.
-
 ## GETTING STARTED
 ### DEPENDENCIES
 #### POWERSHELL MODULES
@@ -91,3 +87,7 @@ The following describes the Intuner functionality on a high-level. Only major fu
 - **E** exits from the Main Menu and offers to disconnect Microsoft Graph.
 
 Contextual actions appear in the sidebar when space permits. The same shortcuts remain usable when the sidebar is hidden.
+
+## COMPATIBILITY
+- Windows PowerShell 5.1 and PowerShell 7.6 are the current compatibility targets. Offline core checks were run on 5.1.26100.9711 and 7.6.10.
+- Microsoft.Graph.Authentication 2.25.0 on 5.1 and 2.41.2 on 7.6.10 were verified to import and expose the required commands. Live Graph behavior and other versions were not verified in these checks.

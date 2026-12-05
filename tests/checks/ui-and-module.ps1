@@ -4,16 +4,29 @@ try {
 		[pscustomobject]@{ Key = 'L'; Text = 'Timeline' }
 		[pscustomobject]@{ Key = '4'; Text = 'Existing four' }
 		[pscustomobject]@{ Key = 'R'; Text = 'Reload' }
+		[pscustomobject]@{ Key = 'C'; Text = 'export CSV' }
+		[pscustomobject]@{ Key = 'S'; Text = 'new search' }
+		[pscustomobject]@{ Key = 'S'; Text = 'Sync' }
+		[pscustomobject]@{ Key = 'C'; Text = 'Compliance policies' }
 	))
-	if (($irNumbered.Key -join ',') -ne '1,2,4,3' -or
+	if (($irNumbered.Key -join ',') -ne '1,2,4,R,C,S,3,5' -or
 		(Resolve-IntunerActionKey -Key '2' -Actions $irNumbered) -ne 'L' -or
 		(Resolve-IntunerActionKey -Key '4' -Actions $irNumbered) -ne '4' -or
 		$null -ne (Resolve-IntunerActionKey -Key 'L' -Actions $irNumbered) -or
+		(Resolve-IntunerActionKey -Key 'R' -Actions $irNumbered) -ne 'R' -or
+		(Resolve-IntunerActionKey -Key 'C' -Actions $irNumbered) -ne 'C' -or
+		(Resolve-IntunerActionKey -Key 'S' -Actions $irNumbered) -ne 'S' -or
+		(Resolve-IntunerActionKey -Key '3' -Actions $irNumbered) -ne 'S' -or
+		@($irNumbered | Where-Object { $_.Group -eq 'Shared' }).Count -ne 3 -or
 		(Resolve-IntunerActionKey -Key 'Z' -Actions $irNumbered) -ne 'Z') {
-		throw 'Numeric action keys must preserve existing digits, route to their handlers and reject replaced letter shortcuts.'
+		throw 'Shared character shortcuts and view-specific numeric shortcuts must preserve handlers and reject replaced view-specific letters.'
+	}
+	$irViewAction = @(Get-IntunerNumberedActions -Actions @([pscustomobject]@{ Key = 'S'; Text = 'Sync' }))
+	if ($irViewAction[0].Key -ne '1' -or $null -ne (Resolve-IntunerActionKey -Key 'S' -Actions $irViewAction)) {
+		throw 'A view-specific action that happens to use a shared character must still receive a number.'
 	}
 }
-catch { $failures.Add(('Numbered actions core regression: {0}' -f $_.Exception.Message)) }
+catch { $failures.Add(('Sidebar shortcut core regression: {0}' -f $_.Exception.Message)) }
 
 try {
 	$moduleInfo = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
@@ -273,14 +286,15 @@ try {
 				Write-IntunerMenuOption -Key '1' -Text 'Menu item'
 				Write-IntunerScreen
 				$irSubmenuFrame = $irCapture.ToString()
-				if ([regex]::Matches($irSubmenuFrame, 'Menu item').Count -ne 1 -or $irSubmenuFrame -match 'ACTIONS|Use Sidebar actions' -or $script:irUiActions.Count -ne 0) { throw ('Menu options must appear only in content: {0}.' -f $irMenuView) }
+				if ([regex]::Matches($irSubmenuFrame, 'Menu item').Count -ne 1 -or $irSubmenuFrame -match 'Use Sidebar actions' -or $script:irUiActions.Count -ne 0) { throw ('Menu options must appear only in content: {0}.' -f $irMenuView) }
+				if ($irLayout.HasSidebar -and ($irSubmenuFrame -notmatch 'ACTIONS' -or $irSubmenuFrame -notmatch '\[1;95m\[ESC\]' -or $irSubmenuFrame -notmatch 'Return')) { throw ('Non-main menu views must show their universal Return action: {0}.' -f $irMenuView) }
 				if ($irLayout.HasSidebar -and -not $irSubmenuFrame.Contains(("{0}[6;{1}H{0}[0;90m|" -f $irEscape, (2 + $irLayout.ContentWidth)))) { throw 'Menu Sidebar cleanup must preserve the shared frame.' }
 				[void]$irCapture.GetStringBuilder().Clear()
 				Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER or ESC to return: '
 				Write-IntunerScreen
 				$irActionFrame = $irCapture.ToString()
-				if (($script:irUiActions.Key -join ',') -ne 'R') { throw 'Only contextual reload, not ENTER/ESC navigation, belongs in Sidebar actions.' }
-				if ($irMenuView -ne 'Reports -> Device Reports' -and $irActionFrame -match 'ACTIONS') { throw 'Entry-view Sidebars must stay empty even when prompt actions are registered.' }
+				if (($script:irUiActions.Key -join ',') -ne 'R') { throw 'Prompt navigation must not be registered as a view-specific action.' }
+				if ($irActionFrame -notmatch '\[1;95m\[ESC\]' -or $irActionFrame -notmatch 'Return' -or $irActionFrame -notmatch '\[1;95m\[R\]' -or $irActionFrame -notmatch 'Reload') { throw 'Every non-main view must show universal Return and shared reload actions when available.' }
 				if ($irActionFrame -notmatch '\[1;95mESC') { throw 'Footer ESC must be bold magenta.' }
 			}
 			foreach ($irPlainPrompt in @('Enter hostname or part of hostname: ', 'Enter part of a user name, login, UPN, or email: ', 'Select a category: ')) {
@@ -288,12 +302,12 @@ try {
 				if (@($script:irUiPromptSegments | Where-Object { $_.Color -ne 'White' -or $_.Bold }).Count) { throw 'Ordinary prompt words such as Enter and a must stay white.' }
 			}
 			foreach ($irCase in @(
-				@{ Prompt = 'Press S for a new search, R to reload, or ENTER or ESC to return: '; Keys = @('1', '2'); Expected = 'Press ENTER or ESC to return: ' }
-				@{ Prompt = 'Press L to list unlinked, R to reload, or ENTER or ESC to return, C to export CSV: '; Keys = @('1', '2', '3'); Expected = 'Press ENTER or ESC to return: ' }
+				@{ Prompt = 'Press S for a new search, R to reload, or ENTER or ESC to return: '; Keys = @('S', 'R'); Expected = 'Press ENTER or ESC to return: ' }
+				@{ Prompt = 'Press L to list unlinked, R to reload, or ENTER or ESC to return, C to export CSV: '; Keys = @('1', 'R', 'C'); Expected = 'Press ENTER or ESC to return: ' }
 				@{ Prompt = 'Press ENTER or ESC to return to Main Menu, M to request missing scopes, R to reconnect after approval: '; Keys = @('1', '2'); Expected = 'Press ENTER or ESC to return to Main Menu: ' }
-				@{ Prompt = 'Press C to export CSV, or ENTER or ESC to return: '; Keys = @('1'); Expected = 'Press ENTER or ESC to return: ' }
-				@{ Prompt = 'Press R to reload: '; Keys = @('1'); Expected = '' }
-				@{ Prompt = 'Press L to list devices without user, R to reload: '; Keys = @('1'); Expected = 'Press 2 to reload: ' }
+				@{ Prompt = 'Press C to export CSV, or ENTER or ESC to return: '; Keys = @('C'); Expected = 'Press ENTER or ESC to return: ' }
+				@{ Prompt = 'Press R to reload: '; Keys = @('R'); Expected = '' }
+				@{ Prompt = 'Press L to list devices without user, R to reload: '; Keys = @('1', 'R'); Expected = '' }
 			)) {
 				Show-IntunerHeader -View 'Test detail'
 				Write-IntunerPrompt -Prompt $irCase.Prompt
@@ -342,7 +356,31 @@ try {
 					[void]$irCapture.GetStringBuilder().Clear()
 					Write-IntunerScreen
 					$irReportFrame = $irCapture.ToString()
-					if ([regex]::Matches($irReportFrame, 'reload').Count -ne 1 -or [regex]::Matches($irReportFrame, 'export CSV').Count -ne 1 -or $irReportFrame -notmatch '\[1;95mENTER' -or $irReportFrame -notmatch '\[1;95mESC') { throw 'Report actions must be displayed once while return keys remain visible after resizing.' }
+					$irReloadCount = [regex]::Matches($irReportFrame, 'Reload').Count
+					$irCsvCount = [regex]::Matches($irReportFrame, 'CSV').Count
+					$irHasEnter = $irReportFrame -match '\[1;95mENTER'
+					$irHasEsc = $irReportFrame -match '\[1;95mESC'
+					if ($irReloadCount -ne 1 -or $irCsvCount -ne 1 -or -not $irHasEnter -or -not $irHasEsc) { throw 'Report actions must be displayed once while return keys remain visible after resizing.' }
+				}
+				$irTestWidth = 110
+				Show-IntunerHeader -View 'Reports -> Paginated example'
+				Write-IntunerPrompt -Prompt 'Press S for a new search, R to reload, or ENTER or ESC to return, C to export CSV, L to show details: '
+				for ($irIndex = 0; $irIndex -lt ($irLayout.BodyHeight + 2); $irIndex++) { Write-Host "Result $irIndex" }
+				[void]$irCapture.GetStringBuilder().Clear()
+				Write-IntunerScreen
+				$irPaginatedFrame = [regex]::Replace($irCapture.ToString(), '\x1b\[[0-9;?]*[A-Za-z]', '')
+				$irActionKeyMatches = [regex]::Matches($irCapture.ToString(), '\x1b\[(\d+);\d+H\x1b\[1;95m\[(ESC|R|C|S|PgUp|PgDn|1)\]')
+				$irActionRows = @($irActionKeyMatches | ForEach-Object { [int]$_.Groups[1].Value })
+				if ($irPaginatedFrame.IndexOf('[ESC]') -ge $irPaginatedFrame.IndexOf('[R]') -or
+					$irPaginatedFrame.IndexOf('[R]') -ge $irPaginatedFrame.IndexOf('[C]') -or
+					$irPaginatedFrame.IndexOf('[C]') -ge $irPaginatedFrame.IndexOf('[S]') -or
+					$irPaginatedFrame.IndexOf('[S]') -ge $irPaginatedFrame.IndexOf('[PgUp]') -or
+					$irPaginatedFrame.IndexOf('[PgUp]') -ge $irPaginatedFrame.IndexOf('[PgDn]') -or
+					$irPaginatedFrame.IndexOf('[PgDn]') -ge $irPaginatedFrame.IndexOf('[1]') -or
+					$irActionRows.Count -lt 7 -or
+					($irActionRows[1] - $irActionRows[0]) -ne 2 -or
+					($irActionRows[6] - $irActionRows[5]) -ne 2) {
+					throw 'Sidebar actions must be grouped as ESC, shared R/C/S, page navigation, and numbered view actions with blank separators.'
 				}
 			}
 			finally { Set-Item -Path Function:\Get-IntunerLayout -Value $irRealLayout }
@@ -377,7 +415,7 @@ try {
 			for ($irLineIndex = 0; $irLineIndex -lt ($irLayout.BodyHeight + 2); $irLineIndex++) { Write-Host ('Health item {0}' -f $irLineIndex) }
 			Write-IntunerScreen
 			$irHealthFrame = $irCapture.ToString()
-			if ($irHealthFrame -notmatch 'PgDn.*ESC to return' -or $irHealthFrame -notmatch '\[1;95mESC' -or $irHealthFrame -match 'Press R|\[ENTER\]|\[ESC\]') { throw 'Paginated Service Health must expose magenta ESC after pagination without duplicate return actions.' }
+			if ($irHealthFrame -notmatch 'PgDn.*ESC to return' -or $irHealthFrame -notmatch '\[1;95mESC' -or [regex]::Matches($irHealthFrame, '\[1;95m\[ESC\]').Count -ne 1 -or $irHealthFrame -notmatch 'Return' -or $irHealthFrame -match 'Press R|\[ENTER\]') { throw 'Paginated Service Health must expose one universal Sidebar Return action and retain magenta footer navigation.' }
 			$script:irUiLastLoadDurationSeconds = 4
 			$script:irUiLastLoadView = 'Intune Service Health'
 			[void]$irCapture.GetStringBuilder().Clear()

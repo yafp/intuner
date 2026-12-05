@@ -52,6 +52,12 @@ For details on DEPENDENCIES please check `instructions\DEPENDENCIES.md`
 ## UI-STANDARDS
 For details on UI STANDARDS please check `instructions\UI_STANDARDS.md`
 
+## SIDEBAR SHORTCUTS
+- Every view except Main Menu shows `[ESC] Return`, then a blank line, shared Graph-view actions, another blank line, and view-specific actions.
+- Keep shared actions on consistent character shortcuts: `[R]` Reload, `[C]` CSV export, `[S]` Search; show `[PgUp]` and `[PgDn]` when the current view is paginated.
+- Use numeric shortcuts for view-specific actions. Main Menu has no sidebar actions.
+- Maintain the same grouping and key behavior in the global UI and `instructions\UI_STANDARDS.md`.
+
 ## CODING-STANDARDS
 For details on CODING STANDARDS please check `instructions\CODING_STANDARDS.md`
 
