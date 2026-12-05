@@ -45,6 +45,7 @@ To be able to use all functions within Intuner you will need the following scope
 - `Organization.Read.All`
 - `ServiceHealth.Read.All`
 - `User.Read.All`
+
 The **About Intuner** view shows an overview about all scopes and their availability for the account.
 
 ### LAUNCHING IT
