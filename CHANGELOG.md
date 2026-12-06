@@ -1,6 +1,6 @@
 # INTUNER - CHANGELOG.md
 
-## VERSION 0.4.20261203-132427
+## VERSION 0.4.20261206-224610
 - Restructured project folder (Moving code to SRC, Moving tests to TESTS)
 - Moved project to Github -> https://github.com/yafp/intuner
 - Massive adjustments to AGENTS.md - focusing on how AI should implement
@@ -45,6 +45,7 @@
   - Review text now appears only for findings. Incomplete or contradictory app-assignment responses are no longer treated as proof an app is unassigned.
 
 - **General/Misc:**
+  - [#38](https://github.com/yafp/intuner/issues/38) - Introducing Terminal.GUI (https://github.com/tui-cs/Terminal.Gui)
   - [#37](https://github.com/yafp/intuner/issues/37) - Dependency check for Microsoft.Graph.Authentication #37
   - [#36](https://github.com/yafp/intuner/issues/36) - Migrated sidebar actions to numeric shortcuts
   - Improved responsive UI

@@ -49,8 +49,9 @@ if ($categoryMenuText -notmatch '\$_ -in @\('''', ''ESC''\)') {
 }
 
 $aboutText = $functionBodies['Show-AboutIntuner']
-if ($aboutText -notmatch 'intunerDescriptionLong' -or $aboutText -notmatch 'Property.*Value' -or $aboutText -notmatch 'Sort-Object\s+-Unique') {
-	$failures.Add('ABOUT must show column-style metadata and alphabetically sorted scopes.')
+if ($aboutText -notmatch 'intunerDescriptionLong' -or $aboutText -notmatch 'Property.*Value' -or $aboutText -notmatch 'Sort-Object\s+-Unique' -or
+	$aboutText -notmatch 'Write-IntunerTable\s+-Rows\s+\$irScopeRows\s+-Property\s+@\(''Scope'', ''Status''\)') {
+	$failures.Add('ABOUT must show column-style metadata and alphabetically sorted scopes in a native structured table.')
 }
 foreach ($scopeVariable in [regex]::Matches($source, '(?m)^\$script:(?<name>\w+Scopes)\s*=')) {
 	$scopeReference = '$script:' + $scopeVariable.Groups['name'].Value
@@ -171,10 +172,10 @@ if ($headerText -match 'intunerVersion|\(v\{0\}\)') {
 if ($headerText -match '\$script:intunerDescription') {
 	$failures.Add('The shared header must not display the app description.')
 }
-$clearIndex = $mainMenuText.IndexOf('Clear-Host')
+$clearIndex = $mainMenuText.IndexOf('Start-IntunerTerminalGui')
 $connectIndex = $mainMenuText.IndexOf('Connect-IntunerGraph')
 if ($clearIndex -lt 0 -or $connectIndex -lt 0 -or $clearIndex -gt $connectIndex) {
-	$failures.Add('Start-Intuner must clear the screen before checking Graph connection.')
+	$failures.Add('Start-Intuner must start the native session before checking the Graph connection.')
 }
 if ($source -notmatch 'DeviceManagementManagedDevices\.PrivilegedOperations\.All' -or $aboutText -notmatch '\$script:deviceSyncScopes') {
 	$failures.Add('ABOUT must list the permission required for managed-device sync.')

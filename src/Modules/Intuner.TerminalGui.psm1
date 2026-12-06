@@ -1,0 +1,296 @@
+#requires -Version 5.1
+
+# Native UI backend. Feature modules retain ownership of Graph calls and actions.
+$script:irTerminalGuiActive = $false
+$script:irTerminalGuiSession = $null
+
+function Initialize-IntunerTerminalGui {
+	<#
+	.SYNOPSIS
+		Loads the explicitly restored Terminal.Gui dependencies.
+	.DESCRIPTION
+		Loads the pinned runtime-specific assemblies and compiles the native UI bridge on first use. A changed bridge requires a fresh PowerShell process. Never installs or downloads software.
+	.EXAMPLE
+		Initialize-IntunerTerminalGui
+
+		Loads the backend without connecting to Graph.
+	.EXAMPLE
+		Get-Help Initialize-IntunerTerminalGui -Full
+
+		Shows dependency-loading help.
+	.NOTES
+		Terminal.Gui v1 is pinned to retain Windows PowerShell 5.1 support.
+	.LINK
+		https://www.nuget.org/packages/Terminal.Gui/1.19.0
+	#>
+	$bridgePath = Join-Path $script:irTerminalGuiSourcePath 'TerminalGui\IntunerTerminalGui.cs'
+	$sourceHash = (Get-FileHash -LiteralPath $bridgePath -Algorithm SHA256 -ErrorAction Stop).Hash
+	$bridgeType = 'Intuner.TerminalGui.Session' -as [type]
+	if ($null -ne $bridgeType) {
+		$hashField = $bridgeType.GetField('SourceHash')
+		if ($null -eq $hashField -or $hashField.GetValue($null) -ne $sourceHash) {
+			throw 'The Terminal.Gui bridge changed since it was loaded. Close this PowerShell process and start INTUNER in a new PowerShell window.'
+		}
+		return
+	}
+	if ($PSVersionTable.PSVersion.Major -gt 5 -and [Environment]::Version.Major -lt 8) {
+		throw 'Terminal.Gui requires Windows PowerShell 5.1 or PowerShell 7.4+ (.NET 8+). INTUNER targets PowerShell 7.6.'
+	}
+	$basePath = Join-Path $script:irTerminalGuiSourcePath 'lib\TerminalGui'
+	$framework = if ($PSVersionTable.PSVersion.Major -le 5) { 'net472' } else { 'net8.0' }
+	$terminalPath = Join-Path $basePath ('terminal.gui.1.19.0\lib\{0}\Terminal.Gui.dll' -f $framework)
+	$nstackPath = Join-Path $basePath 'nstack.core.1.1.1\lib\netstandard2.0\NStack.dll'
+	$dependencyManifestPath = Join-Path $script:irTerminalGuiSourcePath 'TerminalGui.Dependencies.psd1'
+	if (-not (Test-Path -LiteralPath $dependencyManifestPath -PathType Leaf)) {
+		throw 'The Terminal.Gui dependency manifest is missing. Restore the project files, then restart INTUNER.'
+	}
+	$dependencyConfiguration = Import-PowerShellDataFile -Path $dependencyManifestPath -ErrorAction Stop
+	$missingPackages = @($dependencyConfiguration.Packages | Where-Object {
+		$packageDirectory = '{0}.{1}' -f $_.Id.ToLowerInvariant(), $_.Version
+		-not (Test-Path -LiteralPath (Join-Path (Join-Path $basePath $packageDirectory) '.restored') -PathType Leaf)
+	})
+	if ($missingPackages.Count -gt 0) {
+		$packageNames = @($missingPackages | ForEach-Object { '{0} {1}' -f $_.Id, $_.Version }) -join ', '
+		throw ('Required Terminal.Gui packages are missing or incomplete: {0}. Run .\tests\Restore-IntunerTerminalGui.ps1 from the project directory, then restart INTUNER.' -f $packageNames)
+	}
+	$valueTupleFramework = if ($PSVersionTable.PSVersion.Major -le 5) { 'net461' } else { 'netstandard1.0' }
+	$valueTuplePath = Join-Path $basePath ('system.valuetuple.4.5.0\lib\{0}\System.ValueTuple.dll' -f $valueTupleFramework)
+	$requiredPaths = @($terminalPath, $nstackPath, $valueTuplePath)
+	$systemCodeDomPath = $null
+	$systemManagementPath = $null
+	if ($PSVersionTable.PSVersion.Major -gt 5) {
+		$systemCodeDomPath = Join-Path $basePath 'system.codedom.9.0.4\lib\net8.0\System.CodeDom.dll'
+		$systemManagementPath = Join-Path $basePath 'system.management.9.0.4\runtimes\win\lib\net8.0\System.Management.dll'
+		$requiredPaths += @($systemCodeDomPath, $systemManagementPath)
+	}
+	$missingPaths = @($requiredPaths | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
+	if ($missingPaths.Count -gt 0) {
+		throw ('Required Terminal.Gui assemblies are missing: {0}. Run .\tests\Restore-IntunerTerminalGui.ps1 from the project directory, then restart INTUNER.' -f ($missingPaths -join ', '))
+	}
+	$loaded = 'Terminal.Gui.Application' -as [type]
+	if ($null -ne $loaded -and $loaded.Assembly.GetName().Version -ne [version]'1.19.0.0') {
+		throw 'A different Terminal.Gui version is already loaded. Start INTUNER in a fresh PowerShell process.'
+	}
+	if ($PSVersionTable.PSVersion.Major -gt 5) {
+		Add-Type -Path $systemCodeDomPath -ErrorAction Stop
+		Add-Type -Path $systemManagementPath -ErrorAction Stop
+	}
+	else { Add-Type -AssemblyName System.Management -ErrorAction Stop }
+	Add-Type -Path $nstackPath -ErrorAction Stop
+	Add-Type -Path $terminalPath -ErrorAction Stop
+	$references = @($terminalPath, $nstackPath)
+	if ($PSVersionTable.PSVersion.Major -le 5) {
+		$references += @('System.dll', 'System.Core.dll', 'System.Data.dll', 'System.Xml.dll', ([Reflection.Assembly]::Load('netstandard, Version=2.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51')).Location)
+	}
+	else { $references += @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' -File | Select-Object -ExpandProperty FullName) }
+	# PowerShell 7.6 runs .NET 10; its runtime unifies Terminal.Gui's .NET 8 framework references.
+	$compilerParameters = @{}
+	if ($PSVersionTable.PSVersion.Major -gt 5) { $compilerParameters.CompilerOptions = @('/nowarn:1701') }
+	Add-Type -Path $bridgePath -ReferencedAssemblies $references @compilerParameters -ErrorAction Stop
+	[Intuner.TerminalGui.Session]::SourceHash = $sourceHash
+}
+
+function ConvertTo-IntunerTerminalGuiTable {
+	<#
+	.SYNOPSIS
+		Projects structured lookup rows into a native table.
+	.DESCRIPTION
+		Keeps every supplied record and column, independent of terminal size. Display strings do not replace the original Graph objects.
+	.PARAMETER rows
+		Structured rows already loaded by a feature.
+	.PARAMETER property
+		Column names in display order.
+	.EXAMPLE
+		ConvertTo-IntunerTerminalGuiTable -Rows @([pscustomobject]@{ Name = 'PC-1' }) -Property Name
+
+		Creates a one-row native table.
+	.EXAMPLE
+		Get-Help ConvertTo-IntunerTerminalGuiTable -Full
+
+		Shows projection help.
+	.NOTES
+		Control characters are removed from display cells, not from source objects.
+	.LINK
+		https://learn.microsoft.com/dotnet/api/system.data.datatable
+	#>
+	param([AllowEmptyCollection()][object[]]$rows, [Parameter(Mandatory)][string[]]$property)
+	$table = [System.Data.DataTable]::new()
+	foreach ($name in $property) { [void]$table.Columns.Add($name, [string]) }
+	foreach ($row in $rows) {
+		$values = @($property | ForEach-Object { ([string]$row.$_) -replace '[\x00-\x1f\x7f]', ' ' })
+		[void]$table.Rows.Add([object[]]$values)
+	}
+	return ,$table
+}
+
+function Get-IntunerTerminalGuiScreen {
+	<#
+	.SYNOPSIS
+		Projects the existing view buffer into native controls.
+	.DESCRIPTION
+		Uses raw structured table blocks rather than parsing rendered console tables. Text notices and diagnostics remain available in the Default View tab, with cyan headings retained.
+	.PARAMETER prompt
+		Current workflow prompt.
+	.PARAMETER singleKey
+		Use immediate contextual shortcuts instead of editable text.
+	.PARAMETER idleTimeoutSeconds
+		Return IDLE after this many seconds without input; zero disables the timeout.
+	.EXAMPLE
+		Get-IntunerTerminalGuiScreen -Prompt 'Enter hostname: '
+
+		Creates the current native screen model.
+	.EXAMPLE
+		Get-Help Get-IntunerTerminalGuiScreen -Full
+
+		Shows backend projection help.
+	.NOTES
+		This adapter performs no Graph calls and never changes the loaded records.
+	.LINK
+		https://gui-cs.github.io/Terminal.GuiV1Docs/
+	#>
+	param([string]$prompt = '', [switch]$singleKey, [int]$idleTimeoutSeconds = 0)
+	$screen = [Intuner.TerminalGui.Screen]::new()
+	$screen.Header = 'Version: {0} | Tenant: {1}' -f $script:intunerVersion, $script:irTenantDisplayName
+	$screen.View = $script:irUiView
+	$screen.Prompt = if ($prompt -and $script:irUiPromptSegments.Count) { @($script:irUiPromptSegments | ForEach-Object { $_.Text }) -join '' } else { $prompt }
+	$screen.SingleKey = $singleKey.IsPresent
+	$screen.IdleTimeoutSeconds = $idleTimeoutSeconds
+	$screen.Timing = 'Last data operation: {0:N1} ms' -f ($script:irUiLastLoadDurationSeconds * 1000)
+	$text = [System.Collections.Generic.List[string]]::new()
+	$styledLines = [System.Collections.Generic.List[Intuner.TerminalGui.StyledLine]]::new()
+	$headings = [System.Collections.Generic.List[string]]::new()
+	$grids = [System.Collections.Generic.List[Intuner.TerminalGui.Grid]]::new()
+	$counts = [System.Collections.Generic.List[object]]::new()
+	$noticeCount = 0
+	$tableCaption = ''
+	$countCaption = ''
+	$appendCounts = {
+		if ($counts.Count -eq 0) { return }
+		$grid = [Intuner.TerminalGui.Grid]::new()
+		$caption = if ($countCaption) { $countCaption.Trim() } else { 'Counts' }
+		$grid.Title = '{0}: {1}' -f ($grids.Count + 1), $caption
+		$grid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $counts.ToArray() -Property @('Result', 'Count', 'Percent')
+		$grids.Add($grid)
+		$counts.Clear()
+	}
+	foreach ($block in $script:irUiLines) {
+		if ($block -is [pscustomobject] -and $block.Kind -eq 'Table') {
+			if ($block.Writer -ne 'Write-IntunerReportCount') { & $appendCounts }
+			switch ($block.Writer) {
+				'Write-IntunerCountHeader' { }
+				'Write-IntunerReportCount' {
+					if ($counts.Count -eq 0) { $countCaption = $tableCaption }
+					$parameters = $block.Parameters
+					$percent = if ($parameters.total -gt 0) { 100.0 * $parameters.count / $parameters.total } else { 0.0 }
+					$counts.Add([pscustomobject]@{ Result = $parameters.label; Count = $parameters.count; Percent = ('{0:N2}%' -f $percent) })
+				}
+				{ $_ -in @('Write-IntunerTable', 'Write-IntunerSearchMatch', 'Write-IntunerCatalogSearchResults') } {
+					$grid = [Intuner.TerminalGui.Grid]::new()
+					$selection = $prompt -in @('Select a device number: ', 'Select a user number: ')
+					$caption = if ($prompt -eq 'Select a device number: ') { 'Matching devices' } elseif ($prompt -eq 'Select a user number: ') { 'Matching users' } elseif ($tableCaption) { $tableCaption.Trim() } else { 'Results' }
+					$grid.Title = '{0}: {1}' -f ($grids.Count + 1), $caption
+					$properties = switch ($block.Writer) {
+						'Write-IntunerSearchMatch' { @('Number', 'Name', 'UPN', 'State') }
+						'Write-IntunerCatalogSearchResults' { @('Rank', 'Name', 'Type', 'Description', 'Id') }
+						default { $block.Parameters.property }
+					}
+					$grid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $block.Parameters.rows -Property $properties
+					$grid.ActivateNumber = $selection
+					$grids.Add($grid)
+				}
+				default { throw ('Unsupported native table writer: {0}' -f $block.Writer) }
+			}
+		}
+		elseif ($block -is [pscustomobject] -and $block.Kind -eq 'Separator') { & $appendCounts; $text.Add('----------------------------------------') }
+		else {
+			& $appendCounts
+			$line = @($block | ForEach-Object { $_.Text }) -join ''
+			$text.Add($line)
+			$styled = [Intuner.TerminalGui.StyledLine]::new()
+			$styled.Text = $line
+			$styled.Segments = @($block | ForEach-Object { [string]$_.Text })
+			$styled.Colors = @($block | ForEach-Object { [string]$_.Color })
+			$styledLines.Add($styled)
+			if (-not [string]::IsNullOrWhiteSpace($line) -and @($block | Where-Object { $_.Text -and $_.Color -ne 'Cyan' }).Count -eq 0) {
+				$headings.Add($line.Trim())
+			}
+			if (-not [string]::IsNullOrWhiteSpace($line)) { $tableCaption = $line }
+			if (@($block | Where-Object { $_.Color -in @('Yellow', 'Red') }).Count) { $noticeCount++ }
+		}
+	}
+	& $appendCounts
+	if ($script:irUiCurrentLine.Count) { $text.Add((@($script:irUiCurrentLine | ForEach-Object { $_.Text }) -join '')) }
+	$screen.Text = $text -join [Environment]::NewLine
+	$screen.StyledLines = $styledLines.ToArray()
+	$screen.Headings = $headings.ToArray()
+	$screen.Notice = if ($noticeCount) { '{0} warning/error line(s) - review Default View' -f $noticeCount } else { '' }
+	$screen.Grids = $grids.ToArray()
+	$numberedActions = @(Get-IntunerNumberedActions -Actions $script:irUiActions.ToArray())
+	$orderedActions = @($numberedActions | Where-Object Group -eq 'Shared' | Sort-Object { @('R', 'C', 'S').IndexOf([string]$_.Key) }) + @($numberedActions | Where-Object Group -ne 'Shared')
+	$screen.Shortcuts = @(foreach ($action in $orderedActions) {
+		$shortcut = [Intuner.TerminalGui.Shortcut]::new()
+		$shortcut.Key = $action.Key
+		$shortcut.Action = $action.OriginalKey
+		$shortcut.Text = $action.Text
+		$shortcut.Group = $action.Group
+		$shortcut
+	})
+	return $screen
+}
+
+function Start-IntunerTerminalGui {
+	<#
+	.SYNOPSIS
+		Starts the native application session.
+	.DESCRIPTION
+		Checks the interactive terminal and loads the pinned bridge before taking terminal ownership.
+	.EXAMPLE
+		Start-IntunerTerminalGui
+
+		Starts the native session.
+	.EXAMPLE
+		Get-Help Start-IntunerTerminalGui -Full
+
+		Shows native startup help.
+	.NOTES
+		The caller must dispose the session on exit.
+	.LINK
+		https://gui-cs.github.io/Terminal.GuiV1Docs/
+	#>
+	Initialize-IntunerTerminalGui
+	if ([Console]::IsInputRedirected) { throw 'Terminal.Gui requires an interactive terminal.' }
+	$script:irTerminalGuiSession = [Intuner.TerminalGui.Session]::new()
+	$script:irTerminalGuiActive = $true
+}
+
+function Invoke-IntunerTerminalGuiConsoleAction {
+	<#
+	.SYNOPSIS
+		Temporarily releases the terminal for an interactive console operation.
+	.DESCRIPTION
+		Stops the native session while the action runs, then starts a new session even if the action fails. Buffered application state is retained.
+	.PARAMETER action
+		Console operation to execute on the calling PowerShell runspace.
+	.EXAMPLE
+		Invoke-IntunerTerminalGuiConsoleAction -Action { Connect-MgGraph -Scopes 'User.Read' }
+
+		Lets the Graph authentication provider use the terminal.
+	.EXAMPLE
+		Get-Help Invoke-IntunerTerminalGuiConsoleAction -Full
+
+		Shows terminal ownership help.
+	.NOTES
+		When the native session is not active, executes the action directly.
+	.LINK
+		https://gui-cs.github.io/Terminal.GuiV1Docs/
+	#>
+	param([Parameter(Mandatory)][scriptblock]$action)
+	if (-not $script:irTerminalGuiActive) { return (& $action) }
+	$session = $script:irTerminalGuiSession
+	$script:irTerminalGuiSession = $null
+	$session.Dispose()
+	try { return (& $action) }
+	finally {
+		$script:irTerminalGuiSession = [Intuner.TerminalGui.Session]::new()
+	}
+}

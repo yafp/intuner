@@ -66,6 +66,25 @@ try {
 			throw 'An installed Graph dependency must pass without displaying a warning.'
 		}
 	}
+	$irTerminalGuiInitializer = $functionBodies['Initialize-IntunerTerminalGui']
+	if ($irTerminalGuiInitializer -notmatch 'TerminalGui\.Dependencies\.psd1' -or
+		$irTerminalGuiInitializer -notmatch '\.restored' -or
+		$irTerminalGuiInitializer -notmatch 'System\.ValueTuple' -or
+		$irTerminalGuiInitializer -notmatch 'System\.CodeDom' -or
+		$irTerminalGuiInitializer -notmatch 'System\.Management') {
+		throw 'Startup must validate all pinned Terminal.Gui packages and runtime assemblies.'
+	}
+	$irTerminalGuiDependencyManifest = Import-PowerShellDataFile -Path (Join-Path $irSourcePath 'TerminalGui.Dependencies.psd1')
+	$irTerminalGuiDependencyDocumentation = [regex]::Match(
+		(Get-Content -LiteralPath (Join-Path $irProjectPath 'README.md') -Raw),
+		'(?ms)^#### TERMINAL\.GUI DEPENDENCIES\r?\n(?<body>.*?)(?=^#### |\z)'
+	).Groups['body'].Value
+	foreach ($irPackage in $irTerminalGuiDependencyManifest.Packages) {
+		$irPackageLine = '- `{0}` {1}' -f $irPackage.Id, $irPackage.Version
+		if ($irTerminalGuiDependencyDocumentation -notmatch ('(?m)^' + [regex]::Escape($irPackageLine) + '\s*$')) {
+			throw ('README must document pinned dependency {0} {1}.' -f $irPackage.Id, $irPackage.Version)
+		}
+	}
 	$irHelpProbe = [scriptblock]::Create(@'
 foreach ($name in @('Start-Intuner', 'Get-IntunerAppUpdateMappings', 'Compare-IntunerAppVersion')) {
 	$help = Get-Help $name -Full
@@ -266,7 +285,7 @@ try {
 			$irSpinnerBody = $functionBodies['Invoke-WithSpinner']
 			$irActivityDrawIndex = $irSpinnerBody.IndexOf('if ($script:irUiActive) { Write-IntunerScreen }')
 			if ($irActivityDrawIndex -lt 0 -or $irActivityDrawIndex -gt $irSpinnerBody.IndexOf('$spinner = [IntunerSpinnerLoadingMagentaV2]::new')) { throw 'Buffered content must be drawn before the activity indicator starts.' }
-			if ($functionBodies['Exit-Intuner'] -notmatch 'if \(\$script:irUiActive\) \{ Write-IntunerScreen \}') { throw 'Exit must draw buffered disconnect messages before returning.' }
+			if ($functionBodies['Exit-Intuner'] -notmatch "Press ENTER or ESC to exit" -or $functionBodies['Exit-Intuner'] -notmatch 'Write-IntunerScreen') { throw 'Exit must display buffered disconnect messages before returning in either renderer.' }
 		}
 		finally { $script:irUiActive = $irPreviousActive }
 	}

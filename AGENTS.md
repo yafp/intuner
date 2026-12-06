@@ -37,6 +37,8 @@ For details on ARCHITECTURE please check `instructions\AI_BEHAVIOR.md`
 ## ARCHITECTURE
 For details on ARCHITECTURE please check `instructions\ARCHITECTURE.md`
 
+- All interactive views use the shared Terminal.Gui adapter and bridge. Keep Graph operations and feature workflows separate from rendering.
+
 ## POWERSHELL COMPATIBILITY
 For details on MICROSOFT GRAPH please check `instructions\POWERSHELL_COMPATIBILITY.md`
 
@@ -54,7 +56,8 @@ For details on UI STANDARDS please check `instructions\UI_STANDARDS.md`
 
 ## SIDEBAR SHORTCUTS
 - Every view except Main Menu shows `[ESC] Return`, then a blank line, shared Graph-view actions, another blank line, and view-specific actions.
-- Keep shared actions on consistent character shortcuts: `[R]` Reload, `[C]` CSV export, `[S]` Search; show `[PgUp]` and `[PgDn]` when the current view is paginated.
+- Keep shared actions on consistent character shortcuts: `[R]` Reload, `[C]` CSV export, `[S]` Search. Native tables and details use arrows and `[PgUp]`/`[PgDn]` for navigation.
+- Highlight both choices in Graph confirmation prompts (including lowercase default variants) in bold magenta.
 - Use numeric shortcuts for view-specific actions. Main Menu has no sidebar actions.
 - Maintain the same grouping and key behavior in the global UI and `instructions\UI_STANDARDS.md`.
 

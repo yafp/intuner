@@ -19,6 +19,7 @@
 - New views must integrate into the existing UI framework instead of introducing their own layout pattern.
 - The global UI layer owns the terminal layout.
 - Individual views provide their content, breadcrumb values, contextual actions, current selection, and navigation requests.
+- Use the shared Terminal.Gui session for interactive views. Feature modules retain their existing data and navigation responsibilities.
 
 ### GLOBAL VIEW LAYOUT
 
@@ -26,31 +27,23 @@ All interactive views must follow this structure:
 
 ```text
 +------------------------------------------------------------------------------+
-| Header                                                                       |
-+------------------------------------------------------------------------------+
-| Breadcrumbs                                                                  |
-+---------------------------------------------------------------+--------------+
+|                                      INTUNER | Version / Tenant              |
+| VIEW: Breadcrumbs                                                            |
+| Notices                                                                      |
+| Content tabs (details and structured tables)                  | Actions      |
 |                                                               |              |
-| Content                                                       | Sidebar      |
-|                                                               |              |
-|                                                               |              |
-|                                                               |              |
-+---------------------------------------------------------------+--------------+
-| Pagination / Navigation Information                                          |
+| Prompt and input                                                             |
+| Activity / timing                                                            |
+| Navigation information                                                       |
 +------------------------------------------------------------------------------+
 ```
 
 The following elements are global and must always be controlled by the UI layer:
 
-1. Upper border
-2. Header
-3. Horizontal separator
-4. Breadcrumbs
-5. Horizontal separator
-6. Content area and Sidebar
-7. Horizontal separator
-8. Pagination / Navigation Information
-9. Lower border
+1. Frame and header
+2. Breadcrumbs and notices
+3. Content tabs and actions sidebar
+4. Prompt, input, activity and navigation information
 
 - Do not use fixed separator widths such as 80 characters.
 - Borders and separators must always use the currently available terminal width.
@@ -70,11 +63,11 @@ The following elements are global and must always be controlled by the UI layer:
 
 - Breadcrumbs must always be displayed directly below the Header.
 - Breadcrumbs must represent the complete navigation path from the Main Menu entry to the current view.
-- When the path does not fit, show its end with an ellipsis without overwriting the frame; retain the complete path in view state.
+- Keep the complete path in view state and prevent it from overwriting the frame.
 - Format:
   - `VIEW:` in white.
   - Breadcrumb path in cyan.
-  - Separate navigation levels with ` -> ` in white.
+  - Separate navigation levels with ` -> `.
 - Keep breadcrumb labels concise and consistent with their corresponding menu or feature names.
 - Breadcrumbs must represent the actual navigation hierarchy and current view.
 - Individual views provide breadcrumb values but must not independently render the breadcrumb UI.
@@ -94,9 +87,11 @@ Examples:
 - The layout engine may adjust the ratio to preserve readability and minimum widths.
 - Individual views must render only inside the Content area.
 - Individual views must not assume a fixed terminal width or height.
-- Content must never overwrite borders, breadcrumbs, Sidebar, Pagination/Navigation Information, or other global UI areas.
-- Avoid unnecessary vertical scrolling.
-- When collections exceed the available vertical Content area, use pagination.
+- Content must never overwrite borders, breadcrumbs, Sidebar, navigation information, or other global UI areas.
+- Present structured tables in native tabs and retain all loaded rows and configured columns.
+- Use the Default View tab for text and diagnostics; show a notice when warnings or errors are present.
+- Surround visible editable primary input fields with a magenta border. Do not show an empty input border for single-key or busy views.
+- Use native scrolling and table selection rather than the old record pagination.
 
 ### SIDEBAR
 
@@ -114,22 +109,19 @@ Example:
 [R] Reload
 [C] CSV
 [S] Search
-[PgUp] Previous page
-[PgDn] Next page
-
 [1] View-specific action
 ```
 
 - Highlight actionable keys in bold magenta.
 - Group sidebar actions in this order: universal actions, a blank line, shared Graph-view actions, a blank line, and view-specific actions.
 - Except on Main Menu, show `[ESC] Return` as the universal action.
-- Keep shared character shortcuts consistent across Graph views: `[R]` Reload, `[C]` CSV export, and `[S]` Search when available. Show `[PgUp]` and `[PgDn]` when the current view has multiple pages.
+- Keep shared character shortcuts consistent across Graph views: `[R]` Reload, `[C]` CSV export, and `[S]` Search when available. Native tables and text support `[PgUp]` and `[PgDn]` scrolling.
 - Use numeric shortcuts for view-specific actions. Preserve explicit numeric keys and assign unused digits to other view-specific actions.
 - Main Menu has no sidebar actions.
 - Keep surrounding descriptions non-bold.
 - The Sidebar must not contain information required to understand the primary Content area.
 - Essential information belongs in the Content area.
-- In layouts where the Sidebar cannot be displayed, its keyboard shortcuts must continue to work.
+- Sidebar shortcuts remain operational regardless of focus.
 
 ### RESPONSIVE LAYOUT
 
@@ -143,7 +135,7 @@ When terminal dimensions change:
 2. Recalculate the global layout.
 3. Recalculate Content and Sidebar widths.
 4. Recalculate available Content height.
-5. Recalculate pagination/page size where applicable.
+5. Recalculate the visible table and text viewport.
 6. Preserve the current application state and logical selection where possible.
 7. Completely redraw the current view using the new dimensions.
 
@@ -151,42 +143,16 @@ When terminal dimensions change:
 - Application state must remain independent from the rendered terminal output.
 - Prefer a complete clean redraw after resizing instead of attempting to repair individual previously rendered UI elements.
 
-### RESPONSIVE MODES
+### RESPONSIVE LAYOUT MODES
 
-Support the following logical layout modes.
-
-#### FULL
-
-Used when sufficient terminal width is available.
-
-- Display both Content and Sidebar.
-- Target approximately 80% Content / 20% Sidebar.
-- Display all appropriate information and table columns.
-
-#### COMPACT
-
-Used when horizontal space becomes limited.
-
-- Keep Content and Sidebar visible while both remain usable.
-- Give the Sidebar its defined minimum usable width.
-- Give the Content area the remaining available width.
-- Hide lower-priority table columns or information where necessary.
-
-#### MINIMAL
-
-Used when the terminal is too narrow to display Content and Sidebar simultaneously.
-
-- Hide the Sidebar.
-- Give the Content area the available width.
-- Sidebar shortcuts must remain operational and visible in the content area.
-- Remove or truncate lower-priority information as required.
-
-- Responsive thresholds and minimum widths must be defined centrally rather than duplicated across individual views.
+- At supported sizes, keep the native actions sidebar and the content tabs visible.
+- Navigate horizontally to reach columns outside the viewport.
+- Define minimum dimensions centrally rather than duplicating them in feature modules.
 
 ### MINIMUM TERMINAL SIZE
 
 - Define a centrally managed minimum supported terminal width and height.
-- The minimum dimensions must provide enough space for Header, Breadcrumbs, Content, Pagination/Navigation Information, borders, and separators.
+- The minimum dimensions are 56 columns and 12 rows.
 - Do not duplicate minimum-size values in individual feature modules.
 - If the terminal is smaller than the supported minimum:
   - Do not attempt to render the normal UI.
@@ -196,53 +162,17 @@ Used when the terminal is too narrow to display Content and Sidebar simultaneous
   - Ask the user to resize the terminal.
 - Automatically resume normal rendering once the terminal satisfies the minimum requirements.
 
-### PAGINATION
+### CONTENT NAVIGATION
 
-- Use pagination for Content containing collections which exceed the available vertical space.
-- Avoid requiring users to scroll through primary Content areas.
-- The number of items displayed per page must be dynamically calculated from the currently available Content height.
-- Pagination must automatically recalculate after terminal resizing.
-- 1 item is 1 record, not necessarily 1 horizontal row.
-- When more than 1 horizontal row is required to display a single data record, it still counts as 1 object for pagination purposes.
-
-Use:
-
-- `PAGE UP` - Previous page.
-- `PAGE DOWN` - Next page.
-
-The Pagination Information line should display relevant information where applicable.
-
-Example:
-
-```text
-Page 2 of 6 | Items 21-40 of 113 | PgUp Previous | PgDn Next
-```
-
-- For views without multiple pages, use the same area for relevant navigation information.
-- When page size changes because of resizing, preserve the user's logical position or selected item where possible instead of blindly preserving the previous page number.
-- Do not unnecessarily paginate detail views.
-- For complex objects, prefer dedicated subviews or sections instead of artificially splitting one object into multiple pages.
+- Use arrows and `PAGE UP` / `PAGE DOWN` to navigate native tables and text.
+- Preserve the selected table row and tab when returning from another view where possible.
+- Resizing must not discard loaded rows, the current selection, or editable input.
 
 ### RESPONSIVE TABLES & COLUMNS
 
 - Search results and reports should use column/table-based layouts where appropriate.
 - Tables must adapt to the available Content width.
-- Table columns should have priorities.
-
-Recommended concept:
-
-- Priority 1:
-  - Essential information.
-  - Always show when possible.
-- Priority 2:
-  - Useful secondary information.
-  - Hide when horizontal space becomes limited.
-- Priority 3:
-  - Additional/detail information.
-  - Show only when sufficient width is available.
-
-- Remove lower-priority columns before making essential columns unreadable.
-- Truncate long values where necessary.
+- Keep all configured columns in the native table; horizontal navigation exposes columns outside the viewport.
 - Do not allow table content to overwrite the Sidebar or other UI areas.
 - Use the available Content width efficiently.
 
@@ -252,17 +182,15 @@ Recommended concept:
 - Search input belongs inside the Content area.
 - Multi-character search input must be confirmed with `ENTER`.
 - Search progress must follow the `PROGRESS & ACTIVITY` rules.
-- Search results must use the global pagination mechanism when the result set exceeds the available Content height.
+- Search results must remain navigable when the result set exceeds the available Content height.
 
 ### SEARCH RESULTS
 
 - Search results must use the global UI layout.
 - Display results in a column/table-based format where appropriate.
-- Highlight only the exact matching search string in green.
-- Do not colorize the complete word unless the entire word matches the search string.
+- Preserve exact-match highlights in styled text where available; native table cells do not currently support partial-match highlighting.
 - Use the available Content width efficiently.
-- Apply responsive column priorities when horizontal space is limited.
-- Use pagination when results exceed the available vertical Content area.
+- Retain all columns and use native scrolling when results exceed the viewport.
 
 ### REPORT CSV EXPORT
 
@@ -270,13 +198,13 @@ These are global requirements applying to report CSV exports.
 
 Intuner comes with reporting functionality which should be used wherever possible to allow the user to export data.
 
-- On a report screen with structured rows, use its numbered export action to export tables and count summaries as UTF-8 CSV files.
+- On a report screen with structured rows, use `[C]` to export tables and count summaries as UTF-8 CSV files.
 - Files are saved directly in the user's configured **Downloads** folder, including redirected Downloads folders.
 - Multiple tables are written as separate files.
 - Existing files are not overwritten.
 - The export result screen shows the saved paths or an error.
-- Press **ENTER** or **ESC** to return to the same report page.
-- Exports use the already-loaded structured rows, including all pages and configured table columns, not just the visible terminal page.
+- Press **ENTER** or **ESC** to return to the report.
+- Exports use the already-loaded structured rows and configured table columns, not just the visible viewport.
 - Exports do not issue new Graph requests.
 - Report-list subviews export their own records.
 - Plain-text output and warnings are not exported.
@@ -293,14 +221,12 @@ Reports are specialized views and must follow all general `UI-STANDARDS`.
 
 - Use column-based layouts where appropriate to ensure alignment and readability.
 - Display column headers in bold cyan.
-- Add a cyan `-` separator directly below column headers when appropriate.
-- The separator width must respect the available Content width.
+- Use the native table's gray rules and cyan column headings.
 - Display report data primarily in white.
 - Use color only to emphasize relevant numeric, percentage, health, warning, or status values.
-- Do not highlight entire rows unnecessarily.
+- Highlight the selected table row so keyboard selection remains visible.
 - Keep column widths and alignment consistent within the available Content width.
-- Apply responsive column priorities when space is limited.
-- Use the global pagination mechanism when report data exceeds the available vertical Content area.
+- Keep all configured columns accessible and use native scrolling for long tables.
 
 #### REPORT DATA & SORTING
 
@@ -328,7 +254,7 @@ Reports are specialized views and must follow all general `UI-STANDARDS`.
 - Render the completed report into the Content area.
 - Expose available report actions through the standard navigation/sidebar system.
 - Unless otherwise specified, provide:
-  - A numbered action - Reload/refresh the current report.
+  - `[R]` - Reload/refresh the current report.
   - `ESC` - Return to the previous view.
 - Follow `NAVIGATION & INPUT` standards for immediate single-key handling.
 
@@ -336,14 +262,14 @@ Reports are specialized views and must follow all general `UI-STANDARDS`.
 
 The following requirements define report-view-specific export behavior in addition to the global `REPORT CSV EXPORT` requirements.
 
-- Offer a numbered export action when structured report data is available; export already-loaded rows without new Graph requests.
+- Offer `[C]` when structured report data is available; export already-loaded rows without new Graph requests.
 - Save CSV files directly in the current user's configured Downloads folder, respecting redirection.
 - Do not introduce a project-specific subfolder.
-- Preserve full captured rows and configured columns across all pages, independent of terminal width.
+- Preserve full captured rows and configured columns independent of terminal width.
 - Keep separate tables and count summaries in separate UTF-8 files, using descriptive names and avoiding overwrites.
 - Show saved paths or errors in a dedicated standard result view.
-- Wait for **ENTER** or **ESC**, then restore the previous report content and pagination.
-- Do not append essential export feedback after a long, paginated report where it may be off-screen.
+- Wait for **ENTER** or **ESC**, then restore the previous report content and selection.
+- Do not append essential export feedback after a long report where it may be off-screen.
 - Preserve PowerShell 5.1 compatibility without passing obsolete CSV parameters on newer PowerShell versions.
 - Document that plain-text output and warnings are outside structured CSV capture.
 - Do not claim every report metric is exported.
@@ -378,7 +304,7 @@ Use colors consistently throughout the application:
 
 - Every interactive view must clearly expose its available actions.
 - Prefer the Sidebar for contextual actions when the Sidebar is visible.
-- Use the Pagination/Navigation Information line for global navigation and pagination information.
+- Use the navigation footer for native focus and scrolling guidance.
 - Highlight each available key in bold magenta.
 - Keep surrounding instruction text non-bold.
 - Keep key assignments consistent throughout the application.
@@ -388,19 +314,16 @@ Preferred global conventions:
 - Shared character shortcuts - Reload (`R`), CSV export (`C`), and new search (`S`) when available in Graph views.
 - Numbered contextual actions - View-specific actions; use the numbers displayed in the current view.
 - `ESC` - Cancel or return to the previous view where appropriate.
-- `PAGE UP` - Previous page.
-- `PAGE DOWN` - Next page.
+- `PAGE UP` / `PAGE DOWN` - Navigate within the focused table or text.
 - `ENTER` - Confirm text input or selected actions where confirmation is required.
+- For Y/N confirmations, highlight both response keys in bold magenta, including lowercase variants used to indicate defaults.
 
 #### SINGLE-KEY INPUT
 
 - If the expected input is a single key, process the selection immediately.
 - Do not require `ENTER` after a recognized single-key action.
 - This applies to:
-  - Function Keys
   - `ESC`
-  - `PAGE UP`
-  - `PAGE DOWN`
   - Single-character menu options where still used
   - Other immediate navigation commands
 
@@ -423,7 +346,7 @@ Preferred global conventions:
 - Display the activity message in magenta.
 - Keep activity output contained within the appropriate UI region.
 - Remove or replace the activity indicator immediately when the operation completes or fails.
-- Activity rendering must not corrupt borders, Sidebar content, Breadcrumbs, or Pagination/Navigation Information.
+- Activity rendering must not corrupt borders, Sidebar content, Breadcrumbs, or navigation information.
 
 ### ERROR OUTPUT
 

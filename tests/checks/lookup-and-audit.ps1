@@ -296,7 +296,6 @@ try {
 		function Get-IntunerAssignedObjects { param($CollectionUri) return @(@{ Item = @{ id = 'a'; displayName = 'Linked'; '@odata.type' = '#microsoft.graph.win32LobApp' }; Assignments = @(@{ id = 'assignment' }) }, @{ Item = @{ id = 'b'; displayName = 'Unlinked'; '@odata.type' = '#microsoft.graph.iosLobApp' }; Assignments = @() }) }
 		function Write-IntunerReportCount { param($Label, $Count, $Total, $Color, [switch]$Bold) }
 		function Write-IntunerCountHeader { param($ItemName) }
-		function Write-IntunerReportRow { param($Label, $Values, $Color, [switch]$Bold) }
 		function Write-IntunerBold { param($Text, $ForegroundColor) }
 		function Write-Host { param($Object, $ForegroundColor) }
 		function Write-IntunerTable { param($Rows, $Property) $irState.Tables.Add(@($Rows)) }
@@ -460,6 +459,7 @@ try {
 		foreach ($irName in @('Start-Intuner', 'Get-IntunerServiceHealthColor')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Requests = 0; Alerts = [collections.generic.list[string]]::new(); Timeouts = [collections.generic.list[int]]::new(); Messages = [collections.generic.list[string]]::new(); Mode = '' }
 		function Clear-Host { }
+		function Start-IntunerTerminalGui { }
 		function Connect-IntunerGraph { return $true }
 		function Set-IntunerTenantHeader { }
 		function Show-IntunerHeader { param($View) }
@@ -495,6 +495,7 @@ try {
 		$irParsedFunction = ($functions | Where-Object Name -eq 'Start-Intuner' | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Options = [collections.generic.list[string]]::new(); Urls = [collections.generic.list[string]]::new(); Messages = [collections.generic.list[string]]::new(); Fail = $false }
 		function Clear-Host { }
+		function Start-IntunerTerminalGui { }
 		function Connect-IntunerGraph { return $true }
 		function Set-IntunerTenantHeader { }
 		function Show-IntunerHeader { param($View) }

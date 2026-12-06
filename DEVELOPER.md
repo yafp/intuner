@@ -74,14 +74,77 @@ To compare page sizes for user inventory and seven days of Intune audit events, 
 
 The benchmark runs the offline checks first and reports aggregate counts, timings and errors only. It reads both collections twice, may cause throttling, and does not change production page sizes.
 
+## TERMINAL.GUI
+
+All interactive views use Terminal.Gui 1.19.0. Main Menu **2** opens Device
+Lookup. Restore the pinned NuGet
+packages once from the repository root:
+
+```powershell
+.\tests\Restore-IntunerTerminalGui.ps1
+.\src\intuner.ps1
+```
+
+Restore requires HTTPS access to NuGet. Packages and their license files remain
+under the git-ignored `src\lib\TerminalGui` directory. Startup never downloads
+packages and reports missing dependencies. Windows PowerShell 5.1 uses the .NET Framework 4.7.2
+assembly; PowerShell 7.6 uses the .NET 8 assembly. No SDK, new PowerShell module,
+or machine-wide installation is required. The C# UI bridge compiles once per
+PowerShell process. Restart after changing that bridge or when another
+Terminal.Gui version is already loaded.
+
+### Native controls
+
+- The native window contains breadcrumbs, content tabs, an actions sidebar, and
+  an input/status area. Terminal.Gui owns layout, focus, scrolling and resizing.
+- Tables consume the existing structured rows, not rendered terminal strings.
+  All configured columns remain accessible using horizontal navigation.
+- Use Tab/Shift+Tab to change focus and the tab headers to switch between tables
+  and **Default View**. Use arrows/PgUp/PgDn to navigate native tables or
+  scroll diagnostics; this replaces record pagination.
+- For multiple device or user matches, focus the table and press Enter on the desired
+  row, or type its number in the input field where offered.
+- Editable input fields have a magenta border; single-key and busy views do not.
+- View-specific actions use displayed numeric shortcuts and existing handlers,
+  including **1 Sync**. Only an explicit sync action can
+  send a sync request; Graph acceptance is not device completion.
+- Enter confirms text or starts another device lookup from a device view. Escape
+  returns. Enter `!refresh` at the hostname prompt to clear the shared lookup and
+  assignment caches.
+- At supported widths the sidebar remains visible. Below 56 columns or 12 rows,
+  a resize warning is shown. Resizing does not reload
+  Graph data or discard input/table selection.
+- Text diagnostics and warnings are available together in Default View;
+  tables are separate tabs. A persistent notice line flags warning/error text.
+  Table status cells are colorized; native tables do not highlight partial
+  search matches.
+
+The native status area reports the last timed data operation and native control
+construction time, not end-to-end search latency or completed terminal paint.
+Manually check long/wide results, device actions, missing permissions,
+partial coverage, resizing, repeat searches, and return navigation.
+Live Graph and real-terminal behavior require an authorized interactive session.
+
+Core developer checks include adapter routing, menu placement, table projection,
+and activity cleanup without requiring Terminal.Gui.
+After restoring packages, explicitly run the additional native-control smoke test:
+
+```powershell
+.\tests\intunerDevChecks.ps1 -TerminalGuiSmokeTest
+```
+
+This uses Terminal.Gui's fake terminal driver to exercise actual native controls,
+keyboard editing, row selection, numeric actions, resizing, activity and shutdown.
+It does not connect to Graph, send sync requests, or validate real-terminal paint.
+
 ## RELEASE TERMINAL SMOKE TEST
 
 Before a release, record the application, Windows, terminal, PowerShell and Graph Authentication versions and test results. Use an authorized test tenant and accounts with only the permissions needed; do not capture tenant data in screenshots or logs. Repeat for each targeted PowerShell host. This checklist is manual and is not covered by the offline suite.
 
 - Start with and without a Graph connection; verify sign-in requires consent, and missing scopes block the selected operation with a clear message.
-- Check the main menu and a report at full (110+ columns), compact (78-109), and minimal (56-77) widths. Confirm borders, breadcrumbs, actions and readable content; sidebar shortcuts still work when hidden.
+- Check the main menu and a report at wide and narrow supported widths. Confirm borders, breadcrumbs, actions and readable content.
 - Shrink below 56 columns or 12 rows, then restore the window. Verify the size warning and automatic recovery without losing the view.
-- On a multi-page result, use PgUp/PgDn and resize while on a later page. Confirm the logical position and loaded data remain intact. Resize while entering a search and confirm input is retained.
+- On a long result, use PgUp/PgDn and resize after navigating. Confirm the selected row and loaded data remain intact. Resize while entering a search and confirm input is retained.
 - Run a read-only search and report, including reload and CSV export where offered. Confirm return navigation restores the report and export contains the expected rows, not just the visible page.
 - If safe to simulate, verify a denied or failed Graph request produces an error or incomplete-coverage warning rather than a clean result. Do not trigger device sync as part of this read-only smoke test.
 - Exit and verify the disconnect prompt and terminal restoration.
@@ -90,7 +153,7 @@ Before a release, record the application, Windows, terminal, PowerShell and Grap
 
 The root [Intuner.psm1](src/Intuner.psm1) loads feature files into one module scope; most `Modules\*.psm1` files are therefore not isolated modules. Shared script variables and function names form an internal contract across these files.
 
-- `Intuner.UI` owns the frame, layout, rendering and output buffering; `Intuner.Core` owns shared input, session, Graph collection and general helpers.
+- `Intuner.UI` owns shared output buffering; `Intuner.TerminalGui` and its C# bridge own native layout and rendering. `Intuner.Core` owns shared input, Graph collection and general helpers.
 - `Intuner.Search` owns search, batch collection and assignment lookup; report, lookup, audit and hygiene files own their respective workflows and use the shared helpers.
 - `Intuner.AppUpdateData` is separately imported and owns mapping validation and version comparison; `Intuner.AppUpdates` owns its report.
 

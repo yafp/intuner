@@ -1,0 +1,681 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Data;
+using System.Diagnostics;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using Terminal.Gui;
+
+namespace Intuner.TerminalGui
+{
+    public sealed class Grid
+    {
+        public string Title;
+        public DataTable Data;
+        public bool ActivateNumber;
+    }
+
+    public sealed class Shortcut
+    {
+        public string Key;
+        public string Action;
+        public string Text;
+        public string Group;
+    }
+
+    public sealed class StyledLine
+    {
+        public string Text;
+        public string[] Segments;
+        public string[] Colors;
+    }
+
+    internal sealed class StyledWindow : Window
+    {
+        public override void Redraw(Rect bounds)
+        {
+            base.Redraw(bounds);
+            int width = Bounds.Width - 4;
+            if (width <= 4) return;
+            var title = Title;
+            if (title == null || title.Length == 0) return;
+            if (title.Sum(r => Math.Max(System.Rune.ColumnWidth(r), 1)) >= width)
+                title = TextFormatter.Format(title, width - 2, false, false)[0];
+            Move(1, 0);
+            Driver.SetAttribute(Driver.MakeAttribute(Color.Gray, Color.Black));
+            for (int column = 1; column < Bounds.Width - 1; column++)
+                Driver.AddRune(Driver.HLine);
+            int titleWidth = title.Sum(r => Math.Max(System.Rune.ColumnWidth(r), 1));
+            Move(Bounds.Width - 2 - titleWidth, 0);
+            int index = 0;
+            foreach (var rune in title)
+            {
+                var color = index < 6 ? Color.BrightCyan : index == 6 ? Color.BrightMagenta : Color.White;
+                Driver.SetAttribute(Driver.MakeAttribute(color, Color.Black));
+                Driver.AddRune(rune);
+                index++;
+            }
+        }
+    }
+
+    internal sealed class DetailsView : TextView
+    {
+        private readonly HashSet<string> headings;
+        private readonly Dictionary<string, List<Color>> colors = new Dictionary<string, List<Color>>();
+        private List<System.Rune> lastLine;
+        private int lastIndex = -1;
+        private bool isHeading;
+        private List<Color> lineColors;
+
+        public DetailsView(string[] headings, StyledLine[] styledLines)
+        {
+            this.headings = new HashSet<string>(headings ?? new string[0]);
+            foreach (var styled in styledLines ?? new StyledLine[0])
+            {
+                var values = new List<Color>();
+                for (int i = 0; i < styled.Segments.Length; i++)
+                {
+                    var color = TextColor(styled.Colors[i]);
+                    foreach (var rune in NStack.ustring.Make(styled.Segments[i])) values.Add(color);
+                }
+                if (!colors.ContainsKey(styled.Text)) colors.Add(styled.Text, values);
+            }
+        }
+
+        protected override void SetReadOnlyColor(List<System.Rune> line, int index)
+        {
+            if (!Object.ReferenceEquals(line, lastLine) || index <= lastIndex)
+            {
+                var text = new StringBuilder();
+                foreach (var rune in line) text.Append(rune.ToString());
+                isHeading = headings.Contains(text.ToString().Trim());
+                colors.TryGetValue(text.ToString(), out lineColors);
+                lastLine = line;
+            }
+            lastIndex = index;
+            var color = lineColors != null && index < lineColors.Count ? lineColors[index] : isHeading ? Color.BrightCyan : Color.White;
+            Driver.SetAttribute(Driver.MakeAttribute(color, Color.Black));
+        }
+
+        private static Color TextColor(string color)
+        {
+            switch (color)
+            {
+                case "Cyan": return Color.BrightCyan;
+                case "Magenta": return Color.BrightMagenta;
+                case "Green": return Color.BrightGreen;
+                case "Yellow": return Color.BrightYellow;
+                case "Red": return Color.BrightRed;
+                case "DarkGray": return Color.Gray;
+                default: return Color.White;
+            }
+        }
+    }
+
+    internal sealed class StyledTableView : TableView
+    {
+        private static readonly MethodInfo calculateViewport = typeof(TableView).GetMethod(
+            "CalculateViewport", BindingFlags.Instance | BindingFlags.NonPublic, null, new[] { typeof(Rect), typeof(int) }, null);
+
+        public StyledTableView(DataTable data) : base(data) { }
+
+        public override void Redraw(Rect bounds)
+        {
+            base.Redraw(bounds);
+            if (calculateViewport == null)
+                throw new InvalidOperationException("The pinned Terminal.Gui table layout API is unavailable.");
+            if (Table == null || Table.Columns.Count == 0) return;
+
+            var headerRow = Style.ShowHorizontalHeaderOverline ? 1 : 0;
+            var columns = calculateViewport.Invoke(this, new object[] { bounds, 1 }) as IEnumerable;
+            if (columns == null)
+                throw new InvalidOperationException("Terminal.Gui did not return the table column layout.");
+            var separators = new List<int>();
+            foreach (var item in columns)
+            {
+                var type = item.GetType();
+                var column = (DataColumn)ReadMember(type, item, "Column");
+                var x = (int)ReadMember(type, item, "X");
+                var width = (int)ReadMember(type, item, "Width");
+                if (column == null || width < 1 || x < 0 || x >= bounds.Width) continue;
+
+                if (Style.ShowVerticalHeaderLines && x > 0) separators.Add(x - 1);
+                var name = column.ColumnName;
+                if (name.Length > width) name = name.Substring(0, width);
+                Move(x, headerRow);
+                Driver.SetAttribute(Driver.MakeAttribute(Color.BrightCyan, Color.Black));
+                Driver.AddStr(name);
+            }
+            if (Style.ShowVerticalHeaderLines)
+            {
+                if (bounds.Width > 0) separators.Add(bounds.Width - 1);
+                foreach (var column in separators)
+                {
+                    Move(column, headerRow);
+                    Driver.SetAttribute(Driver.MakeAttribute(Color.Gray, Color.Black));
+                    Driver.AddRune(Driver.VLine);
+                }
+            }
+        }
+
+        private static object ReadMember(Type type, object instance, string name)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var field = type.GetField(name, flags);
+            if (field != null) return field.GetValue(instance);
+            var property = type.GetProperty(name, flags);
+            return property == null ? null : property.GetValue(instance, null);
+        }
+    }
+
+    internal sealed class GridBottomLine : View
+    {
+        public override void Redraw(Rect bounds)
+        {
+            Move(0, 0);
+            Driver.SetAttribute(Driver.MakeAttribute(Color.Gray, Color.Black));
+            for (var column = 0; column < bounds.Width; column++)
+                Driver.AddRune(Driver.HLine);
+        }
+    }
+
+    public sealed class Screen
+    {
+        public string Header;
+        public string View;
+        public string Text;
+        public string[] Headings;
+        public StyledLine[] StyledLines;
+        public string Notice;
+        public string Prompt;
+        public string Timing;
+        public bool SingleKey;
+        public int IdleTimeoutSeconds;
+        public Grid[] Grids;
+        public Shortcut[] Shortcuts;
+    }
+
+    // The UI thread never runs PowerShell. Graph work remains on its original runspace.
+    public sealed class Session : IDisposable
+    {
+        public static string SourceHash;
+        private readonly ManualResetEvent ready = new ManualResetEvent(false);
+        private readonly ManualResetEvent stopped = new ManualResetEvent(false);
+        private readonly AutoResetEvent answered = new AutoResetEvent(false);
+        private readonly Thread thread;
+        private readonly ConsoleDriver driver;
+        private readonly IMainLoopDriver mainLoop;
+        private Exception failure;
+        private Window window;
+        private TabView tabs;
+        private TextField input;
+        private Label activity;
+        private View actions;
+        private View body;
+        private Label sizeWarning;
+        private Screen screen;
+        private bool waiting;
+        private bool loading;
+        private bool busyView;
+        private DateTime lastInput;
+        private string answer;
+        private string timingText;
+        private int frame;
+        private int lastWidth = -1;
+        private sealed class ViewPosition
+        {
+            public string Tab;
+            public readonly Dictionary<string, int[]> Tables = new Dictionary<string, int[]>();
+        }
+        private readonly Dictionary<string, ViewPosition> positions = new Dictionary<string, ViewPosition>();
+        private readonly List<TableView> tables = new List<TableView>();
+
+        public Session() : this(null, null) { }
+
+        public Session(ConsoleDriver driver, IMainLoopDriver mainLoop)
+        {
+            this.driver = driver;
+            this.mainLoop = mainLoop;
+            thread = new Thread(Run) { IsBackground = true, Name = "INTUNER Terminal.Gui" };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            ready.WaitOne();
+            try { CheckFailure(); }
+            catch
+            {
+                thread.Join();
+                ready.Dispose();
+                stopped.Dispose();
+                answered.Dispose();
+                throw;
+            }
+        }
+
+        private void Run()
+        {
+            try
+            {
+                Application.Init(driver, mainLoop);
+                window = new StyledWindow();
+                window.ColorScheme = GrayColors();
+                window.KeyPress += HandleKey;
+                Application.MainLoop.AddTimeout(TimeSpan.FromMilliseconds(150), loop =>
+                {
+                    if (loading && activity != null)
+                        activity.Text = "... fetching data ... " + "|/-\\"[(frame++) % 4];
+                    Resize();
+                    if (waiting && screen.IdleTimeoutSeconds > 0)
+                    {
+                        if (window.Bounds.Width < 54 || window.Bounds.Height < 10) lastInput = DateTime.UtcNow;
+                        else if ((DateTime.UtcNow - lastInput).TotalSeconds >= screen.IdleTimeoutSeconds) Complete("IDLE");
+                    }
+                    return true;
+                });
+                Application.MainLoop.AddIdle(() => { ready.Set(); return false; });
+                Application.Run(window);
+            }
+            catch (Exception ex) { failure = ex; }
+            finally
+            {
+                try { Application.Shutdown(); }
+                catch (Exception ex) { if (failure == null) failure = ex; }
+                ready.Set();
+                stopped.Set();
+            }
+        }
+
+        private void CheckFailure()
+        {
+            if (failure != null) throw new InvalidOperationException("Terminal.Gui failed.", failure);
+            if (stopped.WaitOne(0)) throw new InvalidOperationException("Terminal.Gui closed unexpectedly.");
+        }
+
+        private void Dispatch(Action action)
+        {
+            CheckFailure();
+            using (var done = new ManualResetEvent(false))
+            {
+                Exception error = null;
+                Application.MainLoop.Invoke(() =>
+                {
+                    try { action(); }
+                    catch (Exception ex) { error = ex; }
+                    finally { done.Set(); }
+                });
+                WaitHandle.WaitAny(new WaitHandle[] { done, stopped });
+                if (!done.WaitOne(0)) CheckFailure();
+                if (failure != null) throw new InvalidOperationException("Terminal.Gui failed.", failure);
+                if (error != null) throw new InvalidOperationException("Cannot update Terminal.Gui.", error);
+            }
+        }
+
+        public string Read(Screen value)
+        {
+            answered.Reset();
+            Dispatch(() => { Build(value, false); lastInput = DateTime.UtcNow; waiting = true; });
+            WaitHandle.WaitAny(new WaitHandle[] { answered, stopped });
+            CheckFailure();
+            return answer;
+        }
+
+        public void Busy(Screen value)
+        {
+            Dispatch(() => { waiting = false; Build(value, true); });
+        }
+
+        public void EndBusy()
+        {
+            Dispatch(() => { loading = false; activity.Text = "Finished loading"; });
+        }
+
+        private void Complete(string value)
+        {
+            if (!waiting || window.Bounds.Width < 54 || window.Bounds.Height < 10) return;
+            waiting = false;
+            answer = value;
+            answered.Set();
+        }
+
+        private void HandleKey(View.KeyEventEventArgs args)
+        {
+            if (!waiting) { args.Handled = true; return; }
+            lastInput = DateTime.UtcNow;
+            var key = args.KeyEvent.Key;
+            if (key == Key.Esc) { Complete("ESC"); args.Handled = true; return; }
+            if (!screen.SingleKey) return;
+            var character = ((char)(key & Key.CharMask)).ToString().ToUpperInvariant();
+            foreach (var shortcut in screen.Shortcuts)
+            {
+                if (character != shortcut.Key) continue;
+                Complete(shortcut.Action);
+                args.Handled = true;
+                return;
+            }
+            foreach (var shortcut in screen.Shortcuts)
+                if (character == shortcut.Action && shortcut.Key != shortcut.Action)
+                {
+                    args.Handled = true;
+                    return;
+                }
+            foreach (var grid in screen.Grids)
+            {
+                if (!grid.ActivateNumber) continue;
+                foreach (DataRow row in grid.Data.Rows)
+                    if (Convert.ToString(row["Number"]) == character)
+                    {
+                        Complete(character);
+                        args.Handled = true;
+                        return;
+                    }
+            }
+            if (character.Length == 1 && Char.IsLetterOrDigit(character[0]) &&
+                (key & ~Key.CharMask) == 0)
+            {
+                Complete(character);
+                args.Handled = true;
+                return;
+            }
+            if (key == Key.Enter && tables.TrueForAll(t => !t.HasFocus))
+            {
+                Complete("");
+                args.Handled = true;
+            }
+        }
+
+        private void SavePosition()
+        {
+            if (screen == null || busyView || tabs == null) return;
+            var position = new ViewPosition();
+            position.Tab = tabs.SelectedTab == null ? null : tabs.SelectedTab.Text.ToString();
+            foreach (var table in tables)
+                position.Tables[table.Id.ToString()] = new[] { table.SelectedRow, table.SelectedColumn };
+            positions[screen.View] = position;
+        }
+
+        private void Build(Screen value, bool busy)
+        {
+            SavePosition();
+            var timer = Stopwatch.StartNew();
+            foreach (var old in new List<View>(window.Subviews)) { window.Remove(old); old.Dispose(); }
+            screen = value;
+            ViewPosition saved;
+            positions.TryGetValue(value.View, out saved);
+            loading = busy;
+            busyView = busy;
+            tables.Clear();
+            window.Title = "INTUNER | " + value.Header;
+
+            var breadcrumb = new View { X = 0, Y = 0, Width = Dim.Fill(), Height = 1 };
+            breadcrumb.Add(
+                new Label("VIEW: ") { X = 0, Y = 0, Width = 6, Height = 1, ColorScheme = ColorsFor(Color.White) },
+                new Label(value.View) { X = 6, Y = 0, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.BrightCyan) });
+            var notice = new Label(value.Notice) { X = 0, Y = 1, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White) };
+            if (value.Notice != null && value.Notice.Contains("warning/error")) notice.ColorScheme = CellColors("unavailable");
+            bool showInput = !value.SingleKey && !busy;
+            bool borderInput = showInput;
+            int footerHeight = borderInput ? 6 : 4;
+            body = new View { X = 0, Y = 2, Width = Dim.Fill(), Height = Dim.Fill(footerHeight), ColorScheme = ColorsFor(Color.White) };
+            tabs = new TabView { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), ColorScheme = GrayColors() };
+            var tabColors = ColorsFor(Color.BrightCyan);
+            tabColors.HotNormal = tabColors.Normal;
+            tabColors.HotFocus = tabColors.Normal;
+            tabs.Subviews[0].ColorScheme = tabColors;
+            if (!String.IsNullOrWhiteSpace(value.Text))
+            {
+                var text = new DetailsView(value.Headings, value.StyledLines) { Text = value.Text, ReadOnly = true, WordWrap = true, Width = Dim.Fill(), Height = Dim.Fill() };
+                text.ColorScheme = ColorsFor(Color.White);
+                text.ColorScheme.Focus = text.ColorScheme.Normal;
+                text.KeyPress += HandleKey;
+                text.KeyPress += args =>
+                {
+                    if (value.SingleKey && args.KeyEvent.Key == Key.Enter) { Complete(""); args.Handled = true; }
+                };
+                tabs.AddTab(new TabView.Tab("Default View", text), true);
+            }
+            foreach (var grid in value.Grids)
+            {
+                var table = new StyledTableView(grid.Data)
+                {
+                    Id = grid.Title, Width = Dim.Fill(), Height = Dim.Fill(1), FullRowSelect = true,
+                    MultiSelect = false, ColorScheme = GrayColors()
+                };
+                table.KeyPress += HandleKey;
+                table.Style.AlwaysShowHeaders = true;
+                table.Style.InvertSelectedCellFirstCharacter = false;
+                table.ColorScheme.HotNormal = Application.Driver.MakeAttribute(Color.Black, Color.White);
+                table.ColorScheme.HotFocus = table.ColorScheme.HotNormal;
+                foreach (DataColumn column in grid.Data.Columns)
+                {
+                    var style = table.Style.GetOrCreateColumnStyle(column);
+                    style.MaxWidth = 55;
+                    style.MinAcceptableWidth = 6;
+                    style.ColorGetter = cell =>
+                    {
+                        var cellValue = Convert.ToString(cell.CellValue);
+                        var healthStatus = column.ColumnName == "Status" &&
+                            grid.Title.IndexOf("Intune cases", StringComparison.OrdinalIgnoreCase) >= 0;
+                        var colors = healthStatus ? ServiceHealthColors(cellValue) : CellColors(cellValue);
+                        colors.HotNormal = table.ColorScheme.HotNormal;
+                        colors.HotFocus = table.ColorScheme.HotFocus;
+                        return colors;
+                    };
+                }
+                table.CellActivated += args =>
+                {
+                    if (grid.ActivateNumber && table.SelectedRow >= 0 && table.SelectedRow < grid.Data.Rows.Count)
+                        Complete(Convert.ToString(grid.Data.Rows[table.SelectedRow]["Number"]));
+                    else if (value.SingleKey) Complete("");
+                };
+                int[] position;
+                if (saved != null && saved.Tables.TryGetValue(grid.Title, out position) && grid.Data.Rows.Count > 0)
+                {
+                    table.SelectedRow = Math.Min(position[0], grid.Data.Rows.Count - 1);
+                    table.SelectedColumn = Math.Min(position[1], grid.Data.Columns.Count - 1);
+                }
+                tables.Add(table);
+                var tableView = new View { Width = Dim.Fill(), Height = Dim.Fill() };
+                tableView.Add(table, new GridBottomLine { Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 });
+                tabs.AddTab(new TabView.Tab(grid.Title, tableView), tables.Count == 1 || grid.ActivateNumber);
+            }
+            if (saved != null && saved.Tab != null)
+                foreach (var tab in tabs.Tabs) if (tab.Text.ToString() == saved.Tab) tabs.SelectedTab = tab;
+            body.Add(tabs);
+
+            actions = new FrameView("Actions") { X = Pos.AnchorEnd(25), Y = 2, Width = 25, Height = Dim.Fill(footerHeight) };
+            actions.Add(CreateActions(value.Shortcuts, value.View != "Main Menu"));
+            var prompt = CreateKeyLegend(value.Prompt);
+            prompt.Y = Pos.AnchorEnd(footerHeight);
+            input = new TextField("") { X = 0, Y = borderInput ? (Pos)0 : Pos.AnchorEnd(3), Width = Dim.Fill(), Height = 1, Visible = showInput, ColorScheme = InputColors() };
+            input.KeyPress += HandleKey;
+            input.KeyPress += args =>
+            {
+                if (args.KeyEvent.Key == Key.Enter) { Complete(input.Text.ToString()); args.Handled = true; }
+            };
+            View inputContainer = input;
+            if (borderInput)
+            {
+                var inputBorder = new FrameView { X = 0, Y = Pos.AnchorEnd(5), Width = Dim.Fill(), Height = 3, ColorScheme = ColorsFor(Color.BrightMagenta) };
+                inputBorder.Border.BorderBrush = Color.BrightMagenta;
+                inputBorder.Add(input);
+                inputContainer = inputBorder;
+            }
+            activity = new Label(busy ? "... fetching data ... |" : "") { X = 0, Y = Pos.AnchorEnd(2), Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(busy ? Color.BrightMagenta : Color.Gray) };
+            var footer = CreateKeyLegend(value.View == "Main Menu"
+                ? "E to exit | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll"
+                : "Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | Enter: select | ESC: return");
+            footer.Y = Pos.AnchorEnd(1);
+            sizeWarning = new Label("Terminal too small. Resize to at least 56 columns x 12 rows.")
+                { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), Visible = false, ColorScheme = CellColors("unavailable") };
+            window.Add(breadcrumb, notice, body, actions, prompt, inputContainer, activity, footer, sizeWarning);
+            lastWidth = -1;
+            Resize();
+            body.Enabled = !busy;
+            actions.Enabled = !busy;
+            if (!busy)
+            {
+                if (input.Visible) input.SetFocus();
+                else tabs.SetFocus();
+            }
+            timer.Stop();
+            if (!busy)
+            {
+                timingText = value.Timing + " | Native view build: " + timer.Elapsed.TotalMilliseconds.ToString("N1") + " ms";
+                activity.Text = timingText;
+                activity.ColorScheme = GrayColors();
+            }
+            window.SetNeedsDisplay();
+        }
+
+        private static bool IsHostnamePrompt(string text)
+        {
+            return text != null && text.IndexOf("(* = wildcard)", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private View CreateKeyLegend(string text)
+        {
+            var view = new View { X = 0, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White) };
+            text = text ?? "";
+            int offset = 0;
+            var pattern = IsHostnamePrompt(text) ? @"\*" : @"\b(ENTER|ESC|E|Tab|Arrows|PgUp|PgDn|[YyNn])\b";
+            foreach (Match match in Regex.Matches(text, pattern, RegexOptions.IgnoreCase))
+            {
+                if (match.Index > offset)
+                    view.Add(new Label(text.Substring(offset, match.Index - offset)) { X = offset, Width = match.Index - offset, Height = 1 });
+                view.Add(new Label(match.Value) { X = match.Index, Width = match.Length, Height = 1, ColorScheme = ColorsFor(Color.BrightMagenta) });
+                offset = match.Index + match.Length;
+            }
+            if (offset < text.Length)
+                view.Add(new Label(text.Substring(offset)) { X = offset, Width = text.Length - offset, Height = 1 });
+            return view;
+        }
+
+        private View CreateActions(Shortcut[] shortcuts, bool showReturn)
+        {
+            var view = new ScrollView { Width = Dim.Fill(), Height = Dim.Fill(), ColorScheme = ColorsFor(Color.White) };
+            view.KeyPress += HandleKey;
+            int row = 0;
+            var all = new List<Shortcut>();
+            if (showReturn) all.Add(new Shortcut { Key = "ESC", Text = "Return" });
+            all.AddRange(shortcuts);
+            string previousGroup = null;
+            foreach (var shortcut in all)
+            {
+                if (showReturn && row == 1) row++;
+                else if (row > 0 && previousGroup != null && shortcut.Group != previousGroup) row++;
+                var key = "[" + shortcut.Key + "]";
+                view.Add(new Label(key) { X = 0, Y = row, Width = 5, Height = 1, ColorScheme = ColorsFor(Color.BrightMagenta) });
+                string remaining = shortcut.Text;
+                do
+                {
+                    int length = Math.Min(17, remaining.Length);
+                    if (remaining.Length > length)
+                    {
+                        int space = remaining.LastIndexOf(' ', length - 1, length);
+                        if (space > 0) length = space;
+                    }
+                    view.Add(new Label(remaining.Substring(0, length)) { X = 6, Y = row++, Width = 17, Height = 1 });
+                    remaining = remaining.Substring(length).TrimStart();
+                } while (remaining.Length > 0);
+                previousGroup = shortcut.Group;
+            }
+            view.ContentSize = new Size(23, row);
+            return view;
+        }
+
+        private static ColorScheme ColorsFor(Color color)
+        {
+            return new ColorScheme
+            {
+                Normal = Application.Driver.MakeAttribute(color, Color.Black),
+                Focus = Application.Driver.MakeAttribute(Color.BrightCyan, Color.Black),
+                HotNormal = Application.Driver.MakeAttribute(Color.BrightMagenta, Color.Black),
+                HotFocus = Application.Driver.MakeAttribute(Color.BrightMagenta, Color.Black),
+                Disabled = Application.Driver.MakeAttribute(Color.Gray, Color.Black)
+            };
+        }
+
+        private static ColorScheme GrayColors()
+        {
+            var colors = ColorsFor(Color.Gray);
+            colors.Focus = Application.Driver.MakeAttribute(Color.Gray, Color.Black);
+            return colors;
+        }
+
+        private static ColorScheme InputColors()
+        {
+            return new ColorScheme
+            {
+                Normal = Application.Driver.MakeAttribute(Color.Black, Color.White),
+                Focus = Application.Driver.MakeAttribute(Color.Black, Color.White),
+                HotNormal = Application.Driver.MakeAttribute(Color.BrightMagenta, Color.White),
+                HotFocus = Application.Driver.MakeAttribute(Color.BrightMagenta, Color.White),
+                Disabled = Application.Driver.MakeAttribute(Color.Gray, Color.White)
+            };
+        }
+
+        private static ColorScheme CellColors(string value)
+        {
+            var color = Color.White;
+            switch ((value ?? "").Trim().ToLowerInvariant())
+            {
+                case "compliant": case "success": case "installed": case "true": case "in session":
+                case "serviceoperational": case "servicerestored": case "resolved": case "resolvedexternal":
+                case "falsepositive": case "postincidentreviewpublished": color = Color.BrightGreen; break;
+                case "noncompliant": case "failed": case "failure": case "error":
+                case "installfailed": case "uninstallfailed": case "denied": case "blocked":
+                case "cancelled": case "false": case "reported": case "confirmed": case "investigating":
+                case "servicedegradation": case "serviceinterruption": case "restoringservice":
+                case "verifyingservice": case "extendedrecovery": case "investigationsuspended":
+                case "mitigated": case "mitigatedexternal": color = Color.BrightRed; break;
+                case "unknown": case "unavailable": case "conflict": case "pending":
+                case "not reported": case "not applicable": case "not installed":
+                case "in progress": case "disabled": case "entra association only": case "missing session":
+                case "unknownfuturevalue": color = Color.BrightYellow; break;
+            }
+            return ColorsFor(color);
+        }
+
+        private static ColorScheme ServiceHealthColors(string value)
+        {
+            var colors = CellColors(value);
+            if (value != null && colors.Normal.Foreground == Color.White)
+                return ColorsFor(Color.BrightYellow);
+            return colors;
+        }
+
+        private void Resize()
+        {
+            if (screen == null || body == null) return;
+            int width = window.Bounds.Width;
+            bool tooSmall = width < 54 || window.Bounds.Height < 10;
+            sizeWarning.Visible = tooSmall;
+            sizeWarning.Text = String.Format("Terminal too small: {0} x {1}. Required: 56 x 12. Resize to resume.", width + 2, window.Bounds.Height + 2);
+            if (lastWidth == width) return;
+            lastWidth = width;
+            bool sidebar = width >= 54;
+            actions.Visible = sidebar;
+            body.Width = sidebar ? Dim.Fill(25) : Dim.Fill();
+            if (!loading && activity != null)
+            {
+                activity.Text = timingText;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (!stopped.WaitOne(0))
+            {
+                Dispatch(() => { waiting = false; Application.RequestStop(); });
+                thread.Join();
+            }
+            if (failure != null) throw new InvalidOperationException("Terminal.Gui shutdown failed.", failure);
+            ready.Dispose();
+            stopped.Dispose();
+            answered.Dispose();
+        }
+    }
+}

@@ -241,46 +241,6 @@ function Write-IntunerReportCount {
 	else { Write-Host $values -ForegroundColor $color }
 }
 
-function Write-IntunerReportRow {
-	<#
-	.SYNOPSIS
-	    Writes a report row with styling confined to its metric columns.
-	.DESCRIPTION
-	    Writes descriptive labels and suffixes in white while applying severity and bold styling only to metric columns.
-	.PARAMETER label
-	    Left-hand descriptive columns for the row.
-	.PARAMETER values
-	    Formatted numeric columns for the row.
-	.PARAMETER suffix
-	    Optional descriptive column after the metrics.
-	.PARAMETER color
-	    Console color for the metric columns.
-	.PARAMETER bold
-	    Render the metric columns in bold.
-	.EXAMPLE
-	    Write-IntunerReportRow -Label 'Windows`tOverall devices`t' -Values '100`t100.00%' -Color Cyan -Bold
-	.EXAMPLE
-	    Get-Help Write-IntunerReportRow -Full
-	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
-	.LINK
-	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
-	#>
-	param(
-		[Parameter(Mandatory)][string]$label,
-		[Parameter(Mandatory)][string]$values,
-		[string]$suffix = '',
-		[ConsoleColor]$color = [ConsoleColor]::White,
-		[switch]$bold
-	)
-
-	Write-Host $label -ForegroundColor White -NoNewline
-	if ($bold) { Write-IntunerBold -Text $values -ForegroundColor $color -NoNewline }
-	else { Write-Host $values -ForegroundColor $color -NoNewline }
-	if ([string]::IsNullOrEmpty($suffix)) { Write-Host }
-	else { Write-Host $suffix -ForegroundColor White }
-}
-
 function Write-IntunerCountHeader {
 	<#
 	.SYNOPSIS
@@ -975,44 +935,6 @@ function Get-IntunerAppPlatforms {
 		'\.webApp$' { return @('Windows', 'iOS', 'Android', 'Linux', 'macOS') }
 	}
 	return 'Unknown'
-}
-
-function Get-IntunerAppDeploymentSummary {
-	<#
-	.SYNOPSIS
-	    Counts the latest available app result per device, avoiding duplicate user rows.
-	.DESCRIPTION
-	    Counts the latest available app result per device, avoiding duplicate user rows.
-	.PARAMETER states
-	    Latest app installation results returned by Graph for reporting devices.
-	.EXAMPLE
-	    Get-IntunerAppDeploymentSummary -States @(@{ deviceId = 'device1'; installState = 'installed' })
-	.EXAMPLE
-	    Get-Help Get-IntunerAppDeploymentSummary -Full
-	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
-	.LINK
-	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
-	#>
-	param([AllowEmptyCollection()][object[]]$states = @())
-
-	$latest = @(foreach ($group in @($states | Group-Object -Property { if ($_.deviceId) { [string]$_.deviceId } else { [string]$_.id } })) {
-		$group.Group | Sort-Object -Property @{ Expression = { if ($_.lastSyncDateTime) { [datetimeoffset]$_.lastSyncDateTime } else { [datetimeoffset]::MinValue } }; Descending = $true } | Select-Object -First 1
-	})
-	$failed = @($latest | Where-Object { $_.installState -eq 'failed' })
-	$pending = @($latest | Where-Object { $_.installState -in @('pendingInstall', 'notInstalled') })
-	$successful = @($latest | Where-Object { $_.installState -eq 'installed' })
-	$errorCounts = @(foreach ($group in @($failed | Group-Object -Property { if ($null -ne $_.errorCode) { [string]$_.errorCode } else { 'Not reported' } })) {
-		[pscustomobject]@{ Code = $group.Name; Devices = $group.Count }
-	})
-	[pscustomobject]@{
-		Failed = $failed.Count
-		Pending = $pending.Count
-		Successful = $successful.Count
-		Other = $latest.Count - $failed.Count - $pending.Count - $successful.Count
-		Devices = $latest.Count
-		ErrorCounts = $errorCounts
-	}
 }
 
 function Show-IntunerReportList {
@@ -2129,19 +2051,10 @@ function Show-IntuneServiceHealthReport {
 				$irIssueRows = @($irLatestIssues | ForEach-Object {
 					$irModified = [DateTimeOffset]::MinValue
 					$irUpdated = if ([DateTimeOffset]::TryParse([string]$_.lastModifiedDateTime, [ref]$irModified)) { $irModified.ToLocalTime().ToString('yyyy-MM-dd HH:mm') } else { 'Unavailable' }
-					[pscustomobject]@{ Updated = $irUpdated; Id = $_.id; Status = $_.status; Resolved = $_.isResolved; Title = $_.title }
+					[pscustomobject]@{ Updated = $irUpdated; ID = $_.id; Status = $_.status; Resolved = $_.isResolved; Title = $_.title }
 				})
 				if ($irIssueRows.Count -gt 0) {
-					$irStatusWidth = [math]::Max(18, ($irIssueRows | ForEach-Object { ([string]$_.Status).Length } | Measure-Object -Maximum).Maximum)
-					Write-Host (('{0,-34} {1,-' + $irStatusWidth + '} {2,-16} {3,-8}') -f 'ID', 'Status', 'Updated', 'Resolved') -ForegroundColor Cyan
-					Write-Host '------' -ForegroundColor Cyan
-					foreach ($irIssueRow in $irIssueRows) {
-						Write-Host ('{0,-34} ' -f $irIssueRow.Id) -ForegroundColor White -NoNewline
-						Write-Host (('{0,-' + $irStatusWidth + '}') -f $irIssueRow.Status) -ForegroundColor (Get-IntunerServiceHealthColor -Status $irIssueRow.Status) -NoNewline
-						Write-Host (' {0,-16} {1,-8}' -f $irIssueRow.Updated, $irIssueRow.Resolved) -ForegroundColor White
-						Write-Host ('Title: {0}' -f $irIssueRow.Title) -ForegroundColor White
-						Write-Host
-					}
+					Write-IntunerTable -Rows $irIssueRows -Property @('ID', 'Status', 'Updated', 'Resolved', 'Title')
 				}
 			}
 			catch {

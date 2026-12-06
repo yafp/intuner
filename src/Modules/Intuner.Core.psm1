@@ -302,7 +302,7 @@ function Read-IntunerInput {
 	.SYNOPSIS
 	    Reads editable text or a single menu key, caching report parameters for reload.
 	.DESCRIPTION
-	    Reads editable text or a single menu key, caching report parameters for reload.
+	    Reads editable text or a single menu key, caching report parameters for reload. Terminal.Gui owns interactive rendering and input.
 	.PARAMETER prompt
 	    Dialog text; navigation keys are rendered bold and magenta.
 	.PARAMETER singleKey
@@ -320,9 +320,15 @@ function Read-IntunerInput {
 	#>
 	param([Parameter(Mandatory)][string]$prompt, [switch]$singleKey, [int]$idleTimeoutSeconds = 0)
 
-	if ($script:irUiView -like 'Reports -> *' -and $prompt -match '^Press ENTER or ESC to return') { $prompt = ' ' }
 	$cacheSelection = $null -ne $script:reportSelections -and $prompt -match '^Select a platform|^Enter battery-health threshold|^Select search categories|^Enter search term|^Search with words|^Enter audit|^Enter hygiene|^Select hygiene'
 	if ($cacheSelection -and $script:reportSelections.ContainsKey($prompt)) { return $script:reportSelections[$prompt] }
+	if ($script:irTerminalGuiActive) {
+		Write-IntunerPrompt -Prompt $prompt
+		$selection = $script:irTerminalGuiSession.Read((Get-IntunerTerminalGuiScreen -Prompt $prompt -SingleKey:$singleKey -IdleTimeoutSeconds $idleTimeoutSeconds))
+		if ($cacheSelection -and -not $singleKey -and $selection -notin @('', 'ESC')) { $script:reportSelections[$prompt] = $selection }
+		return $selection
+	}
+	if ($script:irUiView -like 'Reports -> *' -and $prompt -match '^Press ENTER or ESC to return') { $prompt = ' ' }
 	Write-IntunerPrompt -Prompt $prompt
 	$numberedActions = if ($singleKey -and $script:irUiActive) { @(Get-IntunerNumberedActions -Actions $script:irUiActions.ToArray()) } else { @() }
 	$script:irUiInputBuffer = ''
@@ -448,7 +454,7 @@ function Invoke-WithSpinner {
 	.SYNOPSIS
 	    Runs a synchronous action while a .NET timer thread animates the activity indicator.
 	.DESCRIPTION
-	    Runs a synchronous action while a .NET timer thread animates the activity indicator.
+	    Runs a synchronous action while Terminal.Gui animates the activity indicator.
 	.PARAMETER action
 	    Script block to execute for the report or Graph fetch operation.
 	.EXAMPLE
@@ -462,6 +468,17 @@ function Invoke-WithSpinner {
 	#>
 	param([Parameter(Mandatory)][scriptblock]$action)
 
+	if ($script:irTerminalGuiActive) {
+		$script:irTerminalGuiSession.Busy((Get-IntunerTerminalGuiScreen))
+		$loadTimer = [System.Diagnostics.Stopwatch]::StartNew()
+		try { return (& $action) }
+		finally {
+			$loadTimer.Stop()
+			$script:irUiLastLoadDurationSeconds = $loadTimer.Elapsed.TotalSeconds
+			$script:irUiLastLoadView = $script:irUiView
+			$script:irTerminalGuiSession.EndBusy()
+		}
+	}
 	if ($null -eq ('IntunerSpinnerLoadingMagentaV2' -as [type])) {
 		Add-Type -TypeDefinition @'
 using System;
@@ -1170,47 +1187,6 @@ function Get-OsVersionLabel {
 	return ('{0} {1}' -f $operatingSystem, $version)
 }
 
-function Get-HardwareModelLabel {
-	<#
-	.SYNOPSIS
-	    Normalizes manufacturer/model text so equivalent devices group together.
-	.DESCRIPTION
-	    Normalizes manufacturer/model text so equivalent devices group together.
-	.PARAMETER manufacturer
-	    Device manufacturer returned by Graph inventory.
-	.PARAMETER model
-	    Device model returned by Graph inventory.
-	.EXAMPLE
-	    Get-HardwareModelLabel -Manufacturer 'Dell' -Model 'Latitude 7450'
-	.EXAMPLE
-	    Get-Help Get-HardwareModelLabel -Full
-	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
-	.LINK
-	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
-	#>
-	param(
-		[string]$manufacturer,
-		[string]$model
-	)
-
-	if ([string]::IsNullOrWhiteSpace($model)) {
-		$label = 'Unknown model'
-	}
-	elseif ([string]::IsNullOrWhiteSpace($manufacturer) -or $model.StartsWith($manufacturer, [System.StringComparison]::OrdinalIgnoreCase)) {
-		$label = $model.Trim()
-	}
-	else {
-		$label = '{0} {1}' -f $manufacturer.Trim(), $model.Trim()
-	}
-
-	if ($label.Length -gt 70) {
-		return ('{0}...' -f $label.Substring(0, 67).TrimEnd())
-	}
-
-	return $label
-}
-
 function Format-DeviceCapacity {
 	<#
 	.SYNOPSIS
@@ -1261,46 +1237,6 @@ function Format-EndpointAnalyticsScore {
 	}
 
 	return ('{0,5:N1} / 100' -f [double]$score)
-}
-
-function Write-EndpointAnalyticsScore {
-	<#
-	.SYNOPSIS
-	    Writes an Endpoint Analytics row with warning colors for low scores.
-	.DESCRIPTION
-	    Writes an Endpoint Analytics row with warning colors for low scores.
-	.PARAMETER label
-	    Description of the metric or result row.
-	.PARAMETER score
-	    Endpoint Analytics score; missing values remain unavailable.
-	.EXAMPLE
-	    Write-EndpointAnalyticsScore -Label 'Battery health' -Score 85
-	.EXAMPLE
-	    Get-Help Write-EndpointAnalyticsScore -Full
-	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
-	.LINK
-	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
-	#>
-	param(
-		[Parameter(Mandatory)][string]$label,
-		[object]$score
-	)
-
-	$color = 'White'
-	if ($null -ne $score -and [double]$score -ge 0) {
-		if ([double]$score -lt 30) {
-			$color = 'Red'
-		}
-		elseif ([double]$score -lt 50) {
-			$color = 'Yellow'
-		}
-	}
-
-	$value = Format-EndpointAnalyticsScore -Score $score
-	if ($value -eq 'Unavailable') { $color = 'Yellow' }
-	Write-Host ("{0,-30}`t" -f $label) -ForegroundColor White -NoNewline
-	Write-Host $value -ForegroundColor $color
 }
 
 function Read-IntunerPlatformSelection {
@@ -1475,10 +1411,13 @@ function Exit-Intuner {
 		Write-Host 'No active Microsoft Graph connection; skipping disconnect prompt.' -ForegroundColor Blue
 	}
 
-	if ($script:irUiActive) { Write-IntunerScreen }
+	if ($script:irTerminalGuiActive -and $null -ne $context -and $disconnect -match '^(y|yes)$') {
+		[void](Read-IntunerInput -Prompt 'Press ENTER or ESC to exit: ' -SingleKey)
+	}
+	elseif ($script:irUiActive -and -not $script:irTerminalGuiActive) { Write-IntunerScreen }
 	$script:irTenantDisplayName = ''
 	$script:irTenantHeaderWarning = ''
-	Stop-IntunerScreen
+	if (-not $script:irTerminalGuiActive) { Stop-IntunerScreen }
 }
 
 function Connect-IntunerGraph {
@@ -1535,7 +1474,8 @@ function Connect-IntunerGraph {
 		# .default uses existing consent rather than asking for every missing scope.
 		$irConnectParameters.Scopes = @($irGraphEndpoint.TrimEnd('/') + '/.default')
 		Write-Host 'Connecting with already-consented Microsoft Graph permissions...' -ForegroundColor Magenta
-		Connect-MgGraph @irConnectParameters | Out-Null
+		if ($script:irTerminalGuiActive) { Invoke-IntunerTerminalGuiConsoleAction -Action { Connect-MgGraph @irConnectParameters | Out-Null } }
+		else { Connect-MgGraph @irConnectParameters | Out-Null }
 	}
 	catch {
 		Write-Host ('Could not connect to Microsoft Graph: {0}' -f $_.Exception.Message) -ForegroundColor Red
@@ -1672,7 +1612,8 @@ function Update-IntunerGraphScopes {
 		if (-not [string]::IsNullOrWhiteSpace([string]$context.Account)) {
 			$connectParameters.LoginHint = [string]$context.Account
 		}
-		Connect-MgGraph @connectParameters | Out-Null
+		if ($script:irTerminalGuiActive) { Invoke-IntunerTerminalGuiConsoleAction -Action { Connect-MgGraph @connectParameters | Out-Null } }
+		else { Connect-MgGraph @connectParameters | Out-Null }
 		$updatedContext = Get-MgContext -ErrorAction Stop
 		$missingScopes = @($scopes | Where-Object { $_ -notin @($updatedContext.Scopes) })
 		if ($null -eq $updatedContext -or $missingScopes.Count -gt 0) {
@@ -1720,12 +1661,13 @@ function Show-AboutIntuner {
 		   $tenantNameAlternative = @($grantedScopes | Where-Object { $_ -in $script:irTenantNameAlternatives }).Count -gt 0 -or ($null -ne $context -and $context.AuthType -eq 'Delegated' -and 'User.Read' -in $grantedScopes)
 		   $tenantScopes = if ('Organization.Read.All' -in $grantedScopes -or -not $tenantNameAlternative) { $script:tenantNameScopes } else { @() }
 		   $scopes = @($script:deviceLookupScopes + $script:optionalDeviceLookupScopes + $script:deviceReportScopes + $script:policyReportScopes + $script:scriptReportScopes + $script:appReportScopes + $script:appAuditScopes + $script:deviceSyncScopes + $script:serviceConfigScopes + $script:userLookupScopes + $script:optionalUserDeviceScopes + $script:serviceHealthScopes + $script:assignmentLookupScopes + $script:auditHistoryScopes + $tenantScopes + $(if (Test-IntunerApplicationAuth -Context $context) { $script:appOnlyAssignmentScopes }) | Sort-Object -Unique)
-		   foreach ($scope in $scopes) {
-			   $status = if ($scope -in $grantedScopes) { 'In session' } else { 'Missing session' }
-			   $statusColor = if ($scope -in $grantedScopes) { 'Green' } else { 'Yellow' }
-			   Write-Host ('{0,-65}' -f $scope) -ForegroundColor White -NoNewline
-			   Write-Host $status -ForegroundColor $statusColor
-		   }
+		   $irScopeRows = @($scopes | ForEach-Object {
+			   [pscustomobject]@{
+				   Scope = $_
+				   Status = if ($_ -in $grantedScopes) { 'In session' } else { 'Missing session' }
+			   }
+		   })
+		   Write-IntunerTable -Rows $irScopeRows -Property @('Scope', 'Status')
 
 		   Write-Host
 		   $action = Read-IntunerInput -Prompt 'Press ENTER or ESC to return to Main Menu, M to request missing scopes, R to reconnect after approval: ' -SingleKey

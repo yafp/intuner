@@ -198,16 +198,13 @@ catch { $failures.Add(('Graph collection pagination and retry core regression: {
 
 try {
 	& {
-		foreach ($irName in @('Get-IntunerLayout', 'Format-EndpointAnalyticsScore', 'Write-EndpointAnalyticsScore', 'Write-IntunerPrompt')) {
+		foreach ($irName in @('Get-IntunerLayout', 'Write-IntunerPrompt')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
 			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		$irLines = [collections.generic.list[object]]::new()
 		function Write-Host { param($Object, $ForegroundColor, [switch]$NoNewline) $irLines.Add(@{ Text = [string]$Object; Color = [string]$ForegroundColor }) }
 		function Write-IntunerBold { param($Text, $ForegroundColor, [switch]$NoNewline) $irLines.Add(@{ Text = [string]$Text; Color = [string]$ForegroundColor }) }
-		Write-EndpointAnalyticsScore -Label 'Battery health' -Score 25.5
-		if ($irLines.Count -ne 2 -or $irLines[0].Color -ne 'White' -or $irLines[0].Text -notmatch 'Battery health' -or $irLines[1].Color -ne 'Red' -or $irLines[1].Text -match 'Battery health') { throw 'Endpoint Analytics must color only the score value.' }
-		$irLines.Clear()
 		Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER or ESC to return.'
 		if ($irLines.Count -eq 0 -or $irLines[0].Text -ne '') { throw 'Navigation tips must start after a blank line.' }
 	}

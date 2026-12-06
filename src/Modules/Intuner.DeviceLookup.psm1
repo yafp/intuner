@@ -734,6 +734,7 @@ function Invoke-DeviceLookup {
 
 		if ($devices.Count -eq 0) {
 			Write-Host 'No matching managed devices were found.' -ForegroundColor Yellow
+			if ($script:irTerminalGuiActive) { return (Read-IntunerInput -Prompt 'Press ENTER for another device, or ESC to return: ' -SingleKey) }
 			return
 		}
 
@@ -887,6 +888,7 @@ function Invoke-DeviceLookup {
 	}
 	catch {
 		Write-Host ('Device search failed for {0}: {1}' -f $deviceName, $_.Exception.Message) -ForegroundColor Red
+		if ($script:irTerminalGuiActive) { return (Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ' -SingleKey) }
 	}
 }
 

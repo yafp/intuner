@@ -25,6 +25,7 @@ After implementing a change:
 - Use the full test suite through `MODE2: TEST-SUITE`.
 - When modifying shared Graph, UI, navigation, state, or export infrastructure, consider the impact on all dependent features.
 - Where behavior cannot be tested without a live tenant or Microsoft Graph session, validate everything possible without one and clearly identify the remaining runtime validation requirement.
+- For Terminal.Gui adapter or bridge changes, run `tests\intunerDevChecks.ps1 -TerminalGuiSmokeTest` with restored pinned dependencies. The fake-driver checks do not replace interactive and live-tenant validation, including authentication, reconnect, export, and terminal restoration.
 
 
 ## GIT SAFETY

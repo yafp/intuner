@@ -42,7 +42,7 @@ and a consistent responsive console UI.
 
 
 ## VERSION
-0.4.20261205-205517
+0.4.20261206-224610
 
 ## GETTING STARTED
 ### DEPENDENCIES
@@ -54,18 +54,26 @@ In case you are missing it - please execute:
 
 `Install-Module -Name Microsoft.Graph.Authentication -Scope CurrentUser -Repository PSGallery`
 
-  
+#### TERMINAL.GUI DEPENDENCIES
+The interactive UI also requires these pinned local NuGet packages:
+
+- `Terminal.Gui` 1.19.0
+- `NStack.Core` 1.1.1
+- `System.ValueTuple` 4.5.0
+- `System.Management` 9.0.4
+- `System.CodeDom` 9.0.4
+
+From the repository root, restore them with:
+
+`.\tests\Restore-IntunerTerminalGui.ps1`
+
+PowerShell 7 uses the pinned .NET 8 `System.Management` and `System.CodeDom` assemblies. Windows PowerShell 5.1 uses its .NET Framework runtime assets. Startup checks the Graph module, restored packages, and required runtime assemblies; it does not download dependencies automatically.
+
 #### MICROSOFT GRAPH PERMISSIONS
-Permissions are checked per feature, so you don’t need every scope below for every task; use **About Intuner** to 
+Permissions are checked per feature, so you don’t need every scope below for every task; use **About Intuner** to
 - see which are available
 - and request missing ones when needed (admin consent may be required).
-
-
-<details>
-<summary>Show all used scopes</summary>
-
-Overall the following scopes are used:
-
+## GRAPH SCOPES
 - `Device.Read.All`
 - `DeviceManagementApps.Read.All`
 - `DeviceManagementConfiguration.Read.All`
@@ -79,15 +87,13 @@ Overall the following scopes are used:
 - `Organization.Read.All`
 - `ServiceHealth.Read.All`
 - `User.Read.All`
-</details>
 
 ### LAUNCHING IT
 Currently Intuner does not yet support an install routine. Therefore you have to
 - Download / unpack the current source
 - Execute `.\src\intuner.ps1`
 
-## USAGE
-### FUNCTIONS
+## FUNCTIONS
 The following describes the Intuner functionality on a high-level. Only major functions are listed:
 
 - **Global Search**
@@ -114,13 +120,13 @@ User Lookup provides user details and optional related data.
 - **Intune Service Health**
   - Gives insights about the current health state of the Intune service by Microsoft
 
-### NAVIGATION
+## NAVIGATION
 - Menu shortcuts and contextual single-key actions execute without ENTER.
 - **ENTER** confirms text input; 
 - **ESC** cancels or returns.
 - **R** reloads supported report views, retaining their selections during the current visit.
-- **N** starts another search where offered.
-- **PgUp/PgDn** navigate paginated content. Resizing preserves the logical position where possible.
+- **S** starts another search where offered.
+- **Arrows/PgUp/PgDn** navigate native tables and text. Resizing preserves the logical position where possible.
 - **C** exports CSV where offered.
 - **E** exits from the Main Menu and offers to disconnect Microsoft Graph.
 

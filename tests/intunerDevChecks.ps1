@@ -5,6 +5,7 @@
 [CmdletBinding()]
 param(
 	[switch]$FullTestSuite,
+	[switch]$TerminalGuiSmokeTest,
 	[switch]$SearchPageBenchmark,
 	[switch]$DeviceLookupPageBenchmark,
 	[switch]$LookupAuditPageBenchmark,
@@ -178,6 +179,7 @@ foreach ($irHelperName in @('Get-IntunerGraphRetryDelay', 'ConvertTo-IntunerWrap
 . (Join-Path $PSScriptRoot 'checks\hygiene-and-reports.ps1')
 . (Join-Path $PSScriptRoot 'checks\lookup-and-audit.ps1')
 . (Join-Path $PSScriptRoot 'checks\graph-search-and-reports.ps1')
+. (Join-Path $PSScriptRoot 'checks\terminal-gui.ps1')
 
 if ($LookupAuditPageBenchmark -and $failures.Count -eq 0) {
 	$irBenchmarkModule = $null

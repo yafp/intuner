@@ -36,11 +36,13 @@ $script:intunerName = [string]$irConfiguration.PrivateData.Intuner.Name
 $script:intunerDescription = [string]$irConfiguration.PrivateData.Intuner.Description
 $script:intunerVersion = Format-IntunerVersion -ModuleVersion $irConfiguration.ModuleVersion
 $script:irAppUpdateMappingPath = Join-Path $PSScriptRoot 'AppUpdateMappings.psd1'
+$script:irTerminalGuiSourcePath = $PSScriptRoot
 Import-Module -Name (Join-Path $PSScriptRoot 'Modules\Intuner.AppUpdateData.psm1') -Scope Local -ErrorAction Stop
 
 $featureFiles = @(
 	'Modules/Intuner.UI.psm1'
 	'Modules/Intuner.Core.psm1'
+	'Modules/Intuner.TerminalGui.psm1'
 	'Modules/Intuner.DeviceLookup.psm1'
 	'Modules/Intuner.Reports.psm1'
 	'Modules/Intuner.AppUpdates.psm1'
@@ -61,8 +63,8 @@ function Start-Intuner {
 	.SYNOPSIS
 	    Starts the interactive Intuner application.
 	.DESCRIPTION
-	    Opens Intuner's menu for Microsoft Intune searches, device and user lookup,
-	    reports, audit history, and configuration hygiene.
+	    Opens Intuner's Terminal.Gui menu for Microsoft Intune searches, device and
+	    user lookup, reports, audit history, and configuration hygiene.
 
 	    If no Microsoft Graph connection exists, Intuner asks before signing in.
 	    Delegated sessions are refreshed using the application's already-consented
@@ -81,13 +83,16 @@ function Start-Intuner {
 
 	    Displays the full help for the exported command.
 	.NOTES
-	    Requires PowerShell 5.1 or newer and Microsoft.Graph.Authentication.
+	    Requires PowerShell 5.1 or newer, Microsoft.Graph.Authentication and the
+	    explicitly restored Terminal.Gui dependencies.
 	    Graph queries require an active connection and appropriate permissions.
 	.LINK
 	    https://github.com/yafp/intuner
 	#>
-	Clear-Host
+	Start-IntunerTerminalGui
+	try {
 	if (-not (Connect-IntunerGraph)) {
+		[void](Read-IntunerInput -Prompt 'Press ENTER or ESC to close INTUNER: ' -SingleKey)
 		return
 	}
 	Set-IntunerTenantHeader
@@ -157,6 +162,15 @@ function Start-Intuner {
 				return
 			}
 			default { Write-Host 'Invalid menu selection.' -ForegroundColor Yellow }
+		}
+	}
+	}
+	finally {
+		$script:irTerminalGuiActive = $false
+		$script:irUiActive = $false
+		if ($null -ne $script:irTerminalGuiSession) {
+			try { $script:irTerminalGuiSession.Dispose() }
+			finally { $script:irTerminalGuiSession = $null }
 		}
 	}
 }

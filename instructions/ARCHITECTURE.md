@@ -12,6 +12,12 @@ Intuner must maintain a modular architecture to prevent the project from growing
 - Avoid circular dependencies between modules.
 - Prefer clear module ownership of functionality instead of allowing multiple modules to implement the same responsibility.
 
+The Terminal.Gui adapter projects shared view buffers and structured rows through
+`Intuner.TerminalGui.psm1` and its C# bridge for all interactive views. The UI
+thread never runs PowerShell or Graph calls. Release terminal ownership around
+interactive Graph authentication and restore the session afterwards. Preserve
+existing Graph and feature workflows when extending the native adapter.
+
 ### SEPARATION OF RESPONSIBILITIES
 
 Where practical, maintain the following responsibilities:

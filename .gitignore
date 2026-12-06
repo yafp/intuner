@@ -3,3 +3,6 @@ INSTRUCTIONS_INTUNER.md
 
 # Ignore log files
 *.log
+
+# Optional Terminal.Gui prototype packages (restore explicitly).
+src/lib/TerminalGui/
