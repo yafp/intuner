@@ -29,6 +29,41 @@ try {
 catch { $failures.Add(('Sidebar shortcut core regression: {0}' -f $_.Exception.Message)) }
 
 try {
+	$tokens = $null; $parseErrors = $null
+	$launcherAst = [System.Management.Automation.Language.Parser]::ParseFile($appPath, [ref]$tokens, [ref]$parseErrors)
+	$animationAst = $launcherAst.Find({
+		param($node)
+		$node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+			$node.Left.Extent.Text -eq '$animation'
+	}, $true)
+	$animation = $animationAst.Right.Expression.ScriptBlock.GetScriptBlock()
+	$cancellation = [System.Threading.CancellationTokenSource]::new()
+	$worker = [PowerShell]::Create()
+	$originalOutput = [Console]::Out
+	$output = [System.IO.StringWriter]::new()
+	$pending = $null
+	try {
+		[Console]::SetOut($output)
+		[void]$worker.AddScript($animation.ToString()).AddArgument($cancellation.Token)
+		$pending = $worker.BeginInvoke()
+		Start-Sleep -Milliseconds 1000
+		$cancellation.Cancel()
+		if (-not $pending.AsyncWaitHandle.WaitOne(5000)) { throw 'Startup animation did not stop after cancellation.' }
+		[void]$worker.EndInvoke($pending)
+		if ([regex]::Matches($output.ToString(), "`r").Count -lt 2 -or $worker.Streams.Error.Count -ne 0) {
+			throw 'Startup animation must render repeatedly without errors.'
+		}
+	}
+	finally {
+		$cancellation.Cancel()
+		if ($null -ne $pending -and -not $pending.IsCompleted) { $worker.Stop() }
+		[Console]::SetOut($originalOutput)
+		$worker.Dispose(); $cancellation.Dispose(); $output.Dispose()
+	}
+}
+catch { $failures.Add(('Startup animation core regression: {0}' -f $_.Exception.Message)) }
+
+try {
 	$moduleInfo = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
 	if ($moduleInfo.ExportedCommands.Count -ne 1 -or -not $moduleInfo.ExportedCommands.ContainsKey('Start-Intuner')) {
 		throw 'The root module must export only Start-Intuner.'

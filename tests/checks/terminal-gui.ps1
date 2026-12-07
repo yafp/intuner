@@ -227,10 +227,16 @@ if ($TerminalGuiSmokeTest) {
 			)
 			$healthScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER or ESC to return to Main Menu: ' -SingleKey
 			if ($healthScreen.Grids.Count -ne 1 -or $healthScreen.Grids[0].Data.Rows.Count -ne 4 -or
+				$healthScreen.Grids[0].Title -ne 'Recent issues' -or
 				$healthScreen.Grids[0].Data.Rows[0].Title -ne $longCaseTitle -or
 				$healthScreen.Grids[0].LinkColumn -ne 'ID' -or $healthScreen.Grids[0].LinkUrls.Count -ne 4 -or
 				$healthScreen.Notice -ne 'Intune status: serviceOperational') {
 				throw 'Latest Intune cases must be projected as a native structured table.'
+			}
+			Write-Host 'Issue check incomplete' -ForegroundColor Yellow
+			$healthWarning = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER or ESC to return to Main Menu: ' -SingleKey
+			if ($healthWarning.Notice -notmatch 'review Overall Status') {
+				throw 'Health warnings must point to the Overall Status tab.'
 			}
 			Show-IntunerHeader -View 'About Intuner'
 			Write-Host 'INTUNER metadata'
@@ -240,10 +246,15 @@ if ($TerminalGuiSmokeTest) {
 			) -Property @('Scope', 'Status', 'URL') -LinkColumn 'URL' -LinkUrls @('https://example.com/first', 'https://example.com/second')
 			$script:irUiNotice = 'Select a URL cell and press ENTER, or left-click it to open the link.'
 			$aboutScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER or ESC to return: ' -SingleKey
-			if ($aboutScreen.Grids.Count -ne 1 -or $aboutScreen.Grids[0].LinkColumn -ne 'URL' -or
+			if ($aboutScreen.Grids.Count -ne 1 -or $aboutScreen.Grids[0].Title -ne 'Overview' -or $aboutScreen.Grids[0].LinkColumn -ne 'URL' -or
 				$aboutScreen.Grids[0].LinkUrls[0] -ne 'https://example.com/first' -or
 				$aboutScreen.Notice -notmatch 'press ENTER, or left-click') {
 				throw 'About scope references must be projected as clickable Microsoft documentation links.'
+			}
+			Write-Host 'Scope warning' -ForegroundColor Yellow
+			$aboutWarning = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER or ESC to return: ' -SingleKey
+			if ($aboutWarning.Notice -notmatch 'review Overview') {
+				throw 'About warnings must point to the Overview tab.'
 			}
 			$aboutScreen.Grids[0].LinkUrls = @('https://example.com/first')
 			Show-IntunerHeader -View 'User Lookup -> Native tabs'
@@ -295,6 +306,7 @@ if ($TerminalGuiSmokeTest) {
 					$secondLabel = if ($view -eq 'Hygiene Scanner') { 'Second option ' + ('x' * 70) } else { 'Second option' }
 					Write-IntunerMenuOption -Key $secondKey -Text $secondLabel
 					if ($view -eq 'Hygiene Scanner') { Write-IntunerMenuOption -Key 'M' -Text 'Multiple queries by number' }
+					Write-Host
 					$menuScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey
 					$actionKeys = @($menuScreen.Grids[0].MenuKeys | Where-Object { $_ })
 					if ($menuScreen.Grids.Count -ne 1 -or -not $menuScreen.Grids[0].ActivateMenu -or

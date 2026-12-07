@@ -66,5 +66,45 @@ if (-not (Test-IntunerGraphAuthenticationDependency)) {
 	return
 }
 
-Import-Module -Name (Join-Path $PSScriptRoot 'Intuner.psd1') -Force -ErrorAction Stop
+$startup = $null
+$cancellation = $null
+$pending = $null
+try {
+	if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
+		$cancellation = [System.Threading.CancellationTokenSource]::new()
+		$startup = [PowerShell]::Create()
+		$animation = {
+			param([System.Threading.CancellationToken]$token)
+			$ErrorActionPreference = 'Stop'
+			$frames = '|/-\'
+			$frame = 0
+			while (-not $token.IsCancellationRequested) {
+				$width = if ([Console]::IsOutputRedirected) { 80 } else { [Math]::Max(1, [Console]::WindowWidth - 1) }
+				$message = 'Starting INTUNER {0}' -f $frames[$frame % $frames.Length]
+				if ($message.Length -gt $width) { $message = $message.Substring(0, $width) }
+				[Console]::Write("`r" + $message.PadRight($width))
+				$frame++
+				[void]$token.WaitHandle.WaitOne(120)
+			}
+		}
+		[void]$startup.AddScript($animation.ToString()).AddArgument($cancellation.Token)
+		$pending = $startup.BeginInvoke()
+	}
+	$module = Import-Module -Name (Join-Path $PSScriptRoot 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
+	& $module { Initialize-IntunerTerminalGui }
+}
+finally {
+	if ($null -ne $cancellation) {
+		$cancellation.Cancel()
+		try {
+			if ($null -ne $pending) { [void]$startup.EndInvoke($pending) }
+		}
+		finally {
+			if ($null -ne $startup) { $startup.Dispose() }
+			$cancellation.Dispose()
+			$width = [Math]::Max(1, [Console]::WindowWidth - 1)
+			[Console]::Write("`r" + (' ' * $width) + "`r")
+		}
+	}
+}
 Start-Intuner

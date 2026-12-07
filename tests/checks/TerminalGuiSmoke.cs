@@ -193,6 +193,76 @@ namespace Intuner.TerminalGui.Tests
                 });
                 if (result != "2") throw new Exception("Native table Enter must select the highlighted source row.");
 
+                foreach (int rowCount in new[] { 0, 1, 80 })
+                {
+                    var model = Activator.CreateInstance(selection.GetType());
+                    foreach (var field in selection.GetType().GetFields()) field.SetValue(model, field.GetValue(selection));
+                    model.GetType().GetField("View").SetValue(model, "Table bottom test " + rowCount);
+                    var fixtureGrids = (Array)selection.GetType().GetField("Grids").GetValue(selection);
+                    var originalGrid = fixtureGrids.GetValue(0);
+                    var grid = Activator.CreateInstance(originalGrid.GetType());
+                    foreach (var field in originalGrid.GetType().GetFields()) field.SetValue(grid, field.GetValue(originalGrid));
+                    var data = ((System.Data.DataTable)originalGrid.GetType().GetField("Data").GetValue(originalGrid)).Clone();
+                    for (int i = 0; i < rowCount; i++) data.Rows.Add(data.NewRow());
+                    grid.GetType().GetField("Data").SetValue(grid, data);
+                    var grids = Array.CreateInstance(grid.GetType(), 1);
+                    grids.SetValue(grid, 0);
+                    model.GetType().GetField("Grids").SetValue(model, grids);
+                    result = Read(model, () =>
+                    {
+                        var tabs = (TabView)Field("tabs");
+                        var tab = tabs.Tabs.Single(t => t.View.Subviews.OfType<TableView>().Any());
+                        tabs.SelectedTab = tab;
+                        var table = tab.View.Subviews.OfType<TableView>().Single();
+                        var line = tab.View.Subviews.Single(view => view.GetType().Name == "GridBottomLine");
+                        var window = (Window)Field("window");
+                        window.LayoutSubviews();
+                        window.Redraw(window.Bounds);
+                        window.LayoutSubviews();
+                        window.Redraw(window.Bounds);
+                        int expected = table.Frame.Y + table.Bounds.Height;
+                        if (rowCount == 0)
+                            expected = table.Frame.Y + (table.Style.ShowHorizontalHeaderOverline ? 1 : 0) + 1 +
+                                (table.Style.ShowHorizontalHeaderUnderline ? 1 : 0);
+                        else if (rowCount == 1)
+                            expected = table.Frame.Y + table.CellToScreen(0, 0).Value.Y + 1;
+                        var origin = ScreenOrigin(line);
+                        if (line.Frame.Y != expected ||
+                            driver.Contents[origin.Y, origin.X + 1, 0] != driver.HLine.Value ||
+                            driver.Contents[origin.Y, origin.X + 1, 1] != driver.MakeAttribute(Color.Gray, Color.Black).Value)
+                            throw new Exception("Tables must render a gray bottom rule immediately after visible rows or at the viewport edge.");
+                        if (rowCount == 80)
+                        {
+                            table.SetSelection(0, rowCount - 1, false);
+                            table.EnsureSelectedCellIsVisible();
+                            window.LayoutSubviews();
+                            window.Redraw(window.Bounds);
+                            window.LayoutSubviews();
+                            window.Redraw(window.Bounds);
+                            var last = table.CellToScreen(0, rowCount - 1);
+                            if (last == null || line.Frame.Y != table.Frame.Y + last.Value.Y + 1)
+                                throw new Exception("The bottom rule must follow the final row after scrolling.");
+                            var originalFrame = window.Frame;
+                            window.Frame = new Rect(0, 0, 64, 18);
+                            window.LayoutSubviews();
+                            type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                            table.EnsureSelectedCellIsVisible();
+                            window.LayoutSubviews();
+                            window.Redraw(window.Bounds);
+                            window.LayoutSubviews();
+                            window.Redraw(window.Bounds);
+                            last = table.CellToScreen(0, rowCount - 1);
+                            if (last == null || line.Frame.Y != table.Frame.Y + last.Value.Y + 1)
+                                throw new Exception("The bottom rule must follow the final row after resizing.");
+                            window.Frame = originalFrame;
+                            window.LayoutSubviews();
+                            type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                        }
+                        driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                    });
+                    if (result != "ESC") throw new Exception("Table bottom rule must not affect navigation.");
+                }
+
                 result = Read(menu, () =>
                 {
                     var window = (Window)Field("window");
@@ -208,6 +278,10 @@ namespace Intuner.TerminalGui.Tests
                         !Painted(" to exit", driver.MakeAttribute(Color.White, Color.Black).Value) ||
                         Painted("[ESC]", driver.MakeAttribute(Color.BrightMagenta, Color.Black).Value))
                         throw new Exception("The main menu must highlight the entire selected row and omit a return action.");
+                    driver.SendKeys('\0', ConsoleKey.UpArrow, false, false, false);
+                    if (table.SelectedRow != 2) throw new Exception("Main menu Up must wrap to the last action.");
+                    driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
+                    if (table.SelectedRow != 0) throw new Exception("Main menu Down must wrap to the first action.");
                     driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
                     window.Redraw(window.Bounds);
                     if (table.SelectedRow != 1 || Painted("[2]", selected) || Painted("[1]", selected))
@@ -227,6 +301,7 @@ namespace Intuner.TerminalGui.Tests
                     var keys = (string[])grid.GetType().GetField("MenuKeys").GetValue(grid);
                     int first = Array.FindIndex(keys, key => !String.IsNullOrWhiteSpace(key));
                     int second = Array.FindIndex(keys, first + 1, key => !String.IsNullOrWhiteSpace(key));
+                    int last = Array.FindLastIndex(keys, key => !String.IsNullOrWhiteSpace(key));
                     result = Read(navigation, () =>
                     {
                         var tabs = (TabView)Field("tabs");
@@ -247,8 +322,11 @@ namespace Intuner.TerminalGui.Tests
                             if (driver.Contents[row, origin.X + x, 1] != selected)
                                 throw new Exception("The entire selected menu row must have a white background.");
                         driver.SendKeys('\0', ConsoleKey.UpArrow, false, false, false);
+                        if (table.SelectedRow != last)
+                            throw new Exception("Up must wrap to the last action, skipping headings and blank rows.");
+                        driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
                         if (table.SelectedRow != first)
-                            throw new Exception("Menu navigation must not select leading headings or blank rows.");
+                            throw new Exception("Down must wrap to the first action, skipping headings and blank rows.");
                         driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
                         window.Redraw(window.Bounds);
                         if (table.SelectedRow != second || !Painted("Second option", selected))
@@ -294,7 +372,9 @@ namespace Intuner.TerminalGui.Tests
                 {
                     var tabs = (TabView)Field("tabs");
                     var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
-                    table.SetSelection(0, table.Table.Rows.Count - 1, false);
+                    var grids = (Array)navigationScreens.Last().GetType().GetField("Grids").GetValue(navigationScreens.Last());
+                    var keys = (string[])grids.GetValue(0).GetType().GetField("MenuKeys").GetValue(grids.GetValue(0));
+                    table.SetSelection(0, Array.LastIndexOf(keys, "M"), false);
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
                 if (result != "M") throw new Exception("Selecting the hygiene multiple-query row must invoke M.");
@@ -484,7 +564,9 @@ namespace Intuner.TerminalGui.Tests
                 {
                     var tabs = (TabView)Field("tabs");
                     var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
-                    var details = tabs.Tabs.Single(t => t.Text.ToString().Trim() == "Default View");
+                    var details = tabs.Tabs.Single(t => t.Text.ToString().Trim() == "Overall Status");
+                    if (!tabs.Tabs.Any(t => t.Text.ToString().Trim() == "Recent issues"))
+                        throw new Exception("Intune service health must name the issue tab Recent issues.");
                     tabs.SelectedTab = details;
                     details.View.SetFocus();
                     var window = (Window)Field("window");
@@ -566,8 +648,15 @@ namespace Intuner.TerminalGui.Tests
                     var tabs = (TabView)Field("tabs");
                     var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
                     var window = (Window)Field("window");
+                    if (tabs.Tabs.Single().Text.ToString().Trim() != "Overview" || table.SelectedColumn != 2)
+                        throw new Exception("About must open Overview with the URL column selected.");
                     table.SetFocus();
-                    table.SelectedColumn = 2;
+                    driver.SendKeys('\0', ConsoleKey.LeftArrow, false, false, false);
+                    if (table.SelectedColumn != 2 || table.CellToScreen(2, 0) == null)
+                        throw new Exception("About navigation must stay in the visible URL column.");
+                    table.SetSelection(0, 0, false);
+                    if (table.SelectedColumn != 2)
+                        throw new Exception("Selecting another About column must retain URL selection.");
                     table.EnsureSelectedCellIsVisible();
                     window.LayoutSubviews();
                     window.Redraw(window.Bounds);

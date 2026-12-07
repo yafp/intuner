@@ -226,6 +226,10 @@ function Get-IntunerTerminalGuiScreen {
 					$caption = if ($prompt -eq 'Select a device number: ') { 'Matching devices' } elseif ($prompt -eq 'Select a user number: ') { 'Matching users' } elseif ($tableCaption) { $tableCaption.Trim() } else { 'Results' }
 					$grid.Title = if ($block.Parameters.ContainsKey('tabTitle') -and $block.Parameters.tabTitle) {
 						[string]$block.Parameters.tabTitle
+					} elseif ($script:irUiView -eq 'About Intuner') {
+						'Overview'
+					} elseif ($script:irUiView -eq 'Intune Service Health') {
+						'Recent issues'
 					} else {
 						'{0}: {1}' -f ($grids.Count + 1), $caption
 					}
@@ -274,7 +278,7 @@ function Get-IntunerTerminalGuiScreen {
 	$screen.Text = $text -join [Environment]::NewLine
 	$screen.StyledLines = $styledLines.ToArray()
 	$screen.Headings = $headings.ToArray()
-	$diagnosticTab = if ($structuredMenu) { 'Menu' } elseif (@($grids | Where-Object { $_.Title -eq 'Default View' }).Count) { 'Diagnostics' } else { 'Default View' }
+	$diagnosticTab = if ($structuredMenu) { 'Menu' } elseif ($screen.TextAboveTables -and $grids.Count) { 'Overview' } elseif (@($grids | Where-Object { $_.Title -eq 'Default View' }).Count) { 'Diagnostics' } elseif ($script:irUiView -eq 'Intune Service Health') { 'Overall Status' } else { 'Default View' }
 	$screen.Notice = if ($script:irUiNotice) {
 		if ($noticeCount) { '{0} | {1} warning/error line(s) - review {2}' -f $script:irUiNotice, $noticeCount, $diagnosticTab }
 		else { $script:irUiNotice }

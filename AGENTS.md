@@ -9,13 +9,14 @@ Check `README.md` for a general description of Intuner and its user-facing funct
 ## PROJECT FOLDER
 
 - Parent folder
+  - `.github` - Contains Github specific files, including action workflows etc
+  - `docs` - Will contain automated generated documentation at some point
   - `instructions` - Contains additional information used by AGENTS.md
   - `src` - Contains the actual code.
   - `tests` - Contains the test functions.
   - `AGENTS.md` - This file. Manually maintained; AI may adjust it only when asked.
   - `CHANGELOG.md` - The project's changelog. Manually maintained.
   - `DEVELOPER.md` - AI-generated documentation for developers.
-  - `IDEAS.md` - Deprecated. Ignore this file. It will be replaced by GitHub Issues.
   - `README.md` - The official README for the Git repository. Manually maintained.
 
 
@@ -23,10 +24,7 @@ Check `README.md` for a general description of Intuner and its user-facing funct
 For details on SOURCE OF TRUTH please check `instructions\SOURCE_OF_TRUTH.md`
 
 ## VERSIONING
-- Released milestones use `0.5.0`, `0.6.0`, and subsequent milestone versions.
-- Development builds between milestones use the previous milestone's major/minor prefix and local build time: `0.4.YYYYMMDD-hhmmss`.
-- Store a development version as numeric `ModuleVersion = '0.4.YYYYMMDD.hhmmss'` in `src\Intuner.psd1`; the application displays the fourth component as a six-digit hyphenated time. Milestones use their three-component version.
-- Set the timestamp when producing a build, not when starting the application. Keep the launcher header and README version synchronized with the displayed version.
+For details on ARCHITECTURE please check `instructions\VERSIONING.md`
 
 ## DEVELOPER ENVIRONMENT
 For details on DEVELOPER ENVIRONMENT please check `instructions\DEVELOPER_ENVIRONMENT.md`
@@ -38,6 +36,7 @@ For details on ARCHITECTURE please check `instructions\AI_BEHAVIOR.md`
 For details on ARCHITECTURE please check `instructions\ARCHITECTURE.md`
 
 - All interactive views use the shared Terminal.Gui adapter and bridge. Keep Graph operations and feature workflows separate from rendering.
+- In menus, Up from the first action wraps to the last and Down from the last wraps to the first; skip non-actionable headings and spacers when wrapping.
 
 ## POWERSHELL COMPATIBILITY
 For details on MICROSOFT GRAPH please check `instructions\POWERSHELL_COMPATIBILITY.md`

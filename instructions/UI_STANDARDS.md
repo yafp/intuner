@@ -99,6 +99,7 @@ Examples:
 - Separate the Hygiene Scanner from About Intuner with a blank row.
 - Separate Intune Service Health from the `[E] Exit Intuner` option with a blank row.
 - Highlight the entire selected menu row with a white background.
+- Wrap Up from the first menu action to the last and Down from the last to the first, skipping non-actionable headings and spacers at the boundaries.
 
 ### SIDEBAR
 
@@ -176,6 +177,7 @@ When terminal dimensions change:
 - Use arrows and `PAGE UP` / `PAGE DOWN` to navigate native tables and text.
 - Preserve the selected table row and tab when returning from another view where possible.
 - Open links by left-clicking their text or selecting their cell and pressing `ENTER`; other clicks must not open a link, and right-click must not activate or close a view.
+- In About Intuner's Overview table, keep selection in the URL column while retaining the other columns for display.
 - Keep the User Lookup profile in Default View and each action in its own stable tab, replacing only that action's previous results.
 - Resizing must not discard loaded rows, the current selection, or editable input.
 
@@ -185,6 +187,7 @@ When terminal dimensions change:
 - Tables must adapt to the available Content width.
 - Keep all configured columns in the native table; horizontal navigation exposes columns outside the viewport.
 - Pad table headers and cell values horizontally so text does not touch the vertical rules.
+- Draw a gray horizontal rule immediately after the final row, or at the viewport edge when more rows are below it.
 - Do not allow table content to overwrite the Sidebar or other UI areas.
 - Use the available Content width efficiently.
 

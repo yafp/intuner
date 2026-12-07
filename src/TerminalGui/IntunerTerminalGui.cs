@@ -265,6 +265,7 @@ namespace Intuner.TerminalGui
 
         public Action<int, int> CellClick;
         public bool IsMouseActivation { get; private set; }
+        public GridBottomLine BottomLine;
 
         public override bool MouseEvent(MouseEvent mouseEvent)
         {
@@ -303,6 +304,20 @@ namespace Intuner.TerminalGui
         public override void Redraw(Rect bounds)
         {
             base.Redraw(bounds);
+            if (BottomLine != null)
+            {
+                int bottom = bounds.Height;
+                if (Table != null && Table.Rows.Count == 0)
+                    bottom = Math.Min(bottom, (Style.ShowHorizontalHeaderOverline ? 1 : 0) + 1 +
+                        (Style.ShowHorizontalHeaderUnderline ? 1 : 0));
+                else if (Table != null && Table.Columns.Count > 0)
+                {
+                    var last = CellToScreen(SelectedColumn, Table.Rows.Count - 1);
+                    if (last != null && last.Value.Y >= 0 && last.Value.Y < bounds.Height)
+                        bottom = Math.Min(bottom, last.Value.Y + 1);
+                }
+                BottomLine.Place(Frame.Y + bottom);
+            }
             if (calculateViewport == null)
                 throw new InvalidOperationException("The pinned Terminal.Gui table layout API is unavailable.");
             if (Table == null || Table.Columns.Count == 0) return;
@@ -351,6 +366,16 @@ namespace Intuner.TerminalGui
 
     internal sealed class GridBottomLine : View
     {
+        private int position = -1;
+
+        public void Place(int y)
+        {
+            if (position == y) return;
+            position = y;
+            Y = y;
+            if (SuperView != null) SuperView.SetNeedsDisplay();
+        }
+
         public override void Redraw(Rect bounds)
         {
             Move(0, 0);
@@ -618,7 +643,7 @@ namespace Intuner.TerminalGui
                     if (value.SingleKey && args.KeyEvent.Key == Key.Enter) { Complete(""); args.Handled = true; }
                 };
                 if (value.Grids.Any(grid => grid.Title == "Default View")) diagnostics = text;
-                else tabs.AddTab(new TabView.Tab(" Default View ", text), true);
+                else tabs.AddTab(new TabView.Tab(value.View == "Intune Service Health" ? " Overall Status " : " Default View ", text), true);
             }
             foreach (var grid in value.Grids)
             {
@@ -628,6 +653,24 @@ namespace Intuner.TerminalGui
                     MultiSelect = false, ColorScheme = GrayColors()
                 };
                 table.KeyPress += HandleKey;
+                table.KeyPress += args =>
+                {
+                    if (value.View == "About Intuner" && grid.LinkColumn != null &&
+                        (args.KeyEvent.Key == Key.CursorLeft || args.KeyEvent.Key == Key.CursorRight))
+                    {
+                        args.Handled = true;
+                        return;
+                    }
+                    if (!grid.ActivateMenu || grid.MenuKeys == null) return;
+                    int first = Array.FindIndex(grid.MenuKeys, key => !String.IsNullOrWhiteSpace(key));
+                    int last = Array.FindLastIndex(grid.MenuKeys, key => !String.IsNullOrWhiteSpace(key));
+                    int target = args.KeyEvent.Key == Key.CursorUp && table.SelectedRow == first ? last :
+                        args.KeyEvent.Key == Key.CursorDown && table.SelectedRow == last ? first : -1;
+                    if (target < 0) return;
+                    table.SetSelection(table.SelectedColumn, target, false);
+                    table.EnsureSelectedCellIsVisible();
+                    args.Handled = true;
+                };
                 table.Style.AlwaysShowHeaders = true;
                 table.Style.InvertSelectedCellFirstCharacter = false;
                 table.ColorScheme.HotNormal = Application.Driver.MakeAttribute(Color.Black, Color.White);
@@ -645,8 +688,7 @@ namespace Intuner.TerminalGui
                     style.ColorGetter = cell =>
                     {
                         var cellValue = Convert.ToString(cell.CellValue);
-                        var healthStatus = column.ColumnName == "Status" &&
-                            grid.Title.IndexOf("Intune cases", StringComparison.OrdinalIgnoreCase) >= 0;
+                        var healthStatus = column.ColumnName == "Status" && value.View == "Intune Service Health";
                         var colors = column.ColumnName == grid.LinkColumn
                             ? ColorsFor(Color.BrightCyan)
                             : grid.ActivateMenu && column.ColumnName == "Key"
@@ -728,6 +770,22 @@ namespace Intuner.TerminalGui
                     table.SelectedRow = Math.Min(position[0], grid.Data.Rows.Count - 1);
                     table.SelectedColumn = Math.Min(position[1], grid.Data.Columns.Count - 1);
                 }
+                if (value.View == "About Intuner" && grid.LinkColumn != null)
+                {
+                    int linkColumn = grid.Data.Columns.IndexOf(grid.LinkColumn);
+                    if (linkColumn >= 0)
+                    {
+                        table.SelectedCellChanged += args =>
+                        {
+                            if (args.NewCol != linkColumn)
+                            {
+                                table.SetSelection(linkColumn, args.NewRow, false);
+                                table.EnsureSelectedCellIsVisible();
+                            }
+                        };
+                        table.SelectedColumn = linkColumn;
+                    }
+                }
                 if (grid.SkipMenuLabels && grid.MenuKeys != null &&
                     (table.SelectedRow >= grid.MenuKeys.Length || String.IsNullOrWhiteSpace(grid.MenuKeys[table.SelectedRow])))
                 {
@@ -736,6 +794,7 @@ namespace Intuner.TerminalGui
                 }
                 tables.Add(table);
                 View tableView;
+                table.BottomLine = new GridBottomLine { Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 };
                 if (textAboveTables && tables.Count == 1)
                 {
                     int textHeight = value.Text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None).Length;
@@ -746,12 +805,12 @@ namespace Intuner.TerminalGui
                     };
                     table.Y = textHeight;
                     tableView = new View { Width = Dim.Fill(), Height = Dim.Fill() };
-                    tableView.Add(details, table, new GridBottomLine { Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 });
+                    tableView.Add(details, table, table.BottomLine);
                 }
                 else
                 {
                     tableView = new View { Width = Dim.Fill(), Height = Dim.Fill() };
-                    tableView.Add(table, new GridBottomLine { Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 });
+                    tableView.Add(table, table.BottomLine);
                 }
                 tabs.AddTab(new TabView.Tab(" " + grid.Title + " ", tableView), tables.Count == 1 || grid.ActivateNumber);
             }
@@ -791,6 +850,7 @@ namespace Intuner.TerminalGui
             lastWidth = -1;
             Resize();
             window.LayoutSubviews();
+            if (value.View == "About Intuner" && tables.Count > 0) tables[0].EnsureSelectedCellIsVisible();
             tabs.TabScrollOffset = 0;
             tabs.EnsureSelectedTabIsVisible();
             body.Enabled = !busy;
