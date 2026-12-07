@@ -39,63 +39,14 @@ and a consistent responsive console UI.
 
 </details>
 
-
-
 ## VERSION
 0.4.20261206-224610
 
-## GETTING STARTED
-### DEPENDENCIES
-#### POWERSHELL MODULES
-You need at least the following PowerShell module installed
-- `Microsoft.Graph.Authentication`
+## WHY INTUNER
+...
 
-In case you are missing it - please execute:
-
-`Install-Module -Name Microsoft.Graph.Authentication -Scope CurrentUser -Repository PSGallery`
-
-#### TERMINAL.GUI DEPENDENCIES
-The interactive UI also requires these pinned local NuGet packages:
-
-- `Terminal.Gui` 1.19.0
-- `NStack.Core` 1.1.1
-- `System.ValueTuple` 4.5.0
-- `System.Management` 9.0.4
-- `System.CodeDom` 9.0.4
-
-From the repository root, restore them with:
-
-`.\tests\Restore-IntunerTerminalGui.ps1`
-
-PowerShell 7 uses the pinned .NET 8 `System.Management` and `System.CodeDom` assemblies. Windows PowerShell 5.1 uses its .NET Framework runtime assets. Startup checks the Graph module, restored packages, and required runtime assemblies; it does not download dependencies automatically.
-
-#### MICROSOFT GRAPH PERMISSIONS
-Permissions are checked per feature, so you don’t need every scope below for every task; use **About Intuner** to
-- see which are available
-- and request missing ones when needed (admin consent may be required).
-## GRAPH SCOPES
-- `Device.Read.All`
-- `DeviceManagementApps.Read.All`
-- `DeviceManagementConfiguration.Read.All`
-- `DeviceManagementManagedDevices.PrivilegedOperations.All`
-- `DeviceManagementManagedDevices.Read.All`
-- `DeviceManagementRBAC.Read.All`
-- `DeviceManagementScripts.Read.All`
-- `DeviceManagementServiceConfig.Read.All`
-- `Directory.Read.All`
-- `Group.Read.All`
-- `Organization.Read.All`
-- `ServiceHealth.Read.All`
-- `User.Read.All`
-
-### LAUNCHING IT
-Currently Intuner does not yet support an install routine. Therefore you have to
-- Download / unpack the current source
-- Execute `.\src\intuner.ps1`
-
-## FUNCTIONS
+## FEATURES
 The following describes the Intuner functionality on a high-level. Only major functions are listed:
-
 - **Global Search**
   - Global Search covers devices, apps, scripts, remediations, policies, enrollment, Autopilot, and Windows updates. Supports required words, quoted phrases, and * wildcards.
 - **Device Lookup**
@@ -120,6 +71,62 @@ User Lookup provides user details and optional related data.
 - **Intune Service Health**
   - Gives insights about the current health state of the Intune service by Microsoft
 
+
+## REQUIREMENTS
+- Windows
+- Powershell 5 or 7
+
+### POWERSHELL MODULES
+You need at least the following PowerShell module installed
+- `Microsoft.Graph.Authentication`
+
+In case you are missing it - please execute:
+
+`Install-Module -Name Microsoft.Graph.Authentication -Scope CurrentUser -Repository PSGallery`
+
+### TERMINAL.GUI DEPENDENCIES
+The interactive UI also requires these pinned local NuGet packages:
+
+- `Terminal.Gui` 1.19.0
+- `NStack.Core` 1.1.1
+- `System.ValueTuple` 4.5.0
+- `System.Management` 9.0.4
+- `System.CodeDom` 9.0.4
+
+From the repository root, restore them with:
+
+`.\tests\Restore-IntunerTerminalGui.ps1`
+
+PowerShell 7 uses the pinned .NET 8 `System.Management` and `System.CodeDom` assemblies. Windows PowerShell 5.1 uses its .NET Framework runtime assets. Startup checks the Graph module, restored packages, and required runtime assemblies; it does not download dependencies automatically.
+
+
+
+### MICROSOFT GRAPH PERMISSIONS
+Permissions are checked per feature, so you don’t need every scope below for every task; use **About Intuner** to
+- see which are available
+- and request missing ones when needed (admin consent may be required).
+
+#### GRAPH SCOPES
+- `Device.Read.All`
+- `DeviceManagementApps.Read.All`
+- `DeviceManagementConfiguration.Read.All`
+- `DeviceManagementManagedDevices.PrivilegedOperations.All`
+- `DeviceManagementManagedDevices.Read.All`
+- `DeviceManagementRBAC.Read.All`
+- `DeviceManagementScripts.Read.All`
+- `DeviceManagementServiceConfig.Read.All`
+- `Directory.Read.All`
+- `Group.Read.All`
+- `Organization.Read.All`
+- `ServiceHealth.Read.All`
+- `User.Read.All`
+
+## QUICKSTART
+Currently Intuner does not yet support an install routine. Therefore you have to
+- Download / unpack the current source
+- Execute `.\src\intuner.ps1`
+
+
 ## NAVIGATION
 - Menu shortcuts and contextual single-key actions execute without ENTER.
 - **ENTER** confirms text input; 
@@ -131,7 +138,3 @@ User Lookup provides user details and optional related data.
 - **E** exits from the Main Menu and offers to disconnect Microsoft Graph.
 
 Contextual actions appear in the sidebar when space permits. The same shortcuts remain usable when the sidebar is hidden.
-
-## COMPATIBILITY
-- Windows PowerShell 5.1 and PowerShell 7.6 are the current compatibility targets. Offline core checks were run on 5.1.26100.9711 and 7.6.10.
-- Microsoft.Graph.Authentication 2.25.0 on 5.1 and 2.41.2 on 7.6.10 were verified to import and expose the required commands. Live Graph behavior and other versions were not verified in these checks.
