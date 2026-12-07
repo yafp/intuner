@@ -37,6 +37,7 @@ $script:intunerDescription = [string]$irConfiguration.PrivateData.Intuner.Descri
 $script:intunerVersion = Format-IntunerVersion -ModuleVersion $irConfiguration.ModuleVersion
 $script:irAppUpdateMappingPath = Join-Path $PSScriptRoot 'AppUpdateMappings.psd1'
 $script:irTerminalGuiSourcePath = $PSScriptRoot
+$script:irTheme = 'Default'
 Import-Module -Name (Join-Path $PSScriptRoot 'Modules\Intuner.AppUpdateData.psm1') -Scope Local -ErrorAction Stop
 
 $featureFiles = @(
@@ -64,7 +65,7 @@ function Start-Intuner {
 	    Starts the interactive Intuner application.
 	.DESCRIPTION
 	    Opens Intuner's Terminal.Gui menu for Microsoft Intune searches, device and
-	    user lookup, reports, audit history, and configuration hygiene.
+	    user lookup, reports, audit history, configuration hygiene, and a Themes settings view.
 
 	    If no Microsoft Graph connection exists, Intuner asks before signing in.
 	    Delegated sessions are refreshed using the application's already-consented
@@ -111,10 +112,11 @@ function Start-Intuner {
 		Write-IntunerMenuOption -Key '6' -Text 'Hygiene Scanner'
 		Write-IntunerMenuSpacer
 		Write-IntunerMenuOption -Key 'A' -Text 'About Intuner'
+		Write-IntunerMenuOption -Key 'S' -Text 'Settings'
+		Write-IntunerMenuOption -Key 'H' -Text 'Intune Service Health' -Alert $irHealthAlert
+		if ($irHealthError) { Write-Host $irHealthError -ForegroundColor Yellow }
 		Write-IntunerMenuOption -Key 'P' -Text 'Whats new in Microsoft Intune Prod'
 		Write-IntunerMenuOption -Key 'D' -Text 'Whats new in Microsoft Intune Development'
-		Write-IntunerMenuOption -Key 'S' -Text 'Intune Service Health' -Alert $irHealthAlert
-		if ($irHealthError) { Write-Host $irHealthError -ForegroundColor Yellow }
 		Write-IntunerMenuSpacer
 		Write-IntunerMenuOption -Key 'E' -Text 'Exit Intuner'
 		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey -IdleTimeoutSeconds $(if ($irHealthChecked) { 0 } else { 30 })
@@ -157,7 +159,8 @@ function Start-Intuner {
 					[void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ' -SingleKey)
 				}
 			}
-			'S' { Invoke-IntunerReport -Action { Show-IntuneServiceHealthReport } }
+			'H' { Invoke-IntunerReport -Action { Show-IntuneServiceHealthReport } }
+			'S' { Show-IntunerSettings }
 			'E' {
 				Exit-Intuner
 				return
@@ -172,6 +175,37 @@ function Start-Intuner {
 		if ($null -ne $script:irTerminalGuiSession) {
 			try { $script:irTerminalGuiSession.Dispose() }
 			finally { $script:irTerminalGuiSession = $null }
+		}
+	}
+}
+
+function Show-IntunerSettings {
+	<#
+	.SYNOPSIS
+	    Selects the active terminal theme for this session.
+	.DESCRIPTION
+	    Displays the available themes and applies the selected row immediately.
+	.EXAMPLE
+	    Show-IntunerSettings
+	.EXAMPLE
+	    Get-Help Show-IntunerSettings -Full
+	.NOTES
+	    Blue-ish and Solarized Light use the terminal's available 16-color palette.
+	.LINK
+	    https://gui-cs.github.io/Terminal.GuiV1Docs/
+	#>
+	$themes = @('Default', 'Blue-ish', 'Solarized Light')
+	while ($true) {
+		Show-IntunerHeader -View 'Settings'
+		$rows = @(for ($index = 0; $index -lt $themes.Count; $index++) {
+			[pscustomobject]@{ Number = $index + 1; Theme = $themes[$index]; Active = if ($themes[$index] -eq $script:irTheme) { 'Yes' } else { '' } }
+		})
+		Write-IntunerTable -Rows $rows -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
+		$choice = Read-IntunerInput -Prompt 'Select a theme with ENTER, or ESC to return: ' -SingleKey
+		if ($choice -in @('', 'ESC')) { return }
+		$selected = 0
+		if ([int]::TryParse($choice, [ref]$selected) -and $selected -ge 1 -and $selected -le $themes.Count) {
+			$script:irTheme = $themes[$selected - 1]
 		}
 	}
 }

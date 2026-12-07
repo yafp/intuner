@@ -62,11 +62,11 @@ function Show-DeviceReportsMenu {
 
 		Write-IntunerMenuOption -Key '5' -Text 'Enrollment-Age'
 
-		Write-IntunerMenuOption -Key '6' -Text 'Duplicated Devices'
+		Write-IntunerMenuOption -Key '6' -Text 'Duplicated devices (based on serial)'
 
 		Write-IntunerMenuOption -Key '7' -Text 'Battery - Windows only (slow)'
 
-		Write-IntunerMenuOption -Key '8' -Text 'Primary User - Windows Only'
+		Write-IntunerMenuOption -Key '8' -Text 'Devices without primary user'
 
 		Write-Host
 		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
@@ -394,10 +394,10 @@ function Write-IntunerTable {
 	#>
 	param([AllowEmptyCollection()][object[]]$rows = @(), [Parameter(Mandatory)][string[]]$property, [switch]$boldFirstRow, [switch]$colorCompliance, [switch]$highlightFalseValue, [string]$searchTerm, [switch]$colorResult, [switch]$colorManagement, [switch]$searchWildcard, [switch]$colorAppState, [string]$linkColumn, [AllowEmptyCollection()][string[]]$linkUrls, [string]$tabTitle)
 
-	if ($rows.Count -eq 0) { Write-Host 'No matching results.' -ForegroundColor White; return }
+	if ($rows.Count -eq 0 -and -not ($tabTitle -and $script:irUiActive -and -not $script:irUiRenderingTable)) { Write-Host 'No matching results.' -ForegroundColor White; return }
 	if ($linkColumn -and $linkColumn -notin $property) { throw 'The clickable column must be included in the displayed properties.' }
 	if ($null -ne $linkUrls -and $linkUrls.Count -ne $rows.Count) { throw 'Clickable URLs must match the number of displayed rows.' }
-	if ($null -ne $script:irReportTables -and -not $script:irUiRenderingTable) {
+	if ($rows.Count -gt 0 -and $null -ne $script:irReportTables -and -not $script:irUiRenderingTable) {
 		$script:irReportTables.Add([pscustomobject]@{
 			Rows = @($rows | Select-Object -Property $property)
 			Property = @($property)
@@ -778,11 +778,10 @@ function Show-RemediationFailuresReport {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	if (-not (Test-GraphAccess -RequiredScopes @($script:scriptReportScopes + $script:deviceReportScopes))) { return }
+	if (-not (Test-GraphAccess -RequiredScopes $script:scriptReportScopes)) { return }
 	Show-IntunerHeader -View 'Reports -> Script Reports -> Remediations - Failures -> Windows'
 	try {
 		$data = Invoke-WithSpinner -Action {
-			$devices = @(Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem')
 			$packages = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/beta/deviceManagement/deviceHealthScripts?$select=id,displayName,deviceHealthScriptType' | Where-Object { $_.deviceHealthScriptType -ne 'managedInstallerScript' })
 			$requests = @(foreach ($package in $packages) { @{ Id = [string]$package.id; Name = [string]$package.displayName; Url = ('/deviceManagement/deviceHealthScripts/{0}/deviceRunStates?$select=id,remediationState' -f [uri]::EscapeDataString([string]$package.id)) } })
 			$stateResults = @(Get-IntunerBatchCollections -Collections $requests)
@@ -794,25 +793,13 @@ function Show-RemediationFailuresReport {
 				$states = if ($errorMessage) { @() } else { $result.Items.ToArray() }
 				[pscustomobject]@{ Name = $package.displayName; Failures = @($states | Where-Object { $_.remediationState -in @('remediationFailed', 'scriptError') }).Count; Results = $states.Count; Error = $errorMessage }
 			}
-			[pscustomobject]@{ Devices = $devices; Rows = @($rows) }
+			[pscustomobject]@{ Rows = @($rows) }
 		}
-		$total = $data.Rows.Count
-		$failed = @($data.Rows | Where-Object { -not $_.Error -and $_.Failures -gt 0 }).Count
-		$clean = @($data.Rows | Where-Object { -not $_.Error -and $_.Results -gt 0 -and $_.Failures -eq 0 }).Count
-		$noResults = @($data.Rows | Where-Object { -not $_.Error -and $_.Results -eq 0 }).Count
-		$unavailable = @($data.Rows | Where-Object { $_.Error }).Count
-		Write-IntunerReportCount -Label 'Overall Windows devices' -Count $data.Devices.Count -Total $data.Devices.Count -Bold
-		Write-Host 'Latest remediation results only; repeating execution history is not evaluated.' -ForegroundColor Yellow
-		Write-IntunerCountHeader -ItemName 'remediations'
-		Write-IntunerReportCount -Label 'Remediations overall' -Count $total -Total $total -Bold
-		Write-IntunerReportCount -Label 'Remediations with no reported failures' -Count $clean -Total $total -Color Green
-		Write-IntunerReportCount -Label 'Remediations with failures' -Count $failed -Total $total -Color Red
-		Write-IntunerReportCount -Label 'Remediations without execution results' -Count $noResults -Total $total -Color Yellow
-		Write-IntunerReportCount -Label 'Remediations with unavailable results' -Count $unavailable -Total $total -Color Yellow
 		$failureRows = foreach ($row in @($data.Rows | Where-Object { $_.Error -or $_.Failures -gt 0 } | Sort-Object -Property @{ Expression = 'Failures'; Descending = $true }, Name)) {
 			[pscustomobject]@{ Remediation = $row.Name; FailedDevices = if ($row.Error) { 'Unavailable' } else { $row.Failures }; Errors = $row.Error }
 		}
-		Write-IntunerTable -Rows @($failureRows) -Property @('Remediation', 'FailedDevices', 'Errors')
+		Write-IntunerTable -Rows @($failureRows) -Property @('Remediation', 'FailedDevices', 'Errors') -TabTitle 'Remediations - Failures'
+		Write-Host 'Latest remediation results only; repeating execution history is not evaluated.' -ForegroundColor Yellow
 	}
 	catch { Write-Host ('Remediation Failures failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
 	Wait-IntunerReport -ReturnMenu 'Script Reports'
@@ -833,11 +820,10 @@ function Show-PlatformScriptsOverviewReport {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	if (-not (Test-GraphAccess -RequiredScopes @($script:scriptReportScopes + $script:deviceReportScopes))) { return }
+	if (-not (Test-GraphAccess -RequiredScopes $script:scriptReportScopes)) { return }
 	Show-IntunerHeader -View 'Reports -> Script Reports -> Platform Scripts Overview -> Windows'
 	try {
 		$data = Invoke-WithSpinner -Action {
-			$devices = @(Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem')
 			$entries = @(Get-IntunerAssignedObjects -CollectionUri 'https://graph.microsoft.com/beta/deviceManagement/deviceManagementScripts')
 			$requests = @(foreach ($entry in $entries | Where-Object { $_.Assignments.Count -gt 0 -and -not $_.Error }) { @{ Id = [string]$entry.Item.id; Url = ('/deviceManagement/deviceManagementScripts/{0}/deviceRunStates?$select=id,runState,errorCode' -f [uri]::EscapeDataString([string]$entry.Item.id)) } })
 			$stateResults = @(Get-IntunerBatchCollections -Collections $requests)
@@ -850,30 +836,21 @@ function Show-PlatformScriptsOverviewReport {
 				$failures = @($states | Where-Object { $_.runState -in @('fail', 'scriptError') -or ($null -ne $_.errorCode -and [long]$_.errorCode -ne 0) }).Count
 				[pscustomobject]@{ Name = $entry.Item.displayName; Assigned = $entry.Assignments.Count -gt 0; Failures = $failures; Results = $states.Count; Error = $errorMessage }
 			}
-			[pscustomobject]@{ Devices = $devices; Rows = @($rows) }
+			[pscustomobject]@{ Rows = @($rows) }
 		}
-		$total = $data.Rows.Count
 		$assigned = @($data.Rows | Where-Object { $_.Assigned -and -not $_.Error })
-		$assignmentUnavailable = @($data.Rows | Where-Object { $_.Error -and -not $_.Assigned }).Count
-		$failed = @($assigned | Where-Object { -not $_.Error -and $_.Failures -gt 0 }).Count
-		$noErrors = @($assigned | Where-Object { -not $_.Error -and $_.Failures -eq 0 }).Count
-		Write-IntunerReportCount -Label 'Overall Windows devices' -Count $data.Devices.Count -Total $data.Devices.Count -Bold
-		Write-IntunerCountHeader -ItemName 'scripts'
-		Write-IntunerReportCount -Label 'Platform scripts overall' -Count $total -Total $total -Bold
-		Write-IntunerReportCount -Label 'Scripts with assignments' -Count $assigned.Count -Total $total
-		Write-IntunerReportCount -Label 'Scripts without assignments' -Count @($data.Rows | Where-Object { -not $_.Assigned -and -not $_.Error }).Count -Total $total -Color Yellow
-		Write-IntunerReportCount -Label 'Script assignment status unavailable' -Count $assignmentUnavailable -Total $total -Color Yellow
-		Write-Host
-		Write-IntunerCountHeader -ItemName 'assigned scripts'
-		Write-IntunerReportCount -Label '  Without reported errors' -Count $noErrors -Total $assigned.Count -Color Green
-		Write-IntunerReportCount -Label '  With errors' -Count $failed -Total $assigned.Count -Color Red
-		Write-IntunerReportCount -Label '  Results unavailable' -Count @($assigned | Where-Object { $_.Error }).Count -Total $assigned.Count -Color Yellow
+		$scriptRows = @($data.Rows | Sort-Object Name | ForEach-Object {
+			[pscustomobject]@{
+				Script = $_.Name
+				Assignment = if ($_.Error -and -not $_.Assigned) { 'Unavailable' } elseif ($_.Assigned) { 'Assigned' } else { 'Unassigned' }
+				FailedDevices = if ($_.Error) { 'Unavailable' } elseif (-not $_.Assigned) { 'Not applicable' } else { $_.Failures }
+				Results = if ($_.Error) { 'Unavailable' } elseif (-not $_.Assigned) { 'Not applicable' } else { $_.Results }
+				Errors = $_.Error
+			}
+		})
+		Write-IntunerTable -Rows $scriptRows -Property @('Script', 'Assignment', 'FailedDevices', 'Results', 'Errors') -TabTitle 'Platform Scripts Overview'
 		$notRun = @($assigned | Where-Object { -not $_.Error -and $_.Results -eq 0 }).Count
 		if ($notRun -gt 0) { Write-Host ('{0} assigned script(s) have no execution results; no reported errors does not imply success.' -f $notRun) -ForegroundColor Yellow }
-		$failureRows = foreach ($row in @($assigned | Where-Object { $_.Error -or $_.Failures -gt 0 })) {
-			[pscustomobject]@{ Script = $row.Name; FailedDevices = if ($row.Error) { 'Unavailable' } else { $row.Failures }; Errors = $row.Error }
-		}
-		Write-IntunerTable -Rows @($failureRows) -Property @('Script', 'FailedDevices', 'Errors')
 	}
 	catch { Write-Host ('Platform Scripts Overview failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
 	Wait-IntunerReport -ReturnMenu 'Script Reports'
@@ -1356,23 +1333,20 @@ function Show-OsVersionsReport {
 	}
 
 	Show-IntunerHeader -View ('Reports -> Device Reports -> OS Versions -> {0}' -f ($platforms -join ', '))
+	$displayRows = [collections.generic.list[object]]::new()
 	foreach ($platform in $platforms) {
 		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
 		$total = $platformDevices.Count
-		Write-IntunerCountHeader -ItemName ('{0} devices' -f $platform)
-		Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
+		$displayRows.Add([pscustomobject]@{ Platform = $platform; Version = 'Overall devices'; Devices = $total; Percent = if ($total -gt 0) { '100.00%' } else { '0.00%' } })
 
 		$versionRows = @($platformDevices | ForEach-Object {
 			Get-OsVersionLabel -OperatingSystem $_.operatingSystem -Version $_.osVersion
 		} | Group-Object | Sort-Object @{ Expression = 'Count'; Descending = $true }, @{ Expression = 'Name'; Descending = $false })
 		foreach ($versionRow in $versionRows) {
-			$count = $versionRow.Count
-			Write-IntunerReportCount -Label $versionRow.Name -Count $count -Total $total
+			$displayRows.Add([pscustomobject]@{ Platform = $platform; Version = $versionRow.Name; Devices = $versionRow.Count; Percent = if ($total -gt 0) { '{0:N2}%' -f (100.0 * $versionRow.Count / $total) } else { '0.00%' } })
 		}
-		Write-Host
 	}
-
-	Write-Host
+	Write-IntunerTable -Rows $displayRows.ToArray() -Property @('Platform', 'Version', 'Devices', 'Percent') -TabTitle 'OS Versions'
 	Wait-IntunerReport -ReturnMenu 'Device Reports'
 }
 
@@ -1413,9 +1387,6 @@ function Show-HardwareModelsReport {
 	foreach ($platform in $platforms) {
 		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
 		$total = $platformDevices.Count
-		Write-IntunerCountHeader -ItemName ('{0} devices' -f $platform)
-		Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
-
 		$modelRows = @($platformDevices | ForEach-Object {
 			$vendor = if ([string]::IsNullOrWhiteSpace([string]$_.manufacturer)) { 'Unknown vendor' } else { ([string]$_.manufacturer).Trim() }
 			$model = if ([string]::IsNullOrWhiteSpace([string]$_.model)) { 'Unknown model' } else { ([string]$_.model).Trim() }
@@ -1424,7 +1395,7 @@ function Show-HardwareModelsReport {
 		$modelDisplayRows = @($modelRows | ForEach-Object {
 			[pscustomobject]@{ Vendor = $_.Group[0].Vendor; Model = $_.Group[0].Model; Devices = $_.Count; Percent = if ($total -gt 0) { '{0:N2}%' -f (100.0 * $_.Count / $total) } else { '0.00%' } }
 		})
-		Write-IntunerTable -Rows $modelDisplayRows -Property @('Vendor', 'Model', 'Devices', 'Percent')
+		Write-IntunerTable -Rows $modelDisplayRows -Property @('Vendor', 'Model', 'Devices', 'Percent') -TabTitle 'Hardware Models'
 		Write-Host
 	}
 
@@ -1655,12 +1626,35 @@ function Show-DeviceLifecycleReport {
 	Wait-IntunerReport -ReturnMenu 'Device Reports'
 }
 
+function Get-IntunerReportSyncSortTime {
+	<#
+	.SYNOPSIS
+	    Converts a device sync timestamp to a sortable instant.
+	.DESCRIPTION
+	    Missing or invalid timestamps sort after valid timestamps in descending order.
+	.PARAMETER value
+	    Managed-device lastSyncDateTime value.
+	.EXAMPLE
+	    Get-IntunerReportSyncSortTime -Value '2026-01-01T00:00:00Z'
+	.EXAMPLE
+	    Get-IntunerReportSyncSortTime -Value $null
+	.NOTES
+	    Intune sync is not the same as a device sign-in.
+	.LINK
+	    https://learn.microsoft.com/graph/api/resources/intune-devices-manageddevice
+	#>
+	param([AllowNull()][object]$value)
+	$timestamp = [DateTimeOffset]::MinValue
+	if ([DateTimeOffset]::TryParse([string]$value, [ref]$timestamp)) { return $timestamp }
+	return [DateTimeOffset]::MinValue
+}
+
 function Show-DuplicatedDevicesReport {
 	<#
 	.SYNOPSIS
-	    Detects repeated serial numbers per platform and reports missing serial numbers.
+	    Lists managed devices sharing a serial number.
 	.DESCRIPTION
-	    Detects repeated serial numbers per platform and reports missing serial numbers. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Groups repeated nonempty serial numbers and sorts each group by most recent Intune sync. Checks Graph access and offers reload or return.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-DuplicatedDevicesReport }
 	.EXAMPLE
@@ -1674,12 +1668,12 @@ function Show-DuplicatedDevicesReport {
 		return
 	}
 
-	$platforms = @(Read-IntunerPlatformSelection -ReportName 'Duplicated Devices')
+	$platforms = @(Read-IntunerPlatformSelection -ReportName 'Duplicated devices (based on serial)')
 	if ($platforms.Count -eq 0) { return }
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-IntunerReportDevices -Platforms $platforms -Select 'operatingSystem,serialNumber'
+			Get-IntunerReportDevices -Platforms $platforms -Select 'id,deviceName,operatingSystem,serialNumber,lastSyncDateTime'
 		})
 	}
 	catch {
@@ -1688,34 +1682,15 @@ function Show-DuplicatedDevicesReport {
 		return
 	}
 
-	Show-IntunerHeader -View ('Reports -> Device Reports -> Duplicated Devices -> {0}' -f ($platforms -join ', '))
-	foreach ($platform in $platforms) {
-		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
-		$total = $platformDevices.Count
-		$serialDevices = @($platformDevices | Where-Object { -not [string]::IsNullOrWhiteSpace($_.serialNumber) })
-		$missingSerialCount = $total - $serialDevices.Count
-		$serialGroups = @($serialDevices | Group-Object -Property { $_.serialNumber.Trim() })
-		$distinctCount = $serialGroups.Count
-		$duplicateCount = [int](($serialGroups | Measure-Object -Property Count -Sum).Sum) - $distinctCount
-		if ($null -eq $duplicateCount) {
-			$duplicateCount = 0
+	Show-IntunerHeader -View ('Reports -> Device Reports -> Duplicated devices (based on serial) -> {0}' -f ($platforms -join ', '))
+	$groups = @($devices | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.serialNumber) } |
+		Group-Object -Property { ([string]$_.serialNumber).Trim() } | Where-Object { $_.Count -gt 1 } | Sort-Object Name)
+	$rows = @(foreach ($group in $groups) {
+		foreach ($device in @($group.Group | Sort-Object @{ Expression = { Get-IntunerReportSyncSortTime -Value $_.lastSyncDateTime }; Descending = $true }, @{ Expression = { [string]$_.deviceName } })) {
+			[pscustomobject]@{ Serial = $group.Name; Hostname = $device.deviceName; Platform = $device.operatingSystem; 'Last sync' = $device.lastSyncDateTime; Id = $device.id }
 		}
-
-		Write-IntunerCountHeader -ItemName ('{0} devices' -f $platform)
-		Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
-		$results = @(
-			@{ Label = 'Distinct devices (serial)'; Count = $distinctCount },
-			@{ Label = 'Duplicate records'; Count = $duplicateCount },
-			@{ Label = 'Missing serial'; Count = $missingSerialCount }
-		)
-		foreach ($result in $results) {
-			$resultColor = if ($result.Label -eq 'Duplicate records' -and $result.Count -gt 0) { 'Red' } elseif ($result.Label -eq 'Missing serial' -and $result.Count -gt 0) { 'Yellow' } else { 'White' }
-			Write-IntunerReportCount -Label $result.Label -Count $result.Count -Total $total -Color $resultColor
-		}
-		Write-Host
-	}
-
-	Write-Host
+	})
+	Write-IntunerTable -Rows $rows -Property @('Serial', 'Hostname', 'Platform', 'Last sync', 'Id') -TabTitle 'Duplicated devices (based on serial)'
 	Wait-IntunerReport -ReturnMenu 'Device Reports'
 }
 
@@ -1925,9 +1900,9 @@ function Show-WindowsBatteryReport {
 function Show-WindowsPrimaryUserReport {
 	<#
 	.SYNOPSIS
-	    Counts Windows devices with and without a populated primary-user identity.
+	    Lists Windows devices without a populated primary-user identity.
 	.DESCRIPTION
-	    Counts Windows devices with and without a populated primary-user identity. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Sorts Windows devices without a primary user by most recent Intune sync. Checks Graph access and offers reload or return.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-WindowsPrimaryUserReport }
 	.EXAMPLE
@@ -1937,14 +1912,14 @@ function Show-WindowsPrimaryUserReport {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	Show-IntunerHeader -View 'Reports -> Device Reports -> Primary User -> Windows'
+	Show-IntunerHeader -View 'Reports -> Device Reports -> Devices without primary user -> Windows'
 	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
 		return
 	}
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-IntunerReportDevices -Platforms @('Windows') -Select 'deviceName,operatingSystem,userId,userPrincipalName,userDisplayName'
+			Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,deviceName,operatingSystem,userId,userPrincipalName,userDisplayName,lastSyncDateTime'
 		})
 	}
 	catch {
@@ -1953,35 +1928,16 @@ function Show-WindowsPrimaryUserReport {
 		return
 	}
 
-	$windowsDevices = @($devices | Where-Object { $_.operatingSystem -ieq 'Windows' })
-	$total = $windowsDevices.Count
-	$withPrimaryUser = @($windowsDevices | Where-Object {
-		-not [string]::IsNullOrWhiteSpace([string]$_.userId) -or
-		-not [string]::IsNullOrWhiteSpace([string]$_.userPrincipalName) -or
-		-not [string]::IsNullOrWhiteSpace([string]$_.userDisplayName)
-	}).Count
-	$withoutPrimaryUser = $total - $withPrimaryUser
-	$withPercent = if ($total -gt 0) { ($withPrimaryUser / $total) * 100 } else { 0 }
-	$withoutPercent = if ($total -gt 0) { ($withoutPrimaryUser / $total) * 100 } else { 0 }
-
-	Show-IntunerHeader -View 'Reports -> Device Reports -> Primary User -> Windows'
-	$script:irUiActions.Add([pscustomobject]@{ Key = 'L'; Text = 'List devices without user' })
-	Write-IntunerCountHeader -ItemName 'Windows devices'
-	Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
-	Write-IntunerReportCount -Label 'With primary user' -Count $withPrimaryUser -Total $total -Color Green
-	Write-IntunerReportCount -Label 'Without primary user' -Count $withoutPrimaryUser -Total $total -Color $(if ($withoutPrimaryUser -gt 0) { 'Yellow' } else { 'White' })
-	Write-Host
-	$irDeviceRowsWithoutUser = @($windowsDevices | Where-Object {
+	Show-IntunerHeader -View 'Reports -> Device Reports -> Devices without primary user -> Windows'
+	$irDeviceRowsWithoutUser = @($devices | Where-Object {
+		$_.operatingSystem -ieq 'Windows' -and
 		[string]::IsNullOrWhiteSpace([string]$_.userId) -and
 		[string]::IsNullOrWhiteSpace([string]$_.userPrincipalName) -and
 		[string]::IsNullOrWhiteSpace([string]$_.userDisplayName)
-	} | ForEach-Object { [pscustomobject]@{ Hostname = $_.deviceName; 'Primary user' = '' } } | Sort-Object @{ Expression = { [string]$_.Hostname } })
-	while ($true) {
-		$irChoice = Read-IntunerInput -Prompt 'Press L to list devices without user, R to reload: ' -SingleKey
-		if ($irChoice -eq 'R') { $script:reloadReport = $true; return }
-		if ($irChoice -in @('', 'ESC')) { return }
-		if ($irChoice -eq 'L') { Show-IntunerReportList -View 'Reports -> Device Reports -> Primary User -> Windows -> Without primary user' -Rows $irDeviceRowsWithoutUser -Property @('Hostname', 'Primary user') }
-	}
+	} | Sort-Object @{ Expression = { Get-IntunerReportSyncSortTime -Value $_.lastSyncDateTime }; Descending = $true }, @{ Expression = { [string]$_.deviceName } } |
+		ForEach-Object { [pscustomobject]@{ Hostname = $_.deviceName; 'Last sync' = $_.lastSyncDateTime; Id = $_.id } })
+	Write-IntunerTable -Rows $irDeviceRowsWithoutUser -Property @('Hostname', 'Last sync', 'Id') -TabTitle 'Devices without primary user'
+	Wait-IntunerReport -ReturnMenu 'Device Reports'
 }
 
 function Get-IntunerServiceHealthColor {

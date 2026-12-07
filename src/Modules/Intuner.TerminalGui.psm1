@@ -143,7 +143,7 @@ function Get-IntunerTerminalGuiScreen {
 	.SYNOPSIS
 		Projects the existing view buffer into native controls.
 	.DESCRIPTION
-		Uses structured table blocks and menu options rather than parsing rendered console tables. Text notices and diagnostics remain available in a text tab, with cyan headings retained.
+		Uses structured table blocks and menu options rather than parsing rendered console tables. Report notices appear below tables; other diagnostics retain their native text views.
 	.PARAMETER prompt
 		Current workflow prompt.
 	.PARAMETER singleKey
@@ -167,6 +167,7 @@ function Get-IntunerTerminalGuiScreen {
 	$screen = $script:irTerminalGuiScreenType::new()
 	$screen.Header = 'Version: {0} | Tenant: {1}' -f $script:intunerVersion, $script:irTenantDisplayName
 	$screen.View = $script:irUiView
+	$screen.Theme = $script:irTheme
 	$screen.SelectedTab = $script:irUiSelectedTab
 	$script:irUiSelectedTab = ''
 	$screen.TextAboveTables = $script:irUiView -eq 'About Intuner'
@@ -183,6 +184,10 @@ function Get-IntunerTerminalGuiScreen {
 	$tableCaption = ''
 	$countCaption = ''
 	$structuredMenu = $script:irUiView -ne 'Main Menu' -and $script:irUiMenuOptions.Count -gt 0
+	$viewParts = @($script:irUiView -split ' -> ')
+	$reportTitle = if ($viewParts.Count -ge 3 -and $viewParts[0] -eq 'Reports' -and $viewParts[1] -match ' Reports$') { $viewParts[2] } else { '' }
+	$inlineReportText = [bool]$reportTitle -and -not $structuredMenu
+	$screen.TextBelowTables = $inlineReportText
 	$menuRows = [System.Collections.Generic.List[object]]::new()
 	$menuKeys = [System.Collections.Generic.List[string]]::new()
 	$menuColors = [System.Collections.Generic.List[string]]::new()
@@ -194,7 +199,7 @@ function Get-IntunerTerminalGuiScreen {
 		if ($counts.Count -eq 0) { return }
 		$grid = $script:irTerminalGuiGridType::new()
 		$caption = if ($countCaption) { $countCaption.Trim() } else { 'Counts' }
-		$grid.Title = '{0}: {1}' -f ($grids.Count + 1), $caption
+		$grid.Title = if ($reportTitle) { if ($caption -ne 'Counts') { '{0} - {1}' -f $reportTitle, $caption } else { $reportTitle } } else { '{0}: {1}' -f ($grids.Count + 1), $caption }
 		$grid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $counts.ToArray() -Property @('Result', 'Count', 'Percent')
 		$grids.Add($grid)
 		$counts.Clear()
@@ -230,6 +235,8 @@ function Get-IntunerTerminalGuiScreen {
 						'Overview'
 					} elseif ($script:irUiView -eq 'Intune Service Health') {
 						'Recent issues'
+					} elseif ($reportTitle) {
+						if ($caption -ne 'Results') { '{0} - {1}' -f $reportTitle, $caption } else { $reportTitle }
 					} else {
 						'{0}: {1}' -f ($grids.Count + 1), $caption
 					}
@@ -239,7 +246,7 @@ function Get-IntunerTerminalGuiScreen {
 						default { $block.Parameters.property }
 					}
 					$grid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $block.Parameters.rows -Property $properties
-					$grid.ActivateNumber = $selection
+					$grid.ActivateNumber = $selection -or $script:irUiView -eq 'Settings'
 					if ($block.Parameters.ContainsKey('linkColumn')) { $grid.LinkColumn = [string]$block.Parameters.linkColumn }
 					if ($block.Parameters.ContainsKey('linkUrls')) { $grid.LinkUrls = @($block.Parameters.linkUrls) }
 					$grids.Add($grid)
@@ -278,13 +285,18 @@ function Get-IntunerTerminalGuiScreen {
 	$screen.Text = $text -join [Environment]::NewLine
 	$screen.StyledLines = $styledLines.ToArray()
 	$screen.Headings = $headings.ToArray()
-	$diagnosticTab = if ($structuredMenu) { 'Menu' } elseif ($screen.TextAboveTables -and $grids.Count) { 'Overview' } elseif (@($grids | Where-Object { $_.Title -eq 'Default View' }).Count) { 'Diagnostics' } elseif ($script:irUiView -eq 'Intune Service Health') { 'Overall Status' } else { 'Default View' }
+	$diagnosticTab = if ($structuredMenu) { 'Menu' } elseif ($screen.TextAboveTables -and $grids.Count) { 'Overview' } elseif ($inlineReportText) { '{0} ({1})' -f $reportTitle, $(if ($grids.Count) { $grids[0].Data.Rows.Count } else { 0 }) } elseif (@($grids | Where-Object { $_.Title -eq 'Default View' }).Count) { 'Diagnostics' } elseif ($script:irUiView -eq 'Intune Service Health') { 'Overall Status' } else { 'Default View' }
 	$screen.Notice = if ($script:irUiNotice) {
 		if ($noticeCount) { '{0} | {1} warning/error line(s) - review {2}' -f $script:irUiNotice, $noticeCount, $diagnosticTab }
 		else { $script:irUiNotice }
 	}
 	elseif ($noticeCount) { '{0} warning/error line(s) - review {1}' -f $noticeCount, $diagnosticTab }
 	else { '' }
+	if ($reportTitle) {
+		foreach ($grid in $grids) {
+			$grid.Title = '{0} ({1})' -f $reportTitle, $grid.Data.Rows.Count
+		}
+	}
 	$screen.Grids = $grids.ToArray()
 	if ($structuredMenu) {
 		$menuGrid = $script:irTerminalGuiGridType::new()

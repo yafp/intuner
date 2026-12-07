@@ -179,7 +179,7 @@ function Write-IntunerMenuOption {
 		return
 	}
 	if ($script:irTerminalGuiActive -and
-		($script:irUiView -like 'Reports -> *' -or $script:irUiView -in @('Audit & Change History', 'Hygiene Scanner'))) {
+		($script:irUiView -like 'Reports -> *' -or $script:irUiView -in @('Global Search', 'Audit & Change History', 'Hygiene Scanner'))) {
 		$script:irUiMenuOptions.Add([pscustomobject]@{ Key = $key; Text = $text; Alert = $alert; LineIndex = $script:irUiLines.Count })
 	}
 
@@ -268,7 +268,7 @@ function Wait-IntunerReport {
 	.PARAMETER allowNextSearch
 	    Offer an action to start a new search with fresh category and term inputs.
 	.PARAMETER unlinkedRows
-	    When supplied, offers an action to list already-fetched unlinked remediation records.
+	    When supplied, offers a separate list of already-fetched unlinked remediation records.
 	.PARAMETER navigationChoice
 	    Optional reference receiving the final navigation key.
 	.PARAMETER additionalActionKey
@@ -303,10 +303,7 @@ function Wait-IntunerReport {
 			return
 		}
 		if ($PSBoundParameters.ContainsKey('unlinkedRows') -and $choice -eq 'L') {
-			Write-Host
-			Write-IntunerBold -Text 'Unlinked remediations' -ForegroundColor Cyan
-			Write-IntunerTable -Rows @($unlinkedRows) -Property @('Name', 'Id')
-			Write-Host
+			Show-IntunerReportList -View ('{0} -> Unlinked remediations' -f $script:irUiView) -Rows @($unlinkedRows) -Property @('Name', 'Id')
 			continue
 		}
 		if ($irHasExportData -and $choice -eq 'C') {

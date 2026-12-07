@@ -562,6 +562,7 @@ try {
 		}
 		function Write-IntunerReportCount { param($Label, $Count, $Total, $Color, [switch]$Bold) }
 		function Write-IntunerCountHeader { param($ItemName, [switch]$ShortPercent) }
+		function Show-IntunerReportList { param($View, $Rows, $Property) $irState.Rows = @($Rows) }
 		$irState.Answers.Enqueue('L'); $irState.Answers.Enqueue('ESC')
 		Show-RemediationsOverviewReport
 		if ($irState.Rows.Count -ne 1 -or $irState.Rows[0].Id -ne 'u') { throw 'L must list only unlinked remediations.' }

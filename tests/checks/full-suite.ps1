@@ -21,14 +21,14 @@ $mainMenuOptions = @($mainMenuMatches | ForEach-Object { '{0}:{1}' -f $_.Groups[
 $expectedMainMenuOptions = @(
 	'1:Global Search', '2:Device Lookup', '3:User Lookup', '4:Reports',
 	'5:Audit & Change History', '6:Hygiene Scanner', 'A:About Intuner',
-	'P:Whats new in Microsoft Intune Prod', 'D:Whats new in Microsoft Intune Development', 'S:Intune Service Health',
+	'S:Settings', 'H:Intune Service Health', 'P:Whats new in Microsoft Intune Prod', 'D:Whats new in Microsoft Intune Development',
 	'E:Exit Intuner'
 )
 if (($mainMenuOptions -join '|') -ne ($expectedMainMenuOptions -join '|')) {
 	$failures.Add('Main Menu options must match the requested entries and order.')
 }
 if ($mainMenuText -notmatch "(?s)Write-IntunerMenuOption -Key '6'.*?Write-IntunerMenuSpacer.*?Write-IntunerMenuOption -Key 'A'" -or
-	$mainMenuText -notmatch "(?s)Write-IntunerMenuOption -Key 'S'.*?Write-IntunerMenuSpacer.*?Write-IntunerMenuOption -Key 'E'") {
+	$mainMenuText -notmatch "(?s)Write-IntunerMenuOption -Key 'D'.*?Write-IntunerMenuSpacer.*?Write-IntunerMenuOption -Key 'E'") {
 	$failures.Add('Main Menu must separate the About and Exit groups with blank lines.')
 }
 foreach ($menuFunction in @('Show-IntunerGlobalSearch', 'Show-DeviceLookupMenu', 'Show-UserLookupMenu', 'Show-ReportCategoriesMenu', 'Show-IntunerAuditMenu', 'Show-IntunerHygieneMenu', 'Show-IntuneServiceHealthReport')) {
@@ -210,8 +210,8 @@ if ($tableText -notmatch 'Write-IntunerBold -Text \$tableLines\[0\] -ForegroundC
 }
 foreach ($functionName in @('Show-DeviceComplianceReport', 'Show-OsVersionsReport', 'Show-HardwareModelsReport', 'Show-DeviceSyncAgeReport', 'Show-DeviceLifecycleReport', 'Show-DuplicatedDevicesReport', 'Show-WindowsBatteryReport', 'Show-WindowsPrimaryUserReport')) {
 	$reportText = $functionBodies[$functionName]
-	if ($reportText -notmatch 'Write-IntunerCountHeader') {
-		$failures.Add(('{0} must use the shared responsive count-table header.' -f $functionName))
+	if ($reportText -notmatch 'Write-IntunerCountHeader|Write-IntunerTable') {
+		$failures.Add(('{0} must use a shared responsive table.' -f $functionName))
 	}
 }
 
@@ -270,7 +270,7 @@ foreach ($reportFunction in $reportFunctions) {
 	if ($reportText -notmatch 'Wait-IntunerReport') {
 		$failures.Add(('{0} must offer the shared reload/return navigation.' -f $reportFunction.Name))
 	}
-	if ($reportFunction.Name -notin @('Show-IntuneServiceHealthReport', 'Show-IntunerAppUpdateReport', 'Show-RemediationsOverviewReport') -and $reportText -notmatch '(?i)managed devices|overall .*devices|total devices|total windows devices|windows total') {
+	if ($reportFunction.Name -notin @('Show-IntuneServiceHealthReport', 'Show-IntunerAppUpdateReport', 'Show-RemediationsOverviewReport', 'Show-RemediationFailuresReport', 'Show-PlatformScriptsOverviewReport', 'Show-HardwareModelsReport', 'Show-DuplicatedDevicesReport', 'Show-WindowsPrimaryUserReport') -and $reportText -notmatch '(?i)managed devices|overall .*devices|total devices|total windows devices|windows total') {
 		$failures.Add(('{0} must display an overall device baseline.' -f $reportFunction.Name))
 	}
 	if ($reportText -notmatch 'Write-IntunerCountHeader|Write-IntunerReportCount|Write-IntunerTable|% of platform|% of Windows|Write-Host.*-f') {

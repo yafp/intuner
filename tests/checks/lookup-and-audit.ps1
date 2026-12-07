@@ -320,7 +320,7 @@ catch { $failures.Add(('User device inventory reuse core regression: {0}' -f $_.
 
 try {
 	& {
-		foreach ($irName in @('Show-IntunerAppReport', 'Show-WindowsPrimaryUserReport', 'Get-IntunerAppPlatforms')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
+		foreach ($irName in @('Show-IntunerAppReport', 'Show-WindowsPrimaryUserReport', 'Show-DuplicatedDevicesReport', 'Get-IntunerReportSyncSortTime', 'Get-IntunerAppPlatforms')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Lists = [collections.generic.list[object]]::new(); Tables = [collections.generic.list[object]]::new(); Requests = 0 }
 		function Test-GraphAccess { param($RequiredScopes) return $true }
 		function Read-IntunerPlatformSelection { param($ReportName, $ReturnMenu) return @('Windows', 'iOS') }
@@ -328,13 +328,22 @@ try {
 		function Invoke-WithSpinner { param($Action) & $Action }
 		function New-ManagedDeviceCollectionUri { param($Platforms, $Select) return 'managedDevices' }
 		function Get-IntunerReportDevices { param($Platforms, $Select) Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $Platforms -Select $Select) }
-		function Get-GraphCollection { param($Uri) $irState.Requests++; return @(@{ deviceName = 'zeta'; operatingSystem = 'Windows'; userId = '' }, @{ deviceName = 'Alpha'; operatingSystem = 'Windows'; userPrincipalName = 'person@example.com' }) }
+		function Get-GraphCollection { param($Uri) $irState.Requests++; return @(
+			@{ id = '1'; deviceName = 'zeta'; operatingSystem = 'Windows'; serialNumber = ' ABC '; lastSyncDateTime = '2026-01-01T00:00:00Z' },
+			@{ id = '2'; deviceName = 'Alpha'; operatingSystem = 'Windows'; serialNumber = 'abc'; lastSyncDateTime = '2026-02-01T00:00:00Z'; userPrincipalName = 'person@example.com' },
+			@{ id = '3'; deviceName = 'No date'; operatingSystem = 'Windows'; serialNumber = 'ABC'; lastSyncDateTime = 'invalid' },
+			@{ id = '4'; deviceName = 'Latest'; operatingSystem = 'Windows'; serialNumber = 'unique'; lastSyncDateTime = '2026-03-01T00:00:00Z' },
+			@{ id = '5'; deviceName = 'No serial'; operatingSystem = 'Windows'; serialNumber = '' },
+			@{ id = '6'; deviceName = 'Other 1'; operatingSystem = 'Windows'; serialNumber = 'XYZ'; lastSyncDateTime = '2026-03-01T01:00:00+02:00'; userId = 'user' },
+			@{ id = '7'; deviceName = 'Other 2'; operatingSystem = 'Windows'; serialNumber = 'xyz'; lastSyncDateTime = '2026-03-01T00:00:00Z'; userDisplayName = 'Person' }
+		) }
 		function Get-IntunerAssignedObjects { param($CollectionUri) return @(@{ Item = @{ id = 'a'; displayName = 'Linked'; '@odata.type' = '#microsoft.graph.win32LobApp' }; Assignments = @(@{ id = 'assignment' }) }, @{ Item = @{ id = 'b'; displayName = 'Unlinked'; '@odata.type' = '#microsoft.graph.iosLobApp' }; Assignments = @() }) }
 		function Write-IntunerReportCount { param($Label, $Count, $Total, $Color, [switch]$Bold) }
 		function Write-IntunerCountHeader { param($ItemName) }
 		function Write-IntunerBold { param($Text, $ForegroundColor) }
 		function Write-Host { param($Object, $ForegroundColor) }
-		function Write-IntunerTable { param($Rows, $Property) $irState.Tables.Add(@($Rows)) }
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle) $irState.Tables.Add([pscustomobject]@{ Rows = @($Rows); Title = $TabTitle; Property = $Property }) }
+		function Wait-IntunerReport { param($ReturnMenu) }
 		function Write-IntunerReportWarnings { param($Warnings) }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) return $irState.Answers.Dequeue() }
 		function Show-IntunerReportList { param($View, $Rows, $Property) $irState.Lists.Add(@($Rows)) }
@@ -342,9 +351,18 @@ try {
 		Show-IntunerAppReport -Kind Overview
 		if ($irState.Requests -ne 1 -or (($irState.Lists | ForEach-Object Count) -join ',') -ne '2,1,1' -or $irState.Lists[1][0].Application -ne 'Linked' -or $irState.Lists[2][0].Application -ne 'Unlinked') { throw 'App drill-downs must use the fetched multi-platform overall, linked and unlinked records.' }
 		$irState.Lists.Clear(); $irState.Tables.Clear(); $irState.Requests = 0
-		foreach ($irAnswer in @('L', 'ESC')) { $irState.Answers.Enqueue($irAnswer) }
 		Show-WindowsPrimaryUserReport
-		if ($irState.Requests -ne 1 -or $irState.Tables.Count -ne 0 -or $irState.Lists.Count -ne 1 -or $irState.Lists[0].Count -ne 1 -or $irState.Lists[0][0].Hostname -ne 'zeta') { throw 'Primary-user report must show only totals and list only no-user devices on demand.' }
+		if ($irState.Requests -ne 1 -or $irState.Tables.Count -ne 1 -or $irState.Tables[0].Title -ne 'Devices without primary user' -or
+			($irState.Tables[0].Rows.Hostname -join ',') -ne 'Latest,zeta,No date,No serial') { throw 'Primary-user report must list only Windows devices without a user, sorted by sync with unknown timestamps last.' }
+		$irState.Tables.Clear(); $irState.Requests = 0
+		Show-DuplicatedDevicesReport
+		if ($irState.Requests -ne 1 -or $irState.Tables.Count -ne 1 -or $irState.Tables[0].Title -ne 'Duplicated devices (based on serial)' -or
+			($irState.Tables[0].Rows.Hostname -join ',') -ne 'Alpha,zeta,No date,Other 2,Other 1') { throw 'Duplicate report must show all matching records grouped by serial and ordered by sync.' }
+		function Get-GraphCollection { param($Uri) return @(@{ deviceName = 'Assigned'; operatingSystem = 'Windows'; userId = 'user'; serialNumber = 'unique' }) }
+		$irState.Tables.Clear()
+		Show-WindowsPrimaryUserReport
+		Show-DuplicatedDevicesReport
+		if ($irState.Tables.Count -ne 2 -or $irState.Tables[0].Rows.Count -ne 0 -or $irState.Tables[1].Rows.Count -ne 0) { throw 'Empty reports must not invent matching devices.' }
 	}
 }
 catch { $failures.Add(('App and primary-user drill-down core regression: {0}' -f $_.Exception.Message)) }
@@ -449,7 +467,7 @@ catch { $failures.Add(('Merged app report core regression: {0}' -f $_.Exception.
 
 try {
 	& {
-		$irParsedFunction = ($functions | Where-Object Name -eq 'Show-HardwareModelsReport' | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
+		foreach ($name in @('Show-HardwareModelsReport', 'Show-OsVersionsReport')) { $irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$irOutput = [collections.generic.list[string]]::new()
 		function Test-GraphAccess { param($RequiredScopes) return $true }
 		function Read-IntunerPlatformSelection { param($ReportName) return 'Windows' }
@@ -462,17 +480,78 @@ try {
 		function Write-IntunerCountHeader { param($ItemName) $irOutput.Add($ItemName) }
 		function Write-IntunerReportCount { param($Label, $Count, $Total, $Color, [switch]$Bold) $irOutput.Add($Label) }
 		function Write-IntunerTable {
-			param($Rows, $Property)
+			param($Rows, $Property, $TabTitle)
 			$irOutput.Add(($Property -join ' '))
 			foreach ($row in $Rows) { $irOutput.Add(('{0} {1}' -f $row.Vendor, $row.Model)) }
 		}
 		function Write-Host { param($Object, $ForegroundColor) $irOutput.Add([string]$Object) }
 		function Wait-IntunerReport { param($ReturnMenu) }
 		Show-HardwareModelsReport
-		if (($irOutput -join ' ') -notmatch 'Vendor Model Devices Percent' -or @($irOutput | Where-Object { $_ -match 'Vendor A.*Model X' }).Count -ne 1 -or @($irOutput | Where-Object { $_ -match 'Vendor B.*Model X' }).Count -ne 1) { throw 'Hardware models must group by both vendor and model and display responsive separate columns.' }
+		if (($irOutput -join ' ') -notmatch 'Vendor Model Devices Percent' -or @($irOutput | Where-Object { $_ -match 'Vendor A.*Model X' }).Count -ne 1 -or @($irOutput | Where-Object { $_ -match 'Vendor B.*Model X' }).Count -ne 1 -or 'Overall devices' -in $irOutput) { throw 'Hardware models must group by vendor and model without a separate overall count.' }
+		$irOutput.Clear()
+		function Read-IntunerPlatformSelection { param($ReportName, [switch]$AllowMultiple) return @('Windows', 'iOS') }
+		function Get-GraphCollection { param($Uri) return @(@{ operatingSystem = 'Windows'; osVersion = '10' }, @{ operatingSystem = 'Windows'; osVersion = '10' }, @{ operatingSystem = 'iOS'; osVersion = '17' }) }
+		function Get-OsVersionLabel { param($OperatingSystem, $Version) return $Version }
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle) $irOutput.Add($TabTitle); foreach ($row in $Rows) { $irOutput.Add(('{0}:{1}:{2}' -f $row.Platform, $row.Version, $row.Devices)) } }
+		Show-OsVersionsReport
+		if (($irOutput -join '|') -ne 'OS Versions|Windows:Overall devices:2|Windows:10:2|iOS:Overall devices:1|iOS:17:1') { throw 'OS Versions must combine the selected platforms and their version counts in one named table.' }
 	}
 }
 catch { $failures.Add(('Hardware vendor core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($name in @('Show-RemediationFailuresReport', 'Show-PlatformScriptsOverviewReport')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
+		}
+		$probe = @{ Tables = [collections.generic.list[object]]::new(); Messages = [collections.generic.list[string]]::new(); Scopes = @() }
+		$script:scriptReportScopes = @('scripts')
+		function Test-GraphAccess { param($RequiredScopes) $probe.Scopes = @($RequiredScopes); $true }
+		function Show-IntunerHeader { param($View) }
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Get-IntunerReportDevices { throw 'Device totals must not be fetched.' }
+		function Get-GraphCollection { param($Uri) @(@{ id = 'failed'; displayName = 'Failure' }, @{ id = 'clean'; displayName = 'Clean' }, @{ id = 'missing'; displayName = 'Missing' }) }
+		function Get-IntunerAssignedObjects {
+			param($CollectionUri)
+			@(
+				@{ Item = @{ id = 'failed'; displayName = 'Assigned' }; Assignments = @(@{ id = 'a' }); Error = $null },
+				@{ Item = @{ id = 'clean'; displayName = 'Unassigned' }; Assignments = @(); Error = $null },
+				@{ Item = @{ id = 'missing'; displayName = 'Unknown' }; Assignments = @(); Error = 'Denied' }
+			)
+		}
+		function Get-IntunerBatchCollections {
+			param($Collections)
+			foreach ($request in $Collections) {
+				$items = [collections.generic.list[object]]::new()
+				$errors = [collections.generic.list[string]]::new()
+				if ($request.Id -eq 'missing') { $errors.Add('Denied') }
+				elseif ($request.Id -eq 'failed') { $items.Add(@{ remediationState = 'remediationFailed'; runState = 'fail'; errorCode = 1 }) }
+				else { $items.Add(@{ remediationState = 'success'; runState = 'success'; errorCode = 0 }) }
+				[pscustomobject]@{ Request = $request; Items = $items; Errors = $errors }
+			}
+		}
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle) $probe.Tables.Add([pscustomobject]@{ Rows = @($Rows); Title = $TabTitle }) }
+		function Write-IntunerReportCount { throw 'These reports must not create count tabs.' }
+		function Write-Host { param($Object, $ForegroundColor) $probe.Messages.Add([string]$Object) }
+		function Get-GraphErrorDetail { param($ErrorRecord) $ErrorRecord.Exception.Message }
+		function Wait-IntunerReport { param($ReturnMenu) }
+		Show-RemediationFailuresReport
+		if ($probe.Tables.Count -ne 1 -or $probe.Tables[0].Title -ne 'Remediations - Failures' -or
+			($probe.Tables[0].Rows.Remediation -join ',') -ne 'Failure,Missing' -or
+			$probe.Tables[0].Rows[1].FailedDevices -ne 'Unavailable' -or ($probe.Scopes -join ',') -ne 'scripts' -or
+			($probe.Messages -join ' ') -notmatch 'repeating execution history') { throw 'Failures must show only failed or unavailable results and their limitation.' }
+		$probe.Tables.Clear(); $probe.Messages.Clear()
+		Show-PlatformScriptsOverviewReport
+		$rows = $probe.Tables[0].Rows
+		if ($probe.Tables.Count -ne 1 -or $probe.Tables[0].Title -ne 'Platform Scripts Overview' -or
+			($rows.Assignment -join ',') -ne 'Assigned,Unassigned,Unavailable' -or $rows[0].FailedDevices -ne 1 -or
+			$rows[1].FailedDevices -ne 'Not applicable' -or $rows[2].Errors -ne 'Denied') {
+			throw 'Platform scripts must include assigned, unassigned, and unavailable scripts in one table.'
+		}
+	}
+}
+catch { $failures.Add(('Script report single-table regression: {0}' -f $_.Exception.Message)) }
 
 try {
 	& {
@@ -499,7 +578,7 @@ try {
 		function Connect-IntunerGraph { return $true }
 		function Set-IntunerTenantHeader { }
 		function Show-IntunerHeader { param($View) }
-		function Write-IntunerMenuOption { param($Key, $Text, $Alert) if ($Key -eq 'S') { $irState.Alerts.Add([string]$Alert) } }
+		function Write-IntunerMenuOption { param($Key, $Text, $Alert) if ($Key -eq 'H') { $irState.Alerts.Add([string]$Alert) } }
 		function Write-IntunerMenuSpacer { }
 		function Write-Host { param($Object, $ForegroundColor) $irState.Messages.Add([string]$Object) }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey, $IdleTimeoutSeconds) $irState.Timeouts.Add($IdleTimeoutSeconds); return $irState.Answers.Dequeue() }

@@ -388,14 +388,14 @@ function Write-IntunerScreen {
 	$crumbs = [regex]::Split([string]$script:irUiView, '\s*->\s*')
 	$crumbColumn = 8
 	$crumbWidth = $width - 1 - $crumbColumn
-	$crumbText = $crumbs -join ' -> '
+	$crumbText = $crumbs -join ' > '
 	if ($crumbText.Length -gt $crumbWidth) {
 		$crumbText = '...' + $crumbText.Substring($crumbText.Length - ($crumbWidth - 3))
-		$crumbs = [regex]::Split($crumbText, '\s*->\s*')
+		$crumbs = [regex]::Split($crumbText, '\s*>\s*')
 	}
 	for ($index = 0; $index -lt $crumbs.Count; $index++) {
 		if ($index -gt 0 -and $crumbColumn -lt ($width - 1)) {
-			$irCrumbSeparator = ' -> '.Substring(0, [math]::Min(4, $width - 1 - $crumbColumn))
+			$irCrumbSeparator = ' > '.Substring(0, [math]::Min(3, $width - 1 - $crumbColumn))
 			& $drawAt 3 $crumbColumn $irCrumbSeparator 'White'; $crumbColumn += $irCrumbSeparator.Length
 		}
 		if ($crumbColumn -ge ($width - 1)) { break }

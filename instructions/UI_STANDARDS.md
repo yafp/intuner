@@ -67,17 +67,17 @@ The following elements are global and must always be controlled by the UI layer:
 - Format:
   - `VIEW:` in white.
   - Breadcrumb path in cyan.
-  - Separate navigation levels with ` -> `.
+  - Separate navigation levels with a white ` > `.
 - Keep breadcrumb labels concise and consistent with their corresponding menu or feature names.
 - Breadcrumbs must represent the actual navigation hierarchy and current view.
 - Individual views provide breadcrumb values but must not independently render the breadcrumb UI.
 
 Examples:
 
-- `VIEW: Reports -> Device Reports -> Hardware Models -> App Platforms`
-- `VIEW: Reports -> Device Reports -> Hardware Models -> Windows`
+- `VIEW: Reports > Device Reports > Hardware Models > App Platforms`
+- `VIEW: Reports > Device Reports > Hardware Models > Windows`
 - `VIEW: Device Lookup`
-- `VIEW: Hygiene Scanner -> Unassigned Applications`
+- `VIEW: Hygiene Scanner > Unassigned Applications`
 
 ### CONTENT AREA
 
@@ -97,9 +97,10 @@ Examples:
 ### MAIN MENU
 
 - Separate the Hygiene Scanner from About Intuner with a blank row.
-- Separate Intune Service Health from the `[E] Exit Intuner` option with a blank row.
-- Highlight the entire selected menu row with a white background.
+- Separate the final menu action from the `[E] Exit Intuner` option with a blank row.
+- Highlight the entire selected menu row with a white background, or dark gray in Solarized Light.
 - Wrap Up from the first menu action to the last and Down from the last to the first, skipping non-actionable headings and spacers at the boundaries.
+- Hide the actions sidebar entirely on Main Menu and use the available width for content. Settings selects Default, Blue-ish or Solarized Light for the current session; colors use the 16-color terminal palette.
 
 ### SIDEBAR
 
@@ -125,7 +126,7 @@ Example:
 - Except on Main Menu, show `[ESC] Return` as the universal action.
 - Keep shared character shortcuts consistent across Graph views: `[R]` Reload, `[C]` CSV export, and `[S]` Search when available. Native tables and text support `[PgUp]` and `[PgDn]` scrolling.
 - Use numeric shortcuts for view-specific actions. Preserve explicit numeric keys and assign unused digits to other view-specific actions.
-- Main Menu has no sidebar actions.
+- Main Menu has no sidebar.
 - Keep surrounding descriptions non-bold.
 - The Sidebar must not contain information required to understand the primary Content area.
 - Essential information belongs in the Content area.
@@ -154,7 +155,7 @@ When terminal dimensions change:
 
 ### RESPONSIVE LAYOUT MODES
 
-- At supported sizes, keep the native actions sidebar and the content tabs visible.
+- At supported sizes, keep the native actions sidebar and the content tabs visible, except on Main Menu where the sidebar is hidden.
 - Navigate horizontally to reach columns outside the viewport.
 - Define minimum dimensions centrally rather than duplicating them in feature modules.
 
@@ -173,7 +174,7 @@ When terminal dimensions change:
 
 ### CONTENT NAVIGATION
 
-- Highlight the entire selected row with a white background in report categories and report-selection menus, Audit & Change History, and Hygiene Scanner. Keep section headings non-actionable.
+- Highlight the entire selected row with a white background, or dark gray in Solarized Light, in report categories and report-selection menus, Audit & Change History, and Hygiene Scanner. Keep section headings non-actionable.
 - Use arrows and `PAGE UP` / `PAGE DOWN` to navigate native tables and text.
 - Preserve the selected table row and tab when returning from another view where possible.
 - Open links by left-clicking their text or selecting their cell and pressing `ENTER`; other clicks must not open a link, and right-click must not activate or close a view.
@@ -242,6 +243,8 @@ Reports are specialized views and must follow all general `UI-STANDARDS`.
 - Highlight the selected table row so keyboard selection remains visible.
 - Keep column widths and alignment consistent within the available Content width.
 - Keep all configured columns accessible and use native scrolling for long tables.
+- Name report tabs after their report followed by the number of displayed rows in parentheses. Place report notices below the table.
+- Devices without primary user and Duplicated devices (based on serial) order device records by most recent Intune sync; sync is not a sign-in timestamp.
 
 #### REPORT DATA & SORTING
 

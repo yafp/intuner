@@ -146,7 +146,7 @@ namespace Intuner.TerminalGui.Tests
                 throw new Exception("Single-key and busy views must not show an input border.");
         }
 
-        public static void Run(Type sessionType, object selection, object actions, object menu, object health, object userActions, object userClean, object about, object[] navigationScreens, object hygieneEdit)
+        public static void Run(Type sessionType, object selection, object actions, object menu, object health, object userActions, object userClean, object about, object[] navigationScreens, object hygieneEdit, object settings, object report)
         {
             type = sessionType;
             driver = new FakeDriver();
@@ -269,6 +269,8 @@ namespace Intuner.TerminalGui.Tests
                     var tabs = (TabView)Field("tabs");
                     window.LayoutSubviews();
                     window.Redraw(window.Bounds);
+                    if (((View)Field("actions")).Visible || ((View)Field("body")).Frame.Width < window.Bounds.Width - 2)
+                        throw new Exception(String.Format("Main menu must hide the sidebar and use the full content width: visible={0}, body={1}, window={2}.", ((View)Field("actions")).Visible, ((View)Field("body")).Frame.Width, window.Bounds.Width));
                     var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
                     table.SetFocus();
                     var selected = driver.MakeAttribute(Color.Black, Color.White).Value;
@@ -293,6 +295,76 @@ namespace Intuner.TerminalGui.Tests
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
                 if (result != "2") throw new Exception("Main menu keys must reach the workflow.");
+
+                foreach (var theme in new[] { "Default", "Blue-ish", "Solarized Light" })
+                {
+                    settings.GetType().GetField("Theme").SetValue(settings, theme);
+                    result = Read(settings, () =>
+                    {
+                        var window = (Window)Field("window");
+                        var tabs = (TabView)Field("tabs");
+                        var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                        window.LayoutSubviews();
+                        window.Redraw(window.Bounds);
+                        var background = theme == "Solarized Light" ? Color.Gray :
+                            theme == "Blue-ish" ? Color.Blue : Color.Black;
+                        if (window.ColorScheme.Normal.Background != background || !table.HasFocus)
+                            throw new Exception("The selected theme must change the live screen palette and focus the theme table.");
+                        table.SetSelection(0, 0, false);
+                        table.SetNeedsDisplay();
+                        table.Redraw(table.Bounds);
+                        window.Redraw(window.Bounds);
+                        var selected = theme == "Solarized Light"
+                            ? driver.MakeAttribute(Color.White, Color.DarkGray).Value
+                            : driver.MakeAttribute(Color.Black, Color.White).Value;
+                        if (theme == "Solarized Light" && !Painted("Default", selected))
+                        {
+                            var cell = table.CellToScreen(1, 0).Value;
+                            var origin = ScreenOrigin(table);
+                            var observed = driver.Contents[origin.Y + cell.Y, origin.X + cell.X + 1, 1];
+                            throw new Exception(String.Format("The selected theme row must remain legible: {0}, row {1}, focus {2}, expected {3}, hot {4}, observed {5}.", theme, table.SelectedRow, table.HasFocus, selected, table.ColorScheme.HotFocus.Value, observed));
+                        }
+                        if (theme == "Blue-ish" && !Painted("Blue-ish", driver.MakeAttribute(Color.Gray, Color.Blue).Value))
+                            throw new Exception("Blue-ish must visibly render table text on its distinct dark background.");
+                        driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
+                        driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                    });
+                    if (result != "2") throw new Exception("Selecting a theme row must return its number.");
+                }
+                menu.GetType().GetField("Theme").SetValue(menu, "Solarized Light");
+                result = Read(menu, () =>
+                {
+                    var window = (Window)Field("window");
+                    var tabs = (TabView)Field("tabs");
+                    var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    table.SetSelection(0, 0, false);
+                    window.LayoutSubviews();
+                    table.SetNeedsDisplay();
+                    table.Redraw(table.Bounds);
+                    window.Redraw(window.Bounds);
+                    int selected = driver.MakeAttribute(Color.White, Color.DarkGray).Value;
+                    if (!Painted("[1]", selected) || !Painted("Global Search", selected))
+                        throw new Exception("Solarized Light must highlight the entire selected menu row with a dark background.");
+                    var cell = table.CellToScreen(0, table.SelectedRow).Value;
+                    var origin = ScreenOrigin(table);
+                    for (int x = 1; x < table.Bounds.Width - 1; x++)
+                        if (driver.Contents[origin.Y + cell.Y, origin.X + x, 1] != selected)
+                            throw new Exception("Solarized Light must extend the dark selection across the full menu row.");
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("The light-themed menu must retain navigation.");
+                menu.GetType().GetField("Theme").SetValue(menu, "Default");
+                result = Read(report, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    var tab = tabs.Tabs.First();
+                    if (tab.Text.ToString().Trim() != "Example report (1)" ||
+                        !tab.View.Subviews.OfType<TableView>().Any() ||
+                        !tab.View.Subviews.OfType<TextView>().Any(text => text.Text.ToString().Contains("Report warning")))
+                        throw new Exception("Report notices must appear below their named table rather than in a separate tab.");
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("Inline report details must retain navigation.");
 
                 foreach (var navigation in navigationScreens)
                 {
@@ -463,8 +535,10 @@ namespace Intuner.TerminalGui.Tests
                     if (!Painted("1: DEVICE DETAILS", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
                         throw new Exception("The selected tab must remain cyan when the tab bar has focus.");
                     if (!Painted("VIEW: ", driver.MakeAttribute(Color.White, Color.Black).Value) ||
-                        !Painted((string)selection.GetType().GetField("View").GetValue(selection), driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
-                        throw new Exception("The view label must be white and the breadcrumb cyan.");
+                        !Painted("Device Lookup", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value) ||
+                        !Painted(" > ", driver.MakeAttribute(Color.White, Color.Black).Value) ||
+                        !Painted("Native test", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
+                        throw new Exception("Breadcrumb labels must be cyan and separators white.");
                     if (((TextField)Field("input")).ColorScheme.Normal.Background != Color.White)
                         throw new Exception("The hostname input must have a light background.");
                     if (((Label)Field("activity")).ColorScheme.Normal.Foreground != Color.Gray)
