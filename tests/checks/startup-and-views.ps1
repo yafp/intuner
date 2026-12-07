@@ -57,7 +57,7 @@ try {
 		if (-not (Connect-IntunerGraph) -or $null -ne $irTest.Parameters) { throw 'App-only session must be unchanged.' }
 		$irAboutText = $functionBodies['Show-AboutIntuner']
 		if ($irAboutText -match 'Other scopes enabled|\$irAdditionalScopes' -or
-			$irAboutText -notmatch 'Write-IntunerTable\s+-Rows\s+\$irScopeRows\s+-Property\s+@\(''Scope'', ''Status''\)' -or
+			$irAboutText -notmatch 'Write-IntunerTable\s+-Rows\s+\$irScopeRows\s+-Property\s+@\(''Scope'', ''Status'', ''URL''\)\s+-LinkColumn ''URL''\s+-LinkUrls' -or
 			$irAboutText -notmatch 'In session' -or $irAboutText -notmatch 'Missing session' -or
 			$irAboutText -notmatch 'Sort-Object -Unique') { throw 'ABOUT must show only sorted Intuner-required scopes and their session status.' }
 		foreach ($irScopeGroup in [regex]::Matches($source, '(?m)^\$script:(?<name>\w+Scopes)\s*=')) {
@@ -114,12 +114,16 @@ try {
 		$script:tenantNameScopes = @('Organization.Read.All')
 		$script:irTenantNameAlternatives = @('Directory.Read.All', 'Organization.ReadWrite.All', 'Directory.ReadWrite.All')
 		$script:deviceLookupScopes = @('DeviceManagementManagedDevices.Read.All')
+		$script:intunerName = 'INTUNER'
+		$script:intunerDescription = 'Graph-based Intune reporter and helper'
+		$script:intunerDescriptionLong = ''
+		$script:intunerVersion = '0.4.20261206-224610'
 		$irTest = @{ Context = $null; Lines = [collections.generic.list[string]]::new(); Tables = [collections.generic.list[object]]::new(); Answers = [collections.generic.queue[string]]::new(); Requested = @(); Reconnect = @() }
 		function Get-MgContext { param($ErrorAction) return $irTest.Context }
 		function Test-IntunerApplicationAuth { param($Context) return $null -eq $Context -or $Context.AuthType -ne 'Delegated' }
 		function Show-IntunerHeader { param($View) }
 		function Write-Host { param($Object, $ForegroundColor, [switch]$NoNewline) $irTest.Lines.Add([string]$Object) }
-		function Write-IntunerTable { param($Rows, $Property) $irTest.Tables.Add(@{ Rows = @($Rows); Property = @($Property) }) }
+		function Write-IntunerTable { param($Rows, $Property, $LinkColumn, $LinkUrls) $irTest.Tables.Add(@{ Rows = @($Rows); Property = @($Property); LinkColumn = $LinkColumn; LinkUrls = @($LinkUrls) }) }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) return $irTest.Answers.Dequeue() }
 		function Start-IntunerGraphScopeRequest { param($Scopes, $LoginHint, $ClientId, $TenantId, $Environment) $irTest.Requested = @($Scopes) }
 		function Update-IntunerGraphScopes { param($Scopes) $irTest.Reconnect = @($Scopes); return $false }
@@ -136,7 +140,14 @@ try {
 				$irTest.Context = [pscustomobject]$irCase
 				$irTest.Lines.Clear(); $irTest.Tables.Clear(); $irTest.Answers.Enqueue('ESC')
 				Show-AboutIntuner
-				if ($irTest.Tables.Count -ne 1 -or ($irTest.Tables[0].Property -join ',') -ne 'Scope,Status') { throw 'About must render Microsoft Graph scopes through the shared structured-table view.' }
+				if ($irTest.Tables.Count -ne 1 -or ($irTest.Tables[0].Property -join ',') -ne 'Scope,Status,URL' -or
+					$irTest.Tables[0].LinkColumn -ne 'URL' -or $irTest.Tables[0].LinkUrls.Count -ne $irTest.Tables[0].Rows.Count) {
+					throw 'About must render clickable scope reference URLs through the shared structured-table view.'
+				}
+				if (($irTest.Lines -join ' ') -notmatch 'NAME\s+INTUNER' -or ($irTest.Lines -join ' ') -notmatch 'Description\s+Graph-based Intune reporter and helper' -or
+					($irTest.Lines -join ' ') -notmatch 'GitHub URL\s+https://github.com/yafp/intuner') {
+					throw 'About must show the application name, description, and GitHub URL above its scopes.'
+				}
 				$irOrgRows = @($irTest.Tables[0].Rows | Where-Object Scope -eq 'Organization.Read.All')
 				if (($irOrgRows.Count -gt 0) -ne $irCase.Visible) { throw ('Wrong organization scope visibility for {0}: {1}' -f $irCase.AuthType, ($irCase.Scopes -join ',')) }
 				$irSessionRows = @($irTest.Tables[0].Rows | Where-Object Status -eq 'In session')
@@ -251,8 +262,8 @@ try {
 		foreach ($irStatus in @('unknownFutureValue', 'newStatus', '')) {
 			if ((Get-IntunerServiceHealthColor -Status $irStatus) -ne 'Yellow') { throw "Wrong unknown color: $irStatus" }
 		}
-		$irState = @{ Mode = 'DetailFailure'; Output = [collections.generic.list[string]]::new(); Rows = @(); Property = @(); Pending = ''; Colors = [collections.generic.list[object]]::new() }
-		function Show-IntunerHeader { param($View) }
+		$irState = @{ Mode = 'DetailFailure'; Output = [collections.generic.list[string]]::new(); Rows = @(); Property = @(); LinkColumn = ''; LinkUrls = @(); Pending = ''; Colors = [collections.generic.list[object]]::new() }
+		function Show-IntunerHeader { param($View) $script:irUiNotice = '' }
 		function Test-GraphAccess { param($RequiredScopes) return $true }
 		function Invoke-WithSpinner { param($Action) & $Action }
 		function Write-Host {
@@ -262,7 +273,7 @@ try {
 			if (-not $NoNewline) { $irState.Output.Add($irState.Pending); $irState.Pending = '' }
 		}
 		function Write-IntunerBold { param($Text, $ForegroundColor) $irState.Output.Add([string]$Text) }
-		function Write-IntunerTable { param($Rows, $Property) $irState.Rows = @($Rows); $irState.Property = @($Property) }
+		function Write-IntunerTable { param($Rows, $Property, $LinkColumn, $LinkUrls) $irState.Rows = @($Rows); $irState.Property = @($Property); $irState.LinkColumn = $LinkColumn; $irState.LinkUrls = @($LinkUrls) }
 		function Wait-IntunerReport { param($ReturnMenu) }
 		function Get-GraphCollection {
 			param($Uri)
@@ -274,10 +285,11 @@ try {
 			if ($irState.Mode -eq 'DetailFailure') { throw $irRecord }
 			if ($irState.Mode -eq 'Found') { return @{ id = 'IT123'; service = 'Microsoft Intune'; title = 'Mock Intune issue'; status = 'investigating'; isResolved = $false } }
 			if ($irState.Mode -eq 'History') {
-				foreach ($irNumber in @(3, 1, 7, 2, 6, 4, 5)) {
-					$irModified = '2026-11-0{0}T00:00:00Z' -f $irNumber
+				foreach ($irNumber in (1..16)) {
+					$irModified = '2026-11-{0:D2}T00:00:00Z' -f $irNumber
 					if ($irNumber -eq 6) { $irModified = '2026-11-07T01:00:00+02:00' }
-					[pscustomobject]@{ id = "IT$irNumber"; service = 'Microsoft Intune'; title = "Case $irNumber"; status = 'serviceRestored'; isResolved = $true; lastModifiedDateTime = $irModified }
+					$irTitle = if ($irNumber -eq 16) { 'Case 16 with an extended title ' + ('x' * 80) } else { "Case $irNumber" }
+					[pscustomobject]@{ id = "IT$irNumber"; service = 'Microsoft Intune'; title = $irTitle; status = 'serviceRestored'; isResolved = $true; lastModifiedDateTime = $irModified }
 				}
 				[pscustomobject]@{ id = 'EX9'; service = 'Exchange'; title = 'Unrelated'; lastModifiedDateTime = '2026-12-01T00:00:00Z' }
 				return
@@ -285,20 +297,31 @@ try {
 			return @()
 		}
 		foreach ($irMode in @('DetailFailure', 'Empty', 'Found', 'OverviewFailure', 'History')) {
-			$irState.Mode = $irMode; $irState.Output.Clear(); $irState.Rows = @(); $irState.Property = @(); $irState.Colors.Clear()
+			$irState.Mode = $irMode; $irState.Output.Clear(); $irState.Rows = @(); $irState.Property = @(); $irState.LinkColumn = ''; $irState.LinkUrls = @(); $irState.Colors.Clear()
 			Show-IntuneServiceHealthReport
 			$irOutput = $irState.Output -join ' '
 			if ($irOutput -match 'Exchange') { throw 'Non-Intune service health was displayed.' }
 			if ($irMode -eq 'DetailFailure' -and ($irOutput -notmatch 'Issue check incomplete' -or $irOutput -match 'No Intune issues|Issues returned: 0|x-instance:')) { throw 'Failed issue check was reported as no issues or contained header noise.' }
 			if ($irMode -eq 'Empty' -and ($irOutput -notmatch 'Issues returned: 0' -or $irOutput -notmatch 'No Intune issues were returned' -or $irOutput -match 'incomplete')) { throw 'Successful empty issue check failed.' }
-			if ($irMode -eq 'Found' -and ($irState.Rows.Count -ne 1 -or ($irState.Property -join ',') -ne 'ID,Status,Updated,Resolved,Title' -or $irState.Rows[0].ID -ne 'IT123' -or $irState.Rows[0].Status -ne 'investigating' -or $irState.Rows[0].Title -ne 'Mock Intune issue' -or $irOutput -match 'No Intune issues')) { throw 'Populated Intune health cases must use the shared structured-table view.' }
+			if ($irMode -eq 'Found' -and ($irState.Rows.Count -ne 1 -or ($irState.Property -join ',') -ne 'ID,Status,Updated,Resolved,Title' -or
+				$irState.Rows[0].ID -ne 'IT123' -or $irState.Rows[0].Status -ne 'investigating' -or $irState.Rows[0].Title -ne 'Mock Intune issue' -or
+				$irState.LinkColumn -ne 'ID' -or $irState.LinkUrls.Count -ne 1 -or $irState.LinkUrls[0] -notmatch '/IT123$' -or $irOutput -match 'No Intune issues')) {
+				throw 'Populated Intune health cases must use the shared clickable structured-table view.'
+			}
 			if ($irMode -eq 'OverviewFailure' -and ($irOutput -notmatch 'service health request failed' -or $irOutput -match 'reports Intune as operational')) { throw 'Failed overview was reported as operational.' }
 			if ($irMode -eq 'History') {
 				$irIds = @($irState.Rows | ForEach-Object { $_.ID })
-				if (($irIds -join ',') -ne 'IT7,IT6,IT5,IT4,IT3' -or @($irState.Rows | Where-Object Resolved -eq $true).Count -ne 5) { throw 'Intune-only latest-five history, resolved inclusion or timestamp ordering failed.' }
-				$irHeaderIndex = $irState.Output.IndexOf('Latest Intune cases (including resolved)')
+				if ($irState.Rows.Count -ne 16 -or ($irOutput -notmatch 'Issues returned: 16') -or
+					($irIds[0..6] -join ',') -ne 'IT16,IT15,IT14,IT13,IT12,IT11,IT10' -or
+					@($irState.Rows | Where-Object Resolved -eq $true).Count -ne 16 -or
+					$irState.Rows[0].Title.Length -le 55 -or $irState.LinkUrls.Count -ne 16) {
+					throw 'The health count and native rows must include every Intune issue, preserve full titles, and sort newest first.'
+				}
+				$irHeaderIndex = $irState.Output.IndexOf('Intune cases (including resolved)')
 				$irOperationalIndex = $irState.Output.IndexOf('Status: serviceOperational')
-				if ($irHeaderIndex -lt 0 -or $irOperationalIndex -lt 0 -or $irOperationalIndex -ge $irHeaderIndex) { throw 'Current service state must precede the cases table.' }
+				if ($irHeaderIndex -lt 0 -or $irOperationalIndex -lt 0 -or $irOperationalIndex -ge $irHeaderIndex -or $script:irUiNotice -ne 'Intune status: serviceOperational') {
+					throw 'Current service state must precede the cases table and remain available above the native table.'
+				}
 			}
 		}
 	}
@@ -555,6 +578,11 @@ try {
 		if ($functionBodies['Show-AboutIntuner'] -notmatch 'IsNullOrWhiteSpace\(\$script:intunerDescriptionLong\).*\$script:intunerDescription') { throw 'ABOUT must fall back to the configured description.' }
 				$irReadme = Get-Content -LiteralPath (Join-Path $irProjectPath 'README.md') -Raw
 				$irManifest = Import-PowerShellDataFile -Path (Join-Path $irSourcePath 'Intuner.psd1')
+				$irManifestVersion = [version]$irManifest.ModuleVersion
+				$irExpectedVersion = if ($irManifestVersion.Revision -ge 0) {
+					'{0}.{1}.{2:D8}-{3:D6}' -f $irManifestVersion.Major, $irManifestVersion.Minor, $irManifestVersion.Build, $irManifestVersion.Revision
+				}
+				else { $irManifestVersion.ToString() }
 				$irVersionPattern = '(?m)^## VERSION\r?\n{0}\r?$' -f [regex]::Escape($irExpectedVersion)
 				if ($irReadme -notmatch $irVersionPattern) { throw 'README version must match the displayed application version.' }
 	}

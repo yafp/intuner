@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -77,11 +78,57 @@ namespace Intuner.TerminalGui.Tests
             return new Point(x, y);
         }
 
+        private static void AssertTabBorders(TabView tabs)
+        {
+            var origin = ScreenOrigin(tabs);
+            int x = 1;
+            int cyan = driver.MakeAttribute(Color.BrightCyan, Color.Black).Value;
+            int white = driver.MakeAttribute(Color.White, Color.Black).Value;
+            var visible = tabs.Tabs.Take(2).ToArray();
+            foreach (var tab in visible)
+            {
+                string text = tab.Text.ToString();
+                int color = tab == tabs.SelectedTab ? cyan : white;
+                if (!text.StartsWith(" ") || !text.EndsWith(" ") ||
+                    !PaintedAt(origin.X + x, origin.Y + 1, text, cyan))
+                    throw new Exception("Tab labels must have visible padding on both sides.");
+                for (int i = 0; i < text.Length; i++)
+                    if (driver.Contents[origin.Y, origin.X + x + i, 0] != driver.HLine.Value ||
+                        driver.Contents[origin.Y, origin.X + x + i, 1] != color)
+                        throw new Exception("Every tab must have a white outline, with the selected outline cyan.");
+                x += text.Length + 1;
+            }
+            int firstColor = visible[0] == tabs.SelectedTab ? cyan : white;
+            int lastColor = visible[1] == tabs.SelectedTab ? cyan : white;
+            int sharedX = origin.X + 1 + visible[0].Text.ToString().Length;
+            if (driver.Contents[origin.Y, sharedX, 0] != driver.TopTee.Value ||
+                driver.Contents[origin.Y, sharedX, 1] != cyan ||
+                driver.Contents[origin.Y + 1, origin.X, 0] != driver.VLine.Value ||
+                driver.Contents[origin.Y + 1, origin.X, 1] != firstColor ||
+                driver.Contents[origin.Y + 1, sharedX, 0] != driver.VLine.Value ||
+                driver.Contents[origin.Y + 1, sharedX, 1] != cyan ||
+                driver.Contents[origin.Y + 1, origin.X + x - 1, 0] != driver.VLine.Value ||
+                driver.Contents[origin.Y + 1, origin.X + x - 1, 1] != lastColor)
+                throw new Exception("Tab side borders must remain visible and indicate the active tab.");
+        }
+
+        private static IEnumerable<View> Descendants(View view)
+        {
+            foreach (var child in view.Subviews)
+            {
+                yield return child;
+                foreach (var descendant in Descendants(child)) yield return descendant;
+            }
+        }
+
         private static void AssertInputBorder()
         {
             var input = (TextField)Field("input");
             var frame = input.SuperView.SuperView as FrameView;
             if (!input.Visible || frame == null || !frame.Visible) throw new Exception("Editable input must have a visible frame.");
+            if (input.ColorScheme.Normal.Foreground != Color.Black || input.ColorScheme.Normal.Background != Color.White ||
+                input.ColorScheme.Focus.Foreground != Color.Black || input.ColorScheme.Focus.Background != Color.White)
+                throw new Exception("Editable input must remain black-on-white while focused.");
             var window = (Window)Field("window");
             window.LayoutSubviews();
             window.Redraw(window.Bounds);
@@ -99,7 +146,7 @@ namespace Intuner.TerminalGui.Tests
                 throw new Exception("Single-key and busy views must not show an input border.");
         }
 
-        public static void Run(Type sessionType, object selection, object actions, object menu, object health)
+        public static void Run(Type sessionType, object selection, object actions, object menu, object health, object userActions, object userClean, object about)
         {
             type = sessionType;
             driver = new FakeDriver();
@@ -121,6 +168,8 @@ namespace Intuner.TerminalGui.Tests
                     window.Redraw(window.Bounds);
                     var selected = driver.MakeAttribute(Color.Black, Color.White).Value;
                     int failed = driver.MakeAttribute(Color.BrightRed, Color.Black).Value;
+                    if (!Painted(" Number ", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
+                        throw new Exception("Native table headers must include readable horizontal padding.");
                     if (!Painted("Test device 2", selected) || !Painted("compliant", selected) ||
                         !Painted("Test device 1", driver.MakeAttribute(Color.White, Color.Black).Value) ||
                         !Painted("failed", failed))
@@ -147,14 +196,27 @@ namespace Intuner.TerminalGui.Tests
                 result = Read(menu, () =>
                 {
                     var window = (Window)Field("window");
+                    var tabs = (TabView)Field("tabs");
                     window.LayoutSubviews();
                     window.Redraw(window.Bounds);
-                    if (!Painted("[2]", driver.MakeAttribute(Color.BrightMagenta, Color.Black).Value) ||
-                        !Painted("Device Lookup", driver.MakeAttribute(Color.White, Color.Black).Value) ||
+                    var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    table.SetFocus();
+                    var selected = driver.MakeAttribute(Color.Black, Color.White).Value;
+                    if (!Painted("[1]", selected) || !Painted("Global Search", selected) ||
+                        Painted("[2]", selected) ||
+                        !Painted("[2]", driver.MakeAttribute(Color.BrightMagenta, Color.Black).Value) ||
                         !Painted(" to exit", driver.MakeAttribute(Color.White, Color.Black).Value) ||
                         Painted("[ESC]", driver.MakeAttribute(Color.BrightMagenta, Color.Black).Value))
-                        throw new Exception("Main menu keys must retain their colors and have no return action.");
-                    driver.SendKeys('2', ConsoleKey.D2, false, false, false);
+                        throw new Exception("The main menu must highlight the entire selected row and omit a return action.");
+                    driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
+                    window.Redraw(window.Bounds);
+                    if (table.SelectedRow != 1 || Painted("[2]", selected) || Painted("[1]", selected))
+                        throw new Exception("Main-menu spacer rows must remain blank and unselectable as actions.");
+                    driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
+                    window.Redraw(window.Bounds);
+                    if (!Painted("[2]", selected) || Painted("[1]", selected))
+                        throw new Exception("The full-row highlight must follow main-menu navigation across a spacer.");
+                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
                 if (result != "2") throw new Exception("Main menu keys must reach the workflow.");
                 result = Read(selection, () =>
@@ -192,7 +254,7 @@ namespace Intuner.TerminalGui.Tests
                         !Painted("Compliance", driver.MakeAttribute(Color.White, Color.Black).Value) ||
                         !Painted("policies", driver.MakeAttribute(Color.White, Color.Black).Value))
                         throw new Exception("Sidebar keys must be magenta and action descriptions white on black.");
-                    var expectedTitle = "INTUNER | " + selection.GetType().GetField("Header").GetValue(selection);
+                    var expectedTitle = " | INTUNER | " + selection.GetType().GetField("Header").GetValue(selection) + " | ";
                     if (window.Title.ToString() != expectedTitle ||
                         window.ColorScheme.Normal.Foreground != Color.Gray ||
                         window.ColorScheme.Focus.Foreground != Color.Gray ||
@@ -200,17 +262,34 @@ namespace Intuner.TerminalGui.Tests
                         throw new Exception("The native title and outer frame must use the requested styling.");
                     var origin = ScreenOrigin(window);
                     int titleX = origin.X + window.Bounds.Width - 2 - expectedTitle.Length;
-                    if (!PaintedAt(titleX, origin.Y, "INTUNE", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value) ||
-                        !PaintedAt(titleX + 6, origin.Y, "R", driver.MakeAttribute(Color.BrightMagenta, Color.Black).Value) ||
-                        !PaintedAt(titleX + 7, origin.Y, " | Version:", driver.MakeAttribute(Color.White, Color.Black).Value) ||
-                        driver.Contents[origin.Y, origin.X + 2, 0] != driver.HLine.Value)
-                        throw new Exception("The window title must be right-aligned, retain its colors, and not leave a duplicate on the left.");
+                    int versionLabel = expectedTitle.IndexOf("Version: ", StringComparison.Ordinal);
+                    int tenantLabel = expectedTitle.IndexOf("Tenant: ", StringComparison.Ordinal);
+                    string versionValue = expectedTitle.Substring(versionLabel + 9, tenantLabel - versionLabel - 12);
+                    string tenantValue = expectedTitle.Substring(tenantLabel + 8, expectedTitle.Length - tenantLabel - 11);
+                    bool prefix = PaintedAt(titleX, origin.Y, " | ", driver.MakeAttribute(Color.White, Color.Black).Value);
+                    bool app = PaintedAt(titleX + 3, origin.Y, "INTUNE", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value) &&
+                        PaintedAt(titleX + 9, origin.Y, "R", driver.MakeAttribute(Color.BrightMagenta, Color.Black).Value);
+                    bool versionLabelWhite = PaintedAt(titleX + versionLabel, origin.Y, "Version: ", driver.MakeAttribute(Color.White, Color.Black).Value);
+                    bool versionValueCyan = PaintedAt(titleX + versionLabel + 9, origin.Y, versionValue, driver.MakeAttribute(Color.BrightCyan, Color.Black).Value);
+                    bool tenantLabelWhite = PaintedAt(titleX + tenantLabel, origin.Y, "Tenant: ", driver.MakeAttribute(Color.White, Color.Black).Value);
+                    bool tenantValueCyan = PaintedAt(titleX + tenantLabel + 8, origin.Y, tenantValue, driver.MakeAttribute(Color.BrightCyan, Color.Black).Value);
+                    bool suffix = PaintedAt(titleX + expectedTitle.Length - 3, origin.Y, " | ", driver.MakeAttribute(Color.White, Color.Black).Value);
+                    bool noDuplicate = driver.Contents[origin.Y, origin.X + 2, 0] == driver.HLine.Value;
+                    if (!prefix || !app || !versionLabelWhite || !versionValueCyan || !tenantLabelWhite || !tenantValueCyan || !suffix || !noDuplicate)
+                        throw new Exception(String.Format("The window header styling failed (prefix={0}, app={1}, versionLabel={2}, version={3}, tenantLabel={4}, tenant={5}, suffix={6}, noDuplicate={7}, title={8}).",
+                            prefix, app, versionLabelWhite, versionValueCyan, tenantLabelWhite, tenantValueCyan, suffix, noDuplicate, expectedTitle));
                     if (!Painted("Default View", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value) ||
                         !Painted("1: DEVICE DETAILS", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
                         throw new Exception("Selected and unselected tab names must be cyan.");
-                    tabs.Subviews[0].SetFocus();
+                    tabs.SelectedTab = tabs.Tabs.First();
                     tabs.SetNeedsDisplay();
                     window.Redraw(window.Bounds);
+                    AssertTabBorders(tabs);
+                    tabs.Subviews[0].SetFocus();
+                    tabs.SelectedTab = tabs.Tabs.Skip(1).First();
+                    tabs.SetNeedsDisplay();
+                    window.Redraw(window.Bounds);
+                    AssertTabBorders(tabs);
                     if (!Painted("1: DEVICE DETAILS", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
                         throw new Exception("The selected tab must remain cyan when the tab bar has focus.");
                     if (!Painted("VIEW: ", driver.MakeAttribute(Color.White, Color.Black).Value) ||
@@ -220,7 +299,7 @@ namespace Intuner.TerminalGui.Tests
                         throw new Exception("The hostname input must have a light background.");
                     if (((Label)Field("activity")).ColorScheme.Normal.Foreground != Color.Gray)
                         throw new Exception("The completed-operation information must be gray.");
-                    if (tabs.Tabs.Any(t => t.Text.ToString() == "Actions") || !((View)Field("actions")).Visible)
+                    if (tabs.Tabs.Any(t => t.Text.ToString().Trim() == "Actions") || !((View)Field("actions")).Visible)
                         throw new Exception("Actions must remain in the sidebar without a separate tab.");
                     driver.SendKeys('S', ConsoleKey.S, false, false, false);
                     if (!(bool)Field("waiting")) throw new Exception("Replaced letter S must not trigger Sync.");
@@ -228,10 +307,86 @@ namespace Intuner.TerminalGui.Tests
                 });
                 if (result != "S") throw new Exception("Displayed action 1 must invoke Sync's existing S handler.");
 
+                Exception tabRepaintFailure = null;
+                result = Read(actions, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    var window = (Window)Field("window");
+                    tabs.SelectedTab = tabs.Tabs.First();
+                    tabs.TabScrollOffset = 0;
+                    window.LayoutSubviews();
+                    window.Redraw(window.Bounds);
+                    var bar = tabs.Subviews[0];
+                    int secondTabX = 2 + tabs.Tabs.First().Text.ToString().Length;
+                    bar.MouseEvent(new MouseEvent { X = secondTabX, Y = 1, View = bar, Flags = MouseFlags.Button1Clicked });
+                    Application.MainLoop.AddTimeout(TimeSpan.FromMilliseconds(150), timeoutLoop =>
+                    {
+                        try
+                        {
+                            if (tabs.SelectedTab != tabs.Tabs.Skip(1).First())
+                                throw new Exception("Clicking a padded tab must select it.");
+                            AssertTabBorders(tabs);
+                        }
+                        catch (Exception ex) { tabRepaintFailure = ex; }
+                        driver.SendKeys('1', ConsoleKey.D1, false, false, false);
+                        return false;
+                    });
+                });
+                if (tabRepaintFailure != null) throw new Exception("Tab clicks must repaint the styled outlines.", tabRepaintFailure);
+                if (result != "S") throw new Exception("Actions must remain usable after clicking tabs.");
+
+                result = Read(actions, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    tabs.SelectedTab = tabs.Tabs.First();
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("Tab selection must not change navigation.");
+                result = Read(menu, () => driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false));
+                if (result != "ESC") throw new Exception("The menu must remain navigable.");
+                result = Read(actions, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    if (tabs.SelectedTab.Text.ToString().Trim() != "Default View")
+                        throw new Exception("Returning to a view must restore the selected padded tab.");
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("Returning to a padded tab must remain navigable.");
+
+                var longTabScreen = Activator.CreateInstance(selection.GetType());
+                foreach (var field in selection.GetType().GetFields()) field.SetValue(longTabScreen, field.GetValue(selection));
+                var gridsField = selection.GetType().GetField("Grids");
+                var originalGrids = (Array)gridsField.GetValue(selection);
+                var gridType = gridsField.FieldType.GetElementType();
+                var longGrid = Activator.CreateInstance(gridType);
+                foreach (var field in gridType.GetFields()) field.SetValue(longGrid, field.GetValue(originalGrids.GetValue(0)));
+                gridType.GetField("Title").SetValue(longGrid, new string('A', 50));
+                var longGrids = Array.CreateInstance(gridType, 1);
+                longGrids.SetValue(longGrid, 0);
+                gridsField.SetValue(longTabScreen, longGrids);
+                selection.GetType().GetField("Text").SetValue(longTabScreen, "");
+                result = Read(longTabScreen, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    var window = (Window)Field("window");
+                    window.LayoutSubviews();
+                    window.Redraw(window.Bounds);
+                    var origin = ScreenOrigin(tabs);
+                    int width = (int)tabs.MaxTabTextWidth;
+                    int cyan = driver.MakeAttribute(Color.BrightCyan, Color.Black).Value;
+                    if (driver.Contents[origin.Y + 1, origin.X + 1, 0] != ' ' ||
+                        driver.Contents[origin.Y + 1, origin.X + width, 0] != ' ' ||
+                        driver.Contents[origin.Y + 1, origin.X + width + 1, 0] != driver.VLine.Value ||
+                        driver.Contents[origin.Y + 1, origin.X + width + 1, 1] != cyan)
+                        throw new Exception("Truncated tab labels must retain padding and the active outline.");
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("Long tab labels must remain navigable.");
+
                 var menuScreen = Activator.CreateInstance(selection.GetType());
                 foreach (var field in selection.GetType().GetFields()) field.SetValue(menuScreen, field.GetValue(selection));
                 menuScreen.GetType().GetField("SingleKey").SetValue(menuScreen, true);
-                menuScreen.GetType().GetField("Shortcuts").SetValue(menuScreen, Array.CreateInstance(selection.GetType().Assembly.GetType("Intuner.TerminalGui.Shortcut"), 0));
+                menuScreen.GetType().GetField("Shortcuts").SetValue(menuScreen, Array.CreateInstance(selection.GetType().GetField("Shortcuts").FieldType.GetElementType(), 0));
                 result = Read(menuScreen, () => driver.SendKeys('A', ConsoleKey.A, false, false, false));
                 if (result != "A") throw new Exception("Unmapped single keys must reach menu and confirmation handlers.");
 
@@ -239,11 +394,72 @@ namespace Intuner.TerminalGui.Tests
                 {
                     var tabs = (TabView)Field("tabs");
                     var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    var details = tabs.Tabs.Single(t => t.Text.ToString().Trim() == "Default View");
+                    tabs.SelectedTab = details;
+                    details.View.SetFocus();
+                    var window = (Window)Field("window");
+                    window.LayoutSubviews();
+                    window.Redraw(window.Bounds);
+                    if (!Painted(" compliant ", driver.MakeAttribute(Color.White, Color.BrightGreen).Value) ||
+                        !Painted(" noncompliant ", driver.MakeAttribute(Color.White, Color.BrightRed).Value))
+                        throw new Exception("Device compliance details must retain their green and red padded badges.");
                     tabs.SelectedTab = tabs.Tabs.Single(t => t.View.Subviews.Contains(table));
                     table.SetFocus();
+                    var title = table.Table.Columns["Title"];
+                    var titleStyle = table.Style.GetOrCreateColumnStyle(title);
+                    var titleText = Convert.ToString(table.Table.Rows[0]["Title"]);
+                    if (titleStyle.MaxWidth < titleText.Length + 2 ||
+                        Convert.ToString(titleStyle.GetRepresentation(table.Table.Rows[0]["Title"])) != " " + titleText + " ")
+                        throw new Exception("Long Intune titles and all table cells must have padded display representations.");
+                    if (table.FullRowSelect) throw new Exception("Link tables must highlight the selected cell, not the entire row.");
+                    table.SelectedRow = 0;
+                    table.SelectedColumn = 0;
+                    var linkCell = table.CellToScreen(0, 0).Value;
+                    var otherCell = table.CellToScreen(1, 0).Value;
+                    var notice = (Label)Field("notice");
+                    var mouse = new MouseEvent
+                    {
+                        X = linkCell.X + 1, Y = 1, View = table, Flags = MouseFlags.Button1Clicked
+                    };
+                    table.MouseEvent(mouse);
+                    if (notice.Text.ToString().Contains("only approved Microsoft links"))
+                        throw new Exception("Clicking a header must not open the selected link.");
+                    mouse.X = otherCell.X + 1; mouse.Y = otherCell.Y;
+                    table.MouseEvent(mouse);
+                    if (notice.Text.ToString().Contains("only approved Microsoft links"))
+                        throw new Exception("Clicking another column must not open the selected link.");
+                    table.SelectedColumn = 0;
+                    mouse.X = linkCell.X + 1; mouse.Y = linkCell.Y + 4;
+                    table.MouseEvent(mouse);
+                    if (notice.Text.ToString().Contains("only approved Microsoft links"))
+                        throw new Exception("Clicking below the rows must not open the selected link.");
+                    mouse.X = linkCell.X; mouse.Y = linkCell.Y;
+                    table.MouseEvent(mouse);
+                    if (notice.Text.ToString().Contains("only approved Microsoft links"))
+                        throw new Exception("Clicking the link cell border must not open a link.");
+                    mouse.X = linkCell.X + 1; mouse.Y = linkCell.Y;
+                    table.MouseEvent(mouse);
+                    if (!notice.Text.ToString().Contains("only approved Microsoft links") || !(bool)Field("waiting"))
+                        throw new Exception("A left-click on a link cell must attempt to open it without closing the view.");
+                    notice.Text = "Reset";
+                    var secondLink = table.CellToScreen(0, 1).Value;
+                    mouse.X = secondLink.X + 1; mouse.Y = secondLink.Y;
+                    table.MouseEvent(mouse);
+                    if (table.SelectedRow != 1 || !notice.Text.ToString().Contains("only approved Microsoft links"))
+                        throw new Exception("Clicking a different link must target its row.");
+                    notice.Text = "Reset";
+                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                    if (!notice.Text.ToString().Contains("only approved Microsoft links") || !(bool)Field("waiting"))
+                        throw new Exception("Enter on a link cell must open it without closing the view.");
+                    var rightClick = new MouseEvent
+                    {
+                        X = linkCell.X + 1, Y = linkCell.Y,
+                        View = table, Flags = MouseFlags.Button3Clicked
+                    };
+                    if (!table.MouseEvent(rightClick) || !(bool)Field("waiting"))
+                        throw new Exception("Right-clicking a table cell must not close the application.");
                     for (int i = 0; i < 3; i++)
                         driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
-                    var window = (Window)Field("window");
                     window.LayoutSubviews();
                     window.Redraw(window.Bounds);
                     bool investigating = Painted("investigating", driver.MakeAttribute(Color.BrightRed, Color.Black).Value);
@@ -254,6 +470,134 @@ namespace Intuner.TerminalGui.Tests
                     driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
                 });
                 if (result != "ESC") throw new Exception("The native Intune case table must remain navigable.");
+
+                result = Read(about, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    var window = (Window)Field("window");
+                    table.SetFocus();
+                    table.SelectedColumn = 2;
+                    table.EnsureSelectedCellIsVisible();
+                    window.LayoutSubviews();
+                    window.Redraw(window.Bounds);
+                    var notice = (Label)Field("notice");
+                    if (!notice.Text.ToString().Contains("press ENTER, or left-click"))
+                        throw new Exception("About must explain how to open links.");
+                    var link = table.CellToScreen(2, 0).Value;
+                    var click = new MouseEvent { X = link.X + 1, Y = link.Y, View = table, Flags = MouseFlags.Button1Clicked };
+                    table.MouseEvent(click);
+                    if (!notice.Text.ToString().Contains("only approved Microsoft links"))
+                        throw new Exception("Clicking the visible About URL must activate its target.");
+                    notice.Text = "Reset";
+                    var second = table.CellToScreen(2, 1).Value;
+                    click.X = second.X + 1; click.Y = second.Y;
+                    table.MouseEvent(click);
+                    if (!notice.Text.ToString().Contains("no target") || table.SelectedRow != 1)
+                        throw new Exception("Clicking another About URL must use that row's target.");
+                    notice.Text = "Reset";
+                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                    if (!notice.Text.ToString().Contains("no target") || !(bool)Field("waiting"))
+                        throw new Exception("Enter must activate only the highlighted About URL.");
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("About links must leave the view open.");
+
+                Rect userWindowFrame = default(Rect);
+                result = Read(userClean, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    var window = (Window)Field("window");
+                    window.LayoutSubviews();
+                    window.Redraw(window.Bounds);
+                    var names = tabs.Tabs.Select(tab => tab.Text.ToString().Trim()).ToArray();
+                    if (!names.SequenceEqual(new[] { "Default View", "Devices", "Licenses" }) ||
+                        tabs.TabScrollOffset != 0 || tabs.SelectedTab.Text.ToString().Trim() != "Licenses" ||
+                        !Painted("Default View", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value) ||
+                        !Painted("Devices", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value) ||
+                        !Painted("Licenses", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
+                        throw new Exception("User tabs must be visible in order to the right of Default View without empty Diagnostics.");
+                    userWindowFrame = window.Frame;
+                    window.Frame = new Rect(0, 0, 56, 12);
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("User tabs without warnings must remain navigable.");
+
+                result = Read(userClean, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    var window = (Window)Field("window");
+                    window.LayoutSubviews();
+                    window.Redraw(window.Bounds);
+                    if (tabs.SelectedTab.Text.ToString().Trim() != "Licenses" ||
+                        !Painted("Licenses", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
+                        throw new Exception("The selected action tab must remain visible when the tab bar overflows.");
+                    tabs.SelectedTab = tabs.Tabs.First();
+                    tabs.EnsureSelectedTabIsVisible();
+                    if (tabs.TabScrollOffset != 0) throw new Exception("The default tab must remain reachable when the tab bar overflows.");
+                    window.Frame = userWindowFrame;
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("Overflowing user tabs must remain navigable.");
+
+                result = Read(userActions, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    var names = tabs.Tabs.Select(tab => tab.Text.ToString().Trim()).ToArray();
+                    if (!names.SequenceEqual(new[] { "Default View", "Devices", "Licenses", "Diagnostics" }) ||
+                        tabs.SelectedTab.Text.ToString().Trim() != "Licenses" ||
+                        !tabs.Tabs.Single(tab => tab.Text.ToString().Trim() == "Default View").View.Subviews
+                            .OfType<TableView>().Any(table => Convert.ToString(table.Table.Rows[0]["Value"]) == "Person"))
+                        throw new Exception("User actions must keep one tab each and select the latest action.");
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("User action tabs must remain navigable.");
+
+                foreach (string labelText in new[] { "[1]", "Devices", "[2]", "Licenses" })
+                {
+                    result = Read(userActions, () =>
+                    {
+                        var window = (Window)Field("window");
+                        window.LayoutSubviews();
+                        var label = Descendants((View)Field("actions")).OfType<Label>().Single(item => item.Text.ToString() == labelText);
+                        var origin = ScreenOrigin(label);
+                        var processMouse = typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic);
+                        processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X, Y = origin.Y, Flags = MouseFlags.Button3Clicked } });
+                        if (!(bool)Field("waiting")) throw new Exception("Right-click must not activate a sidebar action.");
+                        processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X, Y = origin.Y, Flags = MouseFlags.Button1Clicked } });
+                    });
+                    string expected = labelText == "[1]" || labelText == "Devices" ? "D" : "L";
+                    if (result != expected) throw new Exception("Clicking a sidebar action must invoke its existing handler.");
+                }
+
+                result = Read(userActions, () =>
+                {
+                    var window = (Window)Field("window");
+                    window.LayoutSubviews();
+                    var label = Descendants((View)Field("actions")).OfType<Label>().Single(item => item.Text.ToString() == "Return");
+                    var origin = ScreenOrigin(label);
+                    typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic)
+                        .Invoke(null, new object[] { new MouseEvent { X = origin.X, Y = origin.Y, Flags = MouseFlags.Button1Clicked } });
+                });
+                if (result != "ESC") throw new Exception("Clicking Return must invoke ESC.");
+
+                var textInputActions = Activator.CreateInstance(userActions.GetType());
+                foreach (var field in userActions.GetType().GetFields()) field.SetValue(textInputActions, field.GetValue(userActions));
+                textInputActions.GetType().GetField("SingleKey").SetValue(textInputActions, false);
+                result = Read(textInputActions, () =>
+                {
+                    var window = (Window)Field("window");
+                    window.LayoutSubviews();
+                    var label = Descendants((View)Field("actions")).OfType<Label>().Single(item => item.Text.ToString() == "Devices");
+                    var origin = ScreenOrigin(label);
+                    typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic)
+                        .Invoke(null, new object[] { new MouseEvent { X = origin.X, Y = origin.Y, Flags = MouseFlags.Button1Clicked } });
+                    if (!(bool)Field("waiting")) throw new Exception("Clicking an action must not submit an editable prompt.");
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("Editable prompts must still accept ESC.");
 
                 foreach (string promptText in new[] {
                     "Connect to Microsoft Graph now? (Y/n): ",
@@ -290,7 +634,7 @@ namespace Intuner.TerminalGui.Tests
                     result = Read(actions, () =>
                     {
                         var tabs = (TabView)Field("tabs");
-                        var tab = tabs.Tabs.Single(t => t.Text.ToString() == tabName);
+                        var tab = tabs.Tabs.Single(t => t.Text.ToString().Trim() == tabName);
                         tabs.SelectedTab = tab;
                         tab.View.SetFocus();
                         if (tabName == "Default View")
@@ -324,7 +668,7 @@ namespace Intuner.TerminalGui.Tests
 
                 var inputScreen = Activator.CreateInstance(selection.GetType());
                 foreach (var field in selection.GetType().GetFields()) field.SetValue(inputScreen, field.GetValue(selection));
-                inputScreen.GetType().GetField("Grids").SetValue(inputScreen, Array.CreateInstance(selection.GetType().Assembly.GetType("Intuner.TerminalGui.Grid"), 0));
+                inputScreen.GetType().GetField("Grids").SetValue(inputScreen, Array.CreateInstance(selection.GetType().GetField("Grids").FieldType.GetElementType(), 0));
                 inputScreen.GetType().GetField("Prompt").SetValue(inputScreen, "Enter hostname or part of hostname (* = wildcard): ");
                 result = Read(inputScreen, () =>
                 {
@@ -378,7 +722,7 @@ namespace Intuner.TerminalGui.Tests
                         throw new Exception("A truncated title must remain right-aligned within the frame.");
                     if (!((View)Field("actions")).Visible) throw new Exception("The actions sidebar must remain visible at supported widths.");
                     var tabs = (TabView)Field("tabs");
-                    if (tabs.Tabs.Any(t => t.Text.ToString() == "Actions")) throw new Exception("The redundant Actions tab must stay removed.");
+                    if (tabs.Tabs.Any(t => t.Text.ToString().Trim() == "Actions")) throw new Exception("The redundant Actions tab must stay removed.");
                     if (tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single().Table.Rows.Count != 200)
                         throw new Exception("Resize must not discard table rows.");
                     window.Frame = new Rect(0, 0, 120, 35);

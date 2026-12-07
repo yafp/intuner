@@ -21,6 +21,7 @@
   - Lookup: Shortened both footers; sidebar actions remain available.
 
 - **User Lookup:** 
+  - [#42](https://github.com/yafp/intuner/issues/42) - Adding support for additional properties
   - Licenses: uses Microsoft’s public name reference. Unresolved names are flagged
   - Lookup: Shortened both footers; sidebar actions remain available.
 
@@ -43,6 +44,12 @@
 
 - **Hygiene:** 
   - Review text now appears only for findings. Incomplete or contradictory app-assignment responses are no longer treated as proof an app is unassigned.
+
+- **Intune Service Health:**
+  - [#41](https://github.com/yafp/intuner/issues/41) - Show more issues in the table
+  
+- **About Intuner:**
+  - [#40](https://github.com/yafp/intuner/issues/40) - Show info URL for each scope
 
 - **General/Misc:**
   - [#38](https://github.com/yafp/intuner/issues/38) - Introducing Terminal.GUI (https://github.com/tui-cs/Terminal.Gui)

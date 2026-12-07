@@ -43,7 +43,9 @@ and a consistent responsive console UI.
 0.4.20261206-224610
 
 ## WHY INTUNER
-...
+- **Work faster:** Access Intune information directly from your terminal without navigating multiple portals.
+- **Find what matters:** Quickly search, explore, and inspect devices, applications, policies, and configurations.
+- **Built for IT professionals:** Streamline everyday troubleshooting and administration with a keyboard-driven interface.
 
 ## FEATURES
 The following describes the Intuner functionality on a high-level. Only major functions are listed:

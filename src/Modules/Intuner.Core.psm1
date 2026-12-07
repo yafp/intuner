@@ -48,6 +48,9 @@ function Show-IntunerHeader {
 	$script:irUiCurrentLine = [System.Collections.Generic.List[object]]::new()
 	$script:irUiPromptSegments = [System.Collections.Generic.List[object]]::new()
 	$script:irUiActions = [System.Collections.Generic.List[object]]::new()
+	$script:irUiMenuOptions = [System.Collections.Generic.List[object]]::new()
+	$script:irUiSelectedTab = ''
+	$script:irUiNotice = ''
 	$script:irUiLineItemIds = [System.Collections.Generic.List[string]]::new()
 	$script:irUiCurrentItemId = ''
 	$script:irUiTableRecordPrefix = ''
@@ -171,9 +174,36 @@ function Write-IntunerMenuOption {
 	#>
 	param([Parameter(Mandatory)][string]$key, [Parameter(Mandatory)][string]$text, [string]$alert)
 
+	if ($script:irTerminalGuiActive -and $script:irUiView -eq 'Main Menu') {
+		$script:irUiMenuOptions.Add([pscustomobject]@{ Key = $key; Text = $text; Alert = $alert; Spacer = $false })
+		return
+	}
+
 	Write-IntunerBold -Text ('[{0}]' -f $key) -ForegroundColor Magenta -NoNewline
 	Write-Host (' {0}' -f $text) -ForegroundColor White -NoNewline:([bool]$alert)
 	if ($alert) { Write-Host (' {0}' -f $alert) -ForegroundColor Red }
+}
+
+function Write-IntunerMenuSpacer {
+	<#
+	.SYNOPSIS
+	    Adds a blank visual row between Main Menu groups.
+	.DESCRIPTION
+	    Preserves menu spacing in both the native table and the standard console renderer.
+	.EXAMPLE
+	    Write-IntunerMenuSpacer
+	.EXAMPLE
+	    Get-Help Write-IntunerMenuSpacer -Full
+	.NOTES
+	    Internal helper in the INTUNER application.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+	#>
+	if ($script:irTerminalGuiActive -and $script:irUiView -eq 'Main Menu') {
+		$script:irUiMenuOptions.Add([pscustomobject]@{ Key = ''; Text = ''; Alert = ''; Spacer = $true })
+		return
+	}
+	Write-Host
 }
 
 function Invoke-IntunerReport {
@@ -1646,15 +1676,12 @@ function Show-AboutIntuner {
 	#>
 	   while ($true) {
 		   Show-IntunerHeader -View 'About Intuner'
-		   Write-Host ('{0,-14}{1}' -f 'Property', 'Value') -ForegroundColor Cyan
-		   Write-Host '------' -ForegroundColor DarkGray
-		   Write-Host ('{0,-14}{1}' -f 'App name', $script:intunerName) -ForegroundColor White
+		   $script:irUiNotice = 'Select a URL cell and press ENTER, or left-click it to open the link.'
+		   Write-Host ('{0,-14}{1}' -f 'NAME', $script:intunerName) -ForegroundColor White
 		   $irDescription = if ([string]::IsNullOrWhiteSpace($script:intunerDescriptionLong)) { $script:intunerDescription } else { $script:intunerDescriptionLong }
 		   Write-Host ('{0,-14}{1}' -f 'Description', $irDescription) -ForegroundColor White
 		   Write-Host ('{0,-14}{1}' -f 'Version', $script:intunerVersion) -ForegroundColor White
-		   Write-Host
-		   Write-Host ('{0,-65}{1}' -f 'Microsoft Graph scope', 'Status') -ForegroundColor Cyan
-		   Write-Host '------' -ForegroundColor DarkGray
+		   Write-Host ('{0,-14}{1}' -f 'GitHub URL', 'https://github.com/yafp/intuner') -ForegroundColor White
 
 		   $context = if (Get-Command Get-MgContext -ErrorAction SilentlyContinue) { Get-MgContext -ErrorAction SilentlyContinue }
 		   $grantedScopes = if ($null -ne $context) { @($context.Scopes) } else { @() }
@@ -1665,9 +1692,10 @@ function Show-AboutIntuner {
 			   [pscustomobject]@{
 				   Scope = $_
 				   Status = if ($_ -in $grantedScopes) { 'In session' } else { 'Missing session' }
+				   URL = 'https://learn.microsoft.com/en-us/graph/permissions-reference#{0}' -f ($_ -replace '\.', '').ToLowerInvariant()
 			   }
 		   })
-		   Write-IntunerTable -Rows $irScopeRows -Property @('Scope', 'Status')
+		   Write-IntunerTable -Rows $irScopeRows -Property @('Scope', 'Status', 'URL') -LinkColumn 'URL' -LinkUrls @($irScopeRows | ForEach-Object { $_.URL })
 
 		   Write-Host
 		   $action = Read-IntunerInput -Prompt 'Press ENTER or ESC to return to Main Menu, M to request missing scopes, R to reconnect after approval: ' -SingleKey

@@ -65,14 +65,31 @@ try {
 		}
 		$irProbe.Answers = [collections.generic.queue[string]]::new()
 		$irProbe.Tables = [collections.generic.list[object]]::new()
+		$irProbe.ScreenTables = [collections.generic.list[object]]::new()
+		$irProbe.TabSnapshots = [collections.generic.list[string]]::new()
 		$irProbe.RelatedCalls = [collections.generic.list[string]]::new()
 		$irProbe.Scopes = [collections.generic.list[string]]::new()
 		$script:userLookupScopes = @('User.Read.All')
 		function Find-IntunerLookupMatches { param($Collection, $SearchTerm, $Select) return @([pscustomobject]@{ id = 'user-id'; displayName = 'Person'; userPrincipalName = 'person@contoso.com'; assignedLicenses = @(@{ skuId = 'sku-id' }) }) }
 		function Test-GraphAccess { param($RequiredScopes) $irProbe.Scopes.Add(($RequiredScopes -join ',')); return $true }
-		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $irProbe.Prompts.Add([string]$Prompt); return $irProbe.Answers.Dequeue() }
-		function Write-IntunerTable { param($Rows, $Property, [switch]$HighlightFalseValue, [switch]$ColorCompliance, [switch]$ColorManagement) $irProbe.Tables.Add(@{ Rows = @($Rows); Property = @($Property) }) }
-		function Get-IntunerUserDevices { param($User) $irProbe.RelatedCalls.Add('devices'); return [pscustomobject]@{ Rows = @([pscustomobject]@{ Name = 'HOST-01'; Serial = 'SERIAL-01' }); Warnings = $(if ($irProbe.DeviceFailure) { @('incomplete') } else { @() }) } }
+		function Read-IntunerInput {
+			param($Prompt, [switch]$SingleKey)
+			$irProbe.Prompts.Add([string]$Prompt)
+			$irProbe.TabSnapshots.Add((($irProbe.ScreenTables.TabTitle -join ',') + '|' + $script:irUiSelectedTab))
+			$profileTabs = @($irProbe.ScreenTables | Where-Object { $_.TabTitle -eq 'Default View' })
+			if ($profileTabs.Count -ne 1 -or @($profileTabs[0].Rows | Where-Object { $_.Property -eq 'Name' -and $_.Value -eq 'Person' }).Count -ne 1) {
+				throw 'User actions must leave the default profile intact on every redraw.'
+			}
+			return $irProbe.Answers.Dequeue()
+		}
+		function Show-IntunerHeader { param($View) $irProbe.ScreenTables.Clear() }
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle, [switch]$HighlightFalseValue, [switch]$ColorCompliance, [switch]$ColorManagement) $table = @{ Rows = @($Rows); Property = @($Property); TabTitle = $TabTitle }; $irProbe.Tables.Add($table); $irProbe.ScreenTables.Add($table) }
+		function Get-IntunerUserDevices {
+			param($User)
+			$irProbe.RelatedCalls.Add('devices')
+			$serial = if ($irProbe.DeviceFailure) { 'RETRY-{0}' -f @($irProbe.RelatedCalls | Where-Object { $_ -eq 'devices' }).Count } else { 'SERIAL-01' }
+			return [pscustomobject]@{ Rows = @([pscustomobject]@{ Name = 'HOST-01'; Serial = $serial }); Warnings = $(if ($irProbe.DeviceFailure) { @('incomplete') } else { @() }) }
+		}
 		function Get-IntunerLicenseReference {
 			if ($irProbe.ReferenceFailure) { throw 'Reference offline' }
 			return @(
@@ -91,22 +108,38 @@ try {
 				skuId = 'ambiguous'; skuPartNumber = 'AMBIG'; servicePlans = @([pscustomobject]@{ servicePlanId = 'shared-plan'; servicePlanName = 'SHARED'; provisioningStatus = 'Success' })
 			})
 		}
-		$irProbe.Answers.Enqueue('D'); $irProbe.Answers.Enqueue('L'); $irProbe.Answers.Enqueue('ESC')
+		$script:irGraphCacheIdentity = 'test-identity'
+		$irProbe.Answers.Enqueue('D'); $irProbe.Answers.Enqueue('L'); $irProbe.Answers.Enqueue('D'); $irProbe.Answers.Enqueue('ESC')
 		$irUserResult = Invoke-UserLookup -Identity 'person'
 		if ($irUserResult -ne 'ESC') { throw ('User related-data view must return on ESC. Result=[{0}], calls=[{1}], prompts=[{2}], output=[{3}]' -f $irUserResult, ($irProbe.RelatedCalls -join ','), ($irProbe.Prompts -join '|'), ($irProbe.Lines -join '|')) }
-		if (($irProbe.RelatedCalls -join ',') -ne 'devices,licenses' -or $irProbe.LicenseUri -notmatch '/users/user-id/licenseDetails' -or $irProbe.Scopes.Count -ne 3 -or @($irProbe.Scopes | Where-Object { $_ -ne 'User.Read.All' }).Count -gt 0) { throw ('User device and license data must each load on demand behind the user Graph scope check. calls=[{0}], uri=[{1}], scopes=[{2}]' -f ($irProbe.RelatedCalls -join ','), $irProbe.LicenseUri, ($irProbe.Scopes -join ';')) }
+		if (($irProbe.RelatedCalls -join ',') -ne 'devices,licenses' -or $irProbe.LicenseUri -notmatch '/users/user-id/licenseDetails' -or $irProbe.Scopes.Count -ne 4 -or @($irProbe.Scopes | Where-Object { $_ -ne 'User.Read.All' }).Count -gt 0) { throw ('User device and license data must each load on demand behind the user Graph scope check. calls=[{0}], uri=[{1}], scopes=[{2}]' -f ($irProbe.RelatedCalls -join ','), $irProbe.LicenseUri, ($irProbe.Scopes -join ';')) }
 		if (-not @($irProbe.Tables | Where-Object { 'Serial' -in $_.Property -and $_.Rows[0].Serial -eq 'SERIAL-01' }).Count -or
 			-not @($irProbe.Tables | Where-Object { 'Service plan' -in $_.Property -and $_.Rows[0].License -eq 'Microsoft 365' -and $_.Rows[0].'Service plan' -eq 'Exchange Online' -and $_.Rows[0].Status -eq 'Success' -and $_.Rows[1].'Service plan' -eq 'Unknown service (plan: EXCHANGE_CODE)' -and $_.Rows[1].Status -eq 'Disabled' -and $_.Rows[2].License -eq 'Microsoft 365' -and $_.Rows[2].'Service plan' -eq 'None reported' -and $_.Rows[3].License -eq 'Unknown product (SKU: AMBIG)' -and $_.Rows[3].'Service plan' -eq 'Unknown service (plan: SHARED)' }).Count -or
 			$irProbe.Prompts[-1] -ne 'Press ENTER for another user, or ESC to return: ') { throw 'User related-data actions must show serial-numbered devices and license service plans.' }
+		if (($irProbe.TabSnapshots -join ';') -ne 'Default View|Default View;Default View,Devices|Devices;Default View,Devices,Licenses|Licenses;Default View,Devices,Licenses|Devices' -or
+			@($irProbe.ScreenTables.TabTitle | Group-Object | Where-Object Count -ne 1).Count -or
+			@($irProbe.ScreenTables | Where-Object { $_.TabTitle -eq 'Default View' -and @($_.Rows | Where-Object { $_.Property -eq 'Name' -and $_.Value -eq 'Person' }).Count -eq 1 }).Count -ne 1) {
+			throw 'The default profile and each action tab must persist without duplication, and repeated actions must select their tab.'
+		}
 		if (($irProbe.Lines -join ' ') -notmatch 'not uniquely available') { throw 'Unmapped service names must be explicitly identified.' }
+		$irProbe.TabSnapshots.Clear(); $irProbe.RelatedCalls.Clear()
+		foreach ($answer in @('L', 'D', 'L', 'ESC')) { $irProbe.Answers.Enqueue($answer) }
+		[void](Invoke-UserLookup -Identity 'person')
+		if (($irProbe.TabSnapshots -join ';') -ne 'Default View|Default View;Default View,Licenses|Licenses;Default View,Licenses,Devices|Devices;Default View,Licenses,Devices|Licenses') {
+			throw 'Action tabs must retain their insertion order and be reused when actions are repeated.'
+		}
 		$script:irGraphCacheIdentity = 'test-identity'; $irProbe.RelatedCalls.Clear()
 		foreach ($answer in @('D', 'L', 'D', 'L', 'ESC')) { $irProbe.Answers.Enqueue($answer) }
 		[void](Invoke-UserLookup -Identity 'person')
 		if (($irProbe.RelatedCalls -join ',') -ne 'devices,licenses') { throw 'Complete user details must be reused within the identity-bound view.' }
 		$irProbe.DeviceFailure = $true; $irProbe.RelatedCalls.Clear()
-		foreach ($answer in @('D', 'D', 'ESC')) { $irProbe.Answers.Enqueue($answer) }
+		foreach ($answer in @('D', 'L', 'D', 'ESC')) { $irProbe.Answers.Enqueue($answer) }
 		[void](Invoke-UserLookup -Identity 'person')
-		if (($irProbe.RelatedCalls -join ',') -ne 'devices,devices') { throw 'Incomplete user device details must not be cached.' }
+		if (($irProbe.RelatedCalls -join ',') -ne 'devices,licenses,devices' -or
+			($irProbe.ScreenTables.TabTitle -join ',') -ne 'Default View,Devices,Licenses' -or
+			@($irProbe.ScreenTables | Where-Object { $_.TabTitle -eq 'Devices' -and $_.Rows[0].Serial -eq 'RETRY-2' }).Count -ne 1) {
+			throw 'Retrying incomplete device details must update its existing tab and retain the other action tab.'
+		}
 		$irProbe.DeviceFailure = $false
 		$script:irUiActive = $true; $script:irUiActions = [collections.generic.list[object]]::new()
 		$irProbe.ActionSnapshots = [collections.generic.list[string]]::new()
@@ -126,7 +159,10 @@ try {
 		$irProbe.RelatedCalls.Clear(); $irProbe.Lines.Clear()
 		$irProbe.Answers.Enqueue('D'); $irProbe.Answers.Enqueue('L'); $irProbe.Answers.Enqueue('ESC')
 		[void](Invoke-UserLookup -Identity 'person')
-		if (($irProbe.RelatedCalls -join ',') -ne 'devices' -or ($irProbe.Lines -join ' ') -notmatch 'require a verifiable delegated session') { throw 'App-only license lookup must explain its limitation without a license request or blocking devices.' }
+		if (($irProbe.RelatedCalls -join ',') -ne 'devices' -or
+			-not @($irProbe.Tables | Where-Object { $_.TabTitle -eq 'Licenses' -and $_.Rows[0].Result -match 'require a verifiable delegated session' }).Count) {
+			throw 'App-only license lookup must explain its limitation without a license request or blocking devices.'
+		}
 	}
 }
 catch { $failures.Add(('Lookup tables and simplified menus core regression: {0}' -f $_.Exception.Message)) }
@@ -464,6 +500,7 @@ try {
 		function Set-IntunerTenantHeader { }
 		function Show-IntunerHeader { param($View) }
 		function Write-IntunerMenuOption { param($Key, $Text, $Alert) if ($Key -eq 'S') { $irState.Alerts.Add([string]$Alert) } }
+		function Write-IntunerMenuSpacer { }
 		function Write-Host { param($Object, $ForegroundColor) $irState.Messages.Add([string]$Object) }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey, $IdleTimeoutSeconds) $irState.Timeouts.Add($IdleTimeoutSeconds); return $irState.Answers.Dequeue() }
 		function Test-GraphAccess { param($RequiredScopes, [switch]$NoWaitOnMissingScopes) return $irState.Mode -ne 'NoScope' }
@@ -500,6 +537,7 @@ try {
 		function Set-IntunerTenantHeader { }
 		function Show-IntunerHeader { param($View) }
 		function Write-IntunerMenuOption { param($Key, $Text, $Alert) $irState.Options.Add(('{0}:{1}' -f $Key, $Text)) }
+		function Write-IntunerMenuSpacer { }
 		function Write-Host { param($Object, $ForegroundColor) $irState.Messages.Add([string]$Object) }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey, $IdleTimeoutSeconds) return $irState.Answers.Dequeue() }
 		function Start-Process { param($FilePath, $ErrorAction) $irState.Urls.Add($FilePath); if ($irState.Fail) { throw 'Browser launch failed' } }

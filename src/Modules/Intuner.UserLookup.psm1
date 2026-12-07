@@ -114,9 +114,9 @@ function Invoke-UserLookup {
 	.SYNOPSIS
 	    Looks up a user and loads related devices or licenses on demand.
 	.DESCRIPTION
-	    Searches substrings of names, logins, mail aliases and email addresses with User.Read.All. Requires explicit selection when multiple users match. Shows profile details initially; D loads associated devices and L loads license details, replacing whichever related table was previously shown.
+	    Searches substrings of names, logins, mail aliases, email addresses, department, office, company and job title with User.Read.All. Requires explicit selection when multiple users match. Shows the profile in Default View; D loads associated devices and L loads license details, each in its own persistent tab.
 	.PARAMETER identity
-	    Case-insensitive substring of a name, login alias, UPN or email address.
+	    Case-insensitive substring of a name, login alias, UPN, email address, department, office, company or job title.
 	.EXAMPLE
 	    Invoke-UserLookup -Identity 'fpk'
 	.EXAMPLE
@@ -153,7 +153,6 @@ function Invoke-UserLookup {
 				Write-Host 'Enter a valid user number.' -ForegroundColor Yellow
 			}
 		}
-		Show-IntunerHeader -View ('User Lookup -> {0}' -f $user.userPrincipalName)
 		$renderUserProfile = {
 			$profile = @(
 				@{ Property = 'Name'; Value = $user.displayName }, @{ Property = 'UPN'; Value = $user.userPrincipalName },
@@ -165,24 +164,39 @@ function Invoke-UserLookup {
 				@{ Property = 'Usage location'; Value = $user.usageLocation }, @{ Property = 'Directory synced'; Value = $user.onPremisesSyncEnabled },
 				@{ Property = 'Assigned licenses'; Value = @($user.assignedLicenses | Where-Object { $null -ne $_ }).Count }
 			) | ForEach-Object { [pscustomobject]$_ }
-			Write-IntunerTable -Rows $profile -Property @('Property', 'Value') -HighlightFalseValue
+			Write-IntunerTable -Rows $profile -Property @('Property', 'Value') -HighlightFalseValue -TabTitle 'Default View'
 			Write-Host
 		}
-		& $renderUserProfile
 		$detailCache = @{}
 		$detailCacheIdentity = $script:irGraphCacheIdentity
+		$actionResults = [ordered]@{}
+		$selectedActionTab = 'Default View'
 		while ($true) {
+			Show-IntunerHeader -View ('User Lookup -> {0}' -f $user.userPrincipalName)
 			if ($script:irUiActive) {
 				foreach ($irAction in @(@('D', 'Devices'), @('L', 'Licenses'))) {
 					if (-not @($script:irUiActions | Where-Object { $_.Key -eq $irAction[0] }).Count) { $script:irUiActions.Add([pscustomobject]@{ Key = $irAction[0]; Text = $irAction[1] }) }
 				}
 			}
+			& $renderUserProfile
+			foreach ($resultName in @($actionResults.Keys)) {
+				$result = $actionResults[$resultName]
+				if ($result.Warnings.Count -gt 0) { Write-IntunerBold -Text $result.Caption -ForegroundColor Cyan }
+				$displayRows = @($result.Rows)
+				$displayProperties = @($result.Property)
+				if ($displayRows.Count -eq 0) {
+					$displayRows = @([pscustomobject]@{ Result = $result.EmptyMessage })
+					$displayProperties = @('Result')
+				}
+				Write-IntunerTable -Rows $displayRows -Property $displayProperties -TabTitle $resultName
+				foreach ($warning in $result.Warnings) { Write-Host $warning -ForegroundColor Yellow }
+				if ($result.Warnings.Count -gt 0) { Write-Host }
+			}
+			$script:irUiSelectedTab = $selectedActionTab
 			$action = Read-IntunerInput -Prompt 'Press ENTER for another user, or ESC to return: ' -SingleKey
 			if ($action -in @('', 'ESC')) { return $action }
 			if ($action -notin @('D', 'L')) { continue }
 
-			Show-IntunerHeader -View ('User Lookup -> {0}' -f $user.userPrincipalName)
-			& $renderUserProfile
 			if ($action -eq 'D') {
 				if (-not (Test-GraphAccess -RequiredScopes $script:userLookupScopes)) { continue }
 				try {
@@ -197,18 +211,37 @@ function Invoke-UserLookup {
 					}
 					$deviceSummary = if ($data.Warnings.Count -gt 0) { 'Associated devices: {0} returned (incomplete; see warnings)' -f $data.Rows.Count }
 					else { 'Associated devices: {0}' -f $data.Rows.Count }
-					Write-IntunerBold -Text $deviceSummary -ForegroundColor Cyan
-					if ($data.Rows.Count -gt 0 -or $data.Warnings.Count -eq 0) { Write-IntunerTable -Rows $data.Rows -Property @('Name', 'Serial', 'OS', 'Relationship', 'Management', 'Compliance', 'LastSync') -ColorCompliance -ColorManagement }
-					foreach ($warning in $data.Warnings) { Write-Host $warning -ForegroundColor Yellow }
-					if ($data.Warnings.Count -gt 0) { Write-Host }
+					$actionResults['Devices'] = @{
+						Caption = $deviceSummary
+						Rows = @($data.Rows)
+						Property = @('Name', 'Serial', 'OS', 'Relationship', 'Management', 'Compliance', 'LastSync')
+						EmptyMessage = if ($data.Warnings.Count -gt 0) { 'Device associations are incomplete; see warnings in Diagnostics.' } else { 'No associated devices were found.' }
+						Warnings = @($data.Warnings)
+					}
 				}
-				catch { Write-Host ('Additional device data unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
+				catch {
+					$actionResults['Devices'] = @{
+						Caption = 'Associated devices unavailable'
+						Rows = @()
+						Property = @('Name', 'Serial', 'OS', 'Relationship', 'Management', 'Compliance', 'LastSync')
+						EmptyMessage = 'Device association data is unavailable.'
+						Warnings = @(('Additional device data unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)))
+					}
+				}
+				$selectedActionTab = 'Devices'
 				continue
 			}
 
 			if (-not (Test-GraphAccess -RequiredScopes $script:userLookupScopes)) { continue }
 			if (Test-IntunerApplicationAuth -Context (Get-MgContext)) {
-				Write-Host 'License details require a verifiable delegated session; Microsoft Graph does not support application permissions for this request.' -ForegroundColor Yellow
+				$actionResults['Licenses'] = @{
+					Caption = 'Licenses unavailable'
+					Rows = @()
+					Property = @('License', 'Service plan', 'Status')
+					EmptyMessage = 'License details require a verifiable delegated session.'
+					Warnings = @('Microsoft Graph does not support application permissions for this request.')
+				}
+				$selectedActionTab = 'Licenses'
 				continue
 			}
 			try {
@@ -250,13 +283,27 @@ function Invoke-UserLookup {
 						}
 					}
 				)
-				Write-IntunerBold -Text ('Licenses: {0}' -f $licenseDetails.Count) -ForegroundColor Cyan
-				if ($licenseRows.Count -gt 0) { Write-IntunerTable -Rows $licenseRows -Property @('License', 'Service plan', 'Status') }
-				else { Write-Host 'No licenses are assigned to this user.' -ForegroundColor Yellow }
-				if ($referenceError) { Write-Host ('Microsoft license name reference unavailable: {0}' -f $referenceError) -ForegroundColor Yellow }
-				elseif ($unresolvedNames) { Write-Host 'Some license or service names are not uniquely available in Microsoft''s reference; identifiers are shown for those entries.' -ForegroundColor Yellow }
+				$licenseWarnings = @()
+				if ($referenceError) { $licenseWarnings += 'Microsoft license name reference unavailable: {0}' -f $referenceError }
+				elseif ($unresolvedNames) { $licenseWarnings += 'Some license or service names are not uniquely available in Microsoft''s reference; identifiers are shown for those entries.' }
+				$actionResults['Licenses'] = @{
+					Caption = 'Licenses: {0}' -f $licenseDetails.Count
+					Rows = @($licenseRows)
+					Property = @('License', 'Service plan', 'Status')
+					EmptyMessage = if ($licenseDetails.Count -eq 0) { 'No licenses are assigned to this user.' } else { 'No license detail rows were returned.' }
+					Warnings = $licenseWarnings
+				}
 			}
-			catch { Write-Host ('License details unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
+			catch {
+				$actionResults['Licenses'] = @{
+					Caption = 'License details unavailable'
+					Rows = @()
+					Property = @('License', 'Service plan', 'Status')
+					EmptyMessage = 'License details are unavailable.'
+					Warnings = @(('License details unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)))
+				}
+			}
+			$selectedActionTab = 'Licenses'
 		}
 	}
 	catch { Write-Host ('User lookup failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
@@ -280,7 +327,6 @@ function Show-UserLookupMenu {
 	#>
 	while ($true) {
 		Show-IntunerHeader -View 'User Lookup'
-		Show-IntunerLookupSummary -Collection users
 				$identity = Read-IntunerInput -Prompt 'Enter part of a user name, login, UPN, or email, or !refresh: '
 		if ([string]::IsNullOrWhiteSpace($identity) -or $identity -eq 'ESC') { return }
 				if ($identity -ceq '!refresh') { $script:irLookupInventoryCache.Remove('users'); $script:irLookupSummaryCache.Remove('users'); continue }

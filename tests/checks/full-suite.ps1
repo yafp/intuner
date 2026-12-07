@@ -12,21 +12,24 @@ foreach ($metadata in @{
 $headerText = $functionBodies['Write-IntunerScreen']
 
 $mainMenuText = $functionBodies['Start-Intuner']
-if ($mainMenuText -match "Write-IntunerMenuOption\s+-Key\s+'E'") {
-	$failures.Add('Main Menu must use the E exit hint, not a separate E menu row.')
-}
-if ($headerText -notmatch 'E to exit' -or $mainMenuText -notmatch "Write-IntunerMenuOption\s+-Key\s+'A'") {
-	$failures.Add('Main Menu must offer About and the E-to-exit hint.')
+if ($mainMenuText -notmatch "Write-IntunerMenuOption\s+-Key\s+'E'\s+-Text\s+'Exit Intuner'" -or
+	$headerText -notmatch 'E to exit' -or $mainMenuText -notmatch "Write-IntunerMenuOption\s+-Key\s+'A'") {
+	$failures.Add('Main Menu must offer About and a visible E exit option.')
 }
 $mainMenuMatches = [regex]::Matches($mainMenuText, "Write-IntunerMenuOption\s+-Key\s+'([^']+)'\s+-Text\s+'([^']+)'")
 $mainMenuOptions = @($mainMenuMatches | ForEach-Object { '{0}:{1}' -f $_.Groups[1].Value, $_.Groups[2].Value })
 $expectedMainMenuOptions = @(
 	'1:Global Search', '2:Device Lookup', '3:User Lookup', '4:Reports',
 	'5:Audit & Change History', '6:Hygiene Scanner', 'A:About Intuner',
-	'P:Whats new in Microsoft Intune Prod', 'D:Whats new in Microsoft Intune Development', 'S:Intune Service Health'
+	'P:Whats new in Microsoft Intune Prod', 'D:Whats new in Microsoft Intune Development', 'S:Intune Service Health',
+	'E:Exit Intuner'
 )
 if (($mainMenuOptions -join '|') -ne ($expectedMainMenuOptions -join '|')) {
 	$failures.Add('Main Menu options must match the requested entries and order.')
+}
+if ($mainMenuText -notmatch "(?s)Write-IntunerMenuOption -Key '6'.*?Write-IntunerMenuSpacer.*?Write-IntunerMenuOption -Key 'A'" -or
+	$mainMenuText -notmatch "(?s)Write-IntunerMenuOption -Key 'S'.*?Write-IntunerMenuSpacer.*?Write-IntunerMenuOption -Key 'E'") {
+	$failures.Add('Main Menu must separate the About and Exit groups with blank lines.')
 }
 foreach ($menuFunction in @('Show-IntunerGlobalSearch', 'Show-DeviceLookupMenu', 'Show-UserLookupMenu', 'Show-ReportCategoriesMenu', 'Show-IntunerAuditMenu', 'Show-IntunerHygieneMenu', 'Show-IntuneServiceHealthReport')) {
 	if ($mainMenuText -notmatch [regex]::Escape($menuFunction)) {

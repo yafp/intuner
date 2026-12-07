@@ -234,7 +234,7 @@ if (-not $FullTestSuite) {
 		$failures | ForEach-Object { Write-Output ('FAIL: {0}' -f $_) }
 		exit 1
 	}
-	Write-Output ('INTUNER core checks passed: syntax/help, search matching/highlighting, device selection/staged loading, report controls, metadata, scopes, and latest-five service health ({0} functions).' -f $functions.Count)
+	Write-Output ('INTUNER core checks passed: syntax/help, search matching/highlighting, device selection/staged loading, report controls, metadata, scopes, and complete service health history ({0} functions).' -f $functions.Count)
 	return
 }
 

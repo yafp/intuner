@@ -29,7 +29,7 @@ All interactive views must follow this structure:
 +------------------------------------------------------------------------------+
 |                                      INTUNER | Version / Tenant              |
 | VIEW: Breadcrumbs                                                            |
-| Notices                                                                      |
+|                                                        Notices               |
 | Content tabs (details and structured tables)                  | Actions      |
 |                                                               |              |
 | Prompt and input                                                             |
@@ -89,9 +89,16 @@ Examples:
 - Individual views must not assume a fixed terminal width or height.
 - Content must never overwrite borders, breadcrumbs, Sidebar, navigation information, or other global UI areas.
 - Present structured tables in native tabs and retain all loaded rows and configured columns.
-- Use the Default View tab for text and diagnostics; show a notice when warnings or errors are present.
-- Surround visible editable primary input fields with a magenta border. Do not show an empty input border for single-key or busy views.
+- Pad tab names with one space on each side. Show each tab's outline in white, with the active tab's outline in cyan.
+- Use the Default View tab for primary details and diagnostics; when it contains a structured profile, show warnings and errors in a separate Diagnostics tab. Do not create an empty Diagnostics tab. Show a notice when warnings or errors are present.
+- Give editable input fields a white background and magenta border. Do not show an empty input border for single-key or busy views.
 - Use native scrolling and table selection rather than the old record pagination.
+
+### MAIN MENU
+
+- Separate the Hygiene Scanner from About Intuner with a blank row.
+- Separate Intune Service Health from the `[E] Exit Intuner` option with a blank row.
+- Highlight the entire selected menu row with a white background.
 
 ### SIDEBAR
 
@@ -122,6 +129,7 @@ Example:
 - The Sidebar must not contain information required to understand the primary Content area.
 - Essential information belongs in the Content area.
 - Sidebar shortcuts remain operational regardless of focus.
+- Left-clicking an action's key or label invokes the same action as its shortcut.
 
 ### RESPONSIVE LAYOUT
 
@@ -166,6 +174,8 @@ When terminal dimensions change:
 
 - Use arrows and `PAGE UP` / `PAGE DOWN` to navigate native tables and text.
 - Preserve the selected table row and tab when returning from another view where possible.
+- Open links by left-clicking their text or selecting their cell and pressing `ENTER`; other clicks must not open a link, and right-click must not activate or close a view.
+- Keep the User Lookup profile in Default View and each action in its own stable tab, replacing only that action's previous results.
 - Resizing must not discard loaded rows, the current selection, or editable input.
 
 ### RESPONSIVE TABLES & COLUMNS
@@ -173,6 +183,7 @@ When terminal dimensions change:
 - Search results and reports should use column/table-based layouts where appropriate.
 - Tables must adapt to the available Content width.
 - Keep all configured columns in the native table; horizontal navigation exposes columns outside the viewport.
+- Pad table headers and cell values horizontally so text does not touch the vertical rules.
 - Do not allow table content to overwrite the Sidebar or other UI areas.
 - Use the available Content width efficiently.
 

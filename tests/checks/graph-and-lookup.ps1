@@ -309,12 +309,13 @@ try {
 				if ($Uri -match '/users') { return @{ value = @(@{ id = '2'; displayName = 'Florian Other'; userPrincipalName = 'other@contoso.com' }, @{ id = '3'; displayName = 'Literal'; mailNickname = "o'brien[*]" }, @{ id = '4'; displayName = 'Unrelated'; mail = 'middle@example.com' }) } }
 				return @{ value = @(@{ id = '2'; deviceName = 'CHAR_HOSTNAME-02' }, @{ id = '3'; deviceName = "o'brien[*]" }) }
 			}
-			if ($Uri -match '/users') { return @{ value = @(@{ id = '1'; displayName = 'Florian Test'; userPrincipalName = 'florian@contoso.com'; mail = 'florian@contoso.com'; mailNickname = 'florian' }); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/users?$skiptoken=next' } }
+			if ($Uri -match '/users') { return @{ value = @(@{ id = '1'; displayName = 'Florian Test'; userPrincipalName = 'florian@contoso.com'; mail = 'florian@contoso.com'; mailNickname = 'florian'; department = 'Engineering'; officeLocation = 'Redmond'; companyName = 'Fabrikam'; jobTitle = 'Systems Engineer' }); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/users?$skiptoken=next' } }
 			if ($Uri -notmatch '/deviceManagement/managedDevices') { throw 'Device search must query only Intune-managed devices.' }
 			return @{ value = @(@{ id = '1'; deviceName = 'CHAR_HOSTNAME-01' }); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/deviceManagement/managedDevices?$skiptoken=next' }
 		}
+		$irUserSelect = 'id,displayName,userPrincipalName,mail,mailNickname,department,officeLocation,companyName,jobTitle'
 		foreach ($irCollection in @('users', 'devices')) {
-			$irSelect = if ($irCollection -eq 'users') { 'id,displayName,userPrincipalName,mail,mailNickname' } else { 'id,deviceName' }
+			$irSelect = if ($irCollection -eq 'users') { $irUserSelect } else { 'id,deviceName' }
 			$irTerm = if ($irCollection -eq 'users') { ' LORIAN ' } else { ' HAR_HOSTNAME ' }
 			$irMatches = @(Find-IntunerLookupMatches -Collection $irCollection -SearchTerm $irTerm -Select $irSelect)
 			if (($irMatches.id -join ',') -ne '1,2') { throw 'Substring, case, pagination or duplicate suppression failed.' }
@@ -330,7 +331,13 @@ try {
 			if ($irTest.Uris.Count -ne $irRequestCountAfterFirstSearch) { throw 'Repeated substring searches must reuse the short-lived inventory snapshot.' }
 			if (@(Find-IntunerLookupMatches -Collection $irCollection -SearchTerm 'nomatch' -Select $irSelect).Count -ne 0) { throw 'No-match search failed.' }
 		}
-		if (@(Find-IntunerLookupMatches -Collection users -SearchTerm 'DDLE@' -Select 'id,displayName,userPrincipalName,mail,mailNickname').Count -ne 1) { throw 'Email substring search failed.' }
+		if (@(Find-IntunerLookupMatches -Collection users -SearchTerm 'DDLE@' -Select $irUserSelect).Count -ne 1) { throw 'Email substring search failed.' }
+		foreach ($irSearchField in @(@('Engineering', 'Department'), @('Redmond', 'Office'), @('Fabrikam', 'Company'), @('Systems Engineer', 'Job Title'))) {
+			$irFieldMatches = @(Find-IntunerLookupMatches -Collection users -SearchTerm $irSearchField[0] -Select $irUserSelect)
+			if ($irFieldMatches.Count -ne 1 -or $irFieldMatches[0].id -ne '1') {
+				throw ('User lookup must match the {0} field for "{1}"; matched {2} records.' -f $irSearchField[1], $irSearchField[0], $irFieldMatches.Count)
+			}
+		}
 		$irTest.Uris.Clear()
 		if (@(Find-IntunerLookupMatches -Collection users -SearchTerm '  ' -Select 'id,displayName').Count -ne 0 -or $irTest.Uris.Count -ne 0) { throw 'Blank query fetched inventory.' }
 		$script:irLookupInventoryCache.Remove('users')
@@ -525,26 +532,18 @@ try {
 		foreach ($irCollection in @('users')) {
 			$irTest.Requests.Clear(); $irTest.Rows.Clear(); $irTest.Events.Clear()
 			if ($irCollection -eq 'users') { Show-UserLookupMenu } else { Show-DeviceLookupMenu }
-			if (($irTest.Events -join ',') -ne 'row,row,row,prompt') { throw 'Lookup totals must appear before the search prompt.' }
-			$irExpectedScope = 'User.Read.All'
-			if ($irTest.Scope -ne $irExpectedScope -or $irTest.Requests.Count -ne 3) { throw 'Wrong lookup scope or number of queries.' }
-			if ($irTest.Rows[0].Count -ne 10 -or $irTest.Rows[1].Count -ne 8 -or $irTest.Rows[2].Count -ne 2 -or -not $irTest.Rows[0].Bold) { throw 'Wrong all/enabled/disabled counts or baseline emphasis.' }
-			foreach ($irRow in $irTest.Rows) { if ($irRow.Total -ne 10) { throw 'Wrong percentage denominator.' } }
-			foreach ($irRequest in $irTest.Requests) {
-				if ($irRequest.Headers.ConsistencyLevel -ne 'eventual' -or $irRequest.Method -ne 'GET' -or $irRequest.Uri -notlike "*/$irCollection/`$count*") { throw 'Wrong directory query or consistency header.' }
+			if (($irTest.Events -join ',') -ne 'prompt' -or $irTest.Requests.Count -ne 0 -or $irTest.Rows.Count -ne 0) {
+				throw 'User Lookup must show its search prompt without loading or rendering directory totals.'
 			}
 		}
 		$irTest.Requests.Clear(); $irTest.Rows.Clear(); $irTest.Events.Clear()
 		Show-DeviceLookupMenu
 		if ($irTest.View -ne 'Device Lookup (only Intune-managed devices)') { throw 'Device Lookup must identify the managed-device scope in its heading.' }
-		if (($irTest.Events -join ',') -ne 'row,row,row,row,prompt') { throw 'Managed-device totals and platforms must appear before search.' }
-		if ($irTest.Scope -ne 'DeviceManagementManagedDevices.Read.All' -or $irTest.Requests.Count -ne 2) { throw 'Managed-device summary must use Intune permission and follow pagination.' }
+		if (($irTest.Events -join ',') -ne 'prompt' -or $irTest.Requests.Count -ne 0 -or $irTest.Rows.Count -ne 0) { throw 'Device Lookup must show its search prompt without loading or rendering counts.' }
 		[void](Find-IntunerLookupMatches -Collection devices -SearchTerm '*' -Select $script:irDeviceLookupSelect)
-		if ($irTest.Requests.Count -ne 2) { throw 'The first device search must reuse the inventory loaded for the summary.' }
-		if ($irTest.Rows[0].Label -ne 'All managed devices' -or $irTest.Rows[0].Count -ne 6 -or -not $irTest.Rows[0].Bold) { throw 'Wrong managed-device baseline.' }
-		if ($irTest.Rows[1].Label -ne 'Windows' -or $irTest.Rows[1].Count -ne 3 -or $irTest.Rows[2].Label -ne 'iOS' -or $irTest.Rows[2].Count -ne 2 -or $irTest.Rows[3].Label -ne 'Unknown' -or $irTest.Rows[3].Count -ne 1) { throw 'Wrong managed-device platform breakdown.' }
-		foreach ($irRow in $irTest.Rows) { if ($irRow.Total -ne 6 -or $irRow.Label -match 'Enabled|Disabled') { throw 'Managed-device percentages must use the inventory total, not Entra account status.' } }
-		foreach ($irRequest in $irTest.Requests) { if ($irRequest.Method -ne 'GET' -or $irRequest.Uri -notmatch '/deviceManagement/managedDevices') { throw 'Device summary queried an inventory outside Intune.' } }
+		if ($irTest.Requests.Count -ne 2 -or @($irTest.Requests | Where-Object { $_.Uri -match '/\$count' }).Count -ne 0) {
+			throw 'Device Lookup must defer its managed-device inventory query until the user starts a search.'
+		}
 		foreach ($irMode in @('Empty', 'Failure', 'PageFailure')) {
 			$irTest.Mode = $irMode; $irTest.Rows.Clear(); $irTest.Messages.Clear()
 			$script:irLookupInventoryCache.Remove('devices')

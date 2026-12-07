@@ -17,6 +17,10 @@ namespace Intuner.TerminalGui
         public string Title;
         public DataTable Data;
         public bool ActivateNumber;
+        public bool ActivateMenu;
+        public string[] MenuKeys;
+        public string LinkColumn;
+        public string[] LinkUrls;
     }
 
     public sealed class Shortcut
@@ -32,6 +36,7 @@ namespace Intuner.TerminalGui
         public string Text;
         public string[] Segments;
         public string[] Colors;
+        public string[] Backgrounds;
     }
 
     internal sealed class StyledWindow : Window
@@ -43,21 +48,45 @@ namespace Intuner.TerminalGui
             if (width <= 4) return;
             var title = Title;
             if (title == null || title.Length == 0) return;
-            if (title.Sum(r => Math.Max(System.Rune.ColumnWidth(r), 1)) >= width)
-                title = TextFormatter.Format(title, width - 2, false, false)[0];
+            var titleText = title.ToString();
+            if (titleText.Sum(r => Math.Max(System.Rune.ColumnWidth(r), 1)) >= width)
+                titleText = TextFormatter.Format(titleText, width - 2, false, false)[0].ToString();
             Move(1, 0);
             Driver.SetAttribute(Driver.MakeAttribute(Color.Gray, Color.Black));
             for (int column = 1; column < Bounds.Width - 1; column++)
                 Driver.AddRune(Driver.HLine);
-            int titleWidth = title.Sum(r => Math.Max(System.Rune.ColumnWidth(r), 1));
+            int titleWidth = titleText.Sum(r => Math.Max(System.Rune.ColumnWidth(r), 1));
             Move(Bounds.Width - 2 - titleWidth, 0);
+            int appName = titleText.IndexOf("INTUNER", StringComparison.Ordinal);
+            int version = titleText.IndexOf("Version: ", StringComparison.Ordinal);
+            int tenant = titleText.IndexOf("Tenant: ", StringComparison.Ordinal);
             int index = 0;
-            foreach (var rune in title)
+            foreach (var rune in titleText)
             {
-                var color = index < 6 ? Color.BrightCyan : index == 6 ? Color.BrightMagenta : Color.White;
+                var color = Color.White;
+                if (appName >= 0 && index >= appName && index < appName + 6) color = Color.BrightCyan;
+                else if (appName >= 0 && index == appName + 6) color = Color.BrightMagenta;
+                else if ((version >= 0 && index >= version + 9 && (tenant < 0 || index < tenant - 3)) ||
+                    (tenant >= 0 && index >= tenant + 8 && index < titleText.Length - 3))
+                    color = Color.BrightCyan;
                 Driver.SetAttribute(Driver.MakeAttribute(color, Color.Black));
                 Driver.AddRune(rune);
-                index++;
+                index += rune.ToString().Length;
+            }
+        }
+
+        internal static Color BackgroundColor(string color)
+        {
+            switch (color)
+            {
+                case "Green": return Color.BrightGreen;
+                case "Red": return Color.BrightRed;
+                case "Yellow": return Color.BrightYellow;
+                case "Blue": return Color.BrightBlue;
+                case "Cyan": return Color.BrightCyan;
+                case "Magenta": return Color.BrightMagenta;
+                case "Gray": return Color.Gray;
+                default: return Color.Black;
             }
         }
     }
@@ -66,10 +95,12 @@ namespace Intuner.TerminalGui
     {
         private readonly HashSet<string> headings;
         private readonly Dictionary<string, List<Color>> colors = new Dictionary<string, List<Color>>();
+        private readonly Dictionary<string, List<Color>> backgrounds = new Dictionary<string, List<Color>>();
         private List<System.Rune> lastLine;
         private int lastIndex = -1;
         private bool isHeading;
         private List<Color> lineColors;
+        private List<Color> lineBackgrounds;
 
         public DetailsView(string[] headings, StyledLine[] styledLines)
         {
@@ -77,12 +108,24 @@ namespace Intuner.TerminalGui
             foreach (var styled in styledLines ?? new StyledLine[0])
             {
                 var values = new List<Color>();
+                var backgroundValues = new List<Color>();
                 for (int i = 0; i < styled.Segments.Length; i++)
                 {
                     var color = TextColor(styled.Colors[i]);
-                    foreach (var rune in NStack.ustring.Make(styled.Segments[i])) values.Add(color);
+                    var background = styled.Backgrounds != null && i < styled.Backgrounds.Length
+                        ? StyledWindow.BackgroundColor(styled.Backgrounds[i])
+                        : Color.Black;
+                    foreach (var rune in NStack.ustring.Make(styled.Segments[i]))
+                    {
+                        values.Add(color);
+                        backgroundValues.Add(background);
+                    }
                 }
-                if (!colors.ContainsKey(styled.Text)) colors.Add(styled.Text, values);
+                if (!colors.ContainsKey(styled.Text))
+                {
+                    colors.Add(styled.Text, values);
+                    backgrounds.Add(styled.Text, backgroundValues);
+                }
             }
         }
 
@@ -94,11 +137,13 @@ namespace Intuner.TerminalGui
                 foreach (var rune in line) text.Append(rune.ToString());
                 isHeading = headings.Contains(text.ToString().Trim());
                 colors.TryGetValue(text.ToString(), out lineColors);
+                backgrounds.TryGetValue(text.ToString(), out lineBackgrounds);
                 lastLine = line;
             }
             lastIndex = index;
             var color = lineColors != null && index < lineColors.Count ? lineColors[index] : isHeading ? Color.BrightCyan : Color.White;
-            Driver.SetAttribute(Driver.MakeAttribute(color, Color.Black));
+            var background = lineBackgrounds != null && index < lineBackgrounds.Count ? lineBackgrounds[index] : Color.Black;
+            Driver.SetAttribute(Driver.MakeAttribute(color, background));
         }
 
         private static Color TextColor(string color)
@@ -116,12 +161,142 @@ namespace Intuner.TerminalGui
         }
     }
 
+    internal sealed class ActionLabel : Label
+    {
+        private readonly Action activate;
+
+        public ActionLabel(string text, Action activate) : base(text)
+        {
+            this.activate = activate;
+        }
+
+        public override bool MouseEvent(MouseEvent mouseEvent)
+        {
+            if ((mouseEvent.Flags & MouseFlags.Button1Clicked) != 0)
+            {
+                activate();
+                return true;
+            }
+            return base.MouseEvent(mouseEvent);
+        }
+    }
+
+    internal sealed class StyledTabView : TabView
+    {
+        private static readonly MethodInfo calculateViewport = typeof(TabView).GetMethod(
+            "CalculateViewport", BindingFlags.Instance | BindingFlags.NonPublic, null, new[] { typeof(Rect) }, null);
+
+        public static string NameOf(Tab tab)
+        {
+            var text = tab.Text.ToString();
+            return text.Substring(1, text.Length - 2);
+        }
+
+        public override void Redraw(Rect bounds)
+        {
+            base.Redraw(bounds);
+            if (calculateViewport == null)
+                throw new InvalidOperationException("The pinned Terminal.Gui tab layout API is unavailable.");
+            var viewport = calculateViewport.Invoke(this, new object[] { bounds }) as IEnumerable;
+            if (viewport == null)
+                throw new InvalidOperationException("Terminal.Gui did not return the tab layout.");
+
+            var visible = viewport.Cast<object>().ToArray();
+            foreach (var item in visible.OrderBy(value => (bool)value.GetType().GetProperty("IsSelected").GetValue(value, null)))
+            {
+                var type = item.GetType();
+                var x = (int)type.GetProperty("X").GetValue(item, null);
+                var width = (int)type.GetProperty("Width").GetValue(item, null);
+                var selected = (bool)type.GetProperty("IsSelected").GetValue(item, null);
+                var text = (string)type.GetProperty("TextToRender").GetValue(item, null);
+                if (width < 1 || x < 1 || x + width >= bounds.Width) continue;
+
+                Driver.SetAttribute(Driver.MakeAttribute(selected ? Color.BrightCyan : Color.White, Color.Black));
+                Move(x - 1, 0);
+                Driver.AddRune(Driver.ULCorner);
+                for (int i = 0; i < width; i++) Driver.AddRune(Driver.HLine);
+                Driver.AddRune(Driver.URCorner);
+                Move(x - 1, 1);
+                Driver.AddRune(Driver.VLine);
+                Move(x + width, 1);
+                Driver.AddRune(Driver.VLine);
+                if (selected)
+                {
+                    Move(x - 1, 2);
+                    Driver.AddRune(x == 1 ? Driver.VLine : Driver.LRCorner);
+                    Move(x + width, 2);
+                    Driver.AddRune(x + width == bounds.Width - 1 ? Driver.VLine : Driver.LLCorner);
+                }
+
+                Driver.SetAttribute(Driver.MakeAttribute(Color.BrightCyan, Color.Black));
+                Move(x, 1);
+                Driver.AddStr(text);
+                if (!text.EndsWith(" ", StringComparison.Ordinal))
+                {
+                    Move(x + width - 1, 1);
+                    Driver.AddRune(' ');
+                }
+            }
+            for (int i = 1; i < visible.Length; i++)
+            {
+                var previous = visible[i - 1];
+                var current = visible[i];
+                var previousType = previous.GetType();
+                var currentType = current.GetType();
+                int x = (int)currentType.GetProperty("X").GetValue(current, null) - 1;
+                bool selected = (bool)previousType.GetProperty("IsSelected").GetValue(previous, null) ||
+                    (bool)currentType.GetProperty("IsSelected").GetValue(current, null);
+                if (x < 0 || x >= bounds.Width) continue;
+                Driver.SetAttribute(Driver.MakeAttribute(selected ? Color.BrightCyan : Color.White, Color.Black));
+                Move(x, 0);
+                Driver.AddRune(Driver.TopTee);
+            }
+        }
+    }
+
     internal sealed class StyledTableView : TableView
     {
         private static readonly MethodInfo calculateViewport = typeof(TableView).GetMethod(
             "CalculateViewport", BindingFlags.Instance | BindingFlags.NonPublic, null, new[] { typeof(Rect), typeof(int) }, null);
 
         public StyledTableView(DataTable data) : base(data) { }
+
+        public Action<int, int> CellClick;
+        public bool IsMouseActivation { get; private set; }
+
+        public override bool MouseEvent(MouseEvent mouseEvent)
+        {
+            var rightMouse = MouseFlags.Button3Pressed | MouseFlags.Button3Released |
+                MouseFlags.Button3Clicked | MouseFlags.Button3DoubleClicked | MouseFlags.Button3TripleClicked;
+            if ((mouseEvent.Flags & rightMouse) != 0)
+            {
+                mouseEvent.Handled = true;
+                return true;
+            }
+
+            var leftClick = MouseFlags.Button1Clicked | MouseFlags.Button1DoubleClicked | MouseFlags.Button1TripleClicked;
+            if ((mouseEvent.Flags & leftClick) == 0) return base.MouseEvent(mouseEvent);
+
+            IsMouseActivation = true;
+            try
+            {
+                var hit = mouseEvent.X >= 0 && mouseEvent.X < Bounds.Width &&
+                    mouseEvent.Y >= 0 && mouseEvent.Y < Bounds.Height
+                    ? ScreenToCell(mouseEvent.X, mouseEvent.Y) : null;
+                var handled = base.MouseEvent(mouseEvent);
+                if (hit != null && CellClick != null)
+                {
+                    var origin = CellToScreen(hit.Value.X, hit.Value.Y);
+                    var text = Convert.ToString(Table.Rows[hit.Value.Y][hit.Value.X]) ?? "";
+                    int textWidth = text.Sum(r => Math.Max(System.Rune.ColumnWidth(r), 0));
+                    if (origin != null && mouseEvent.X > origin.Value.X &&
+                        mouseEvent.X <= origin.Value.X + textWidth)
+                        CellClick(hit.Value.Y, hit.Value.X);
+                }
+                return handled;
+            }
+            finally { IsMouseActivation = false; }
+        }
 
         public override void Redraw(Rect bounds)
         {
@@ -144,7 +319,7 @@ namespace Intuner.TerminalGui
                 if (column == null || width < 1 || x < 0 || x >= bounds.Width) continue;
 
                 if (Style.ShowVerticalHeaderLines && x > 0) separators.Add(x - 1);
-                var name = column.ColumnName;
+                var name = " " + column.ColumnName + " ";
                 if (name.Length > width) name = name.Substring(0, width);
                 Move(x, headerRow);
                 Driver.SetAttribute(Driver.MakeAttribute(Color.BrightCyan, Color.Black));
@@ -187,9 +362,11 @@ namespace Intuner.TerminalGui
     {
         public string Header;
         public string View;
+        public string SelectedTab;
         public string Text;
         public string[] Headings;
         public StyledLine[] StyledLines;
+        public bool TextAboveTables;
         public string Notice;
         public string Prompt;
         public string Timing;
@@ -202,7 +379,6 @@ namespace Intuner.TerminalGui
     // The UI thread never runs PowerShell. Graph work remains on its original runspace.
     public sealed class Session : IDisposable
     {
-        public static string SourceHash;
         private readonly ManualResetEvent ready = new ManualResetEvent(false);
         private readonly ManualResetEvent stopped = new ManualResetEvent(false);
         private readonly AutoResetEvent answered = new AutoResetEvent(false);
@@ -217,6 +393,7 @@ namespace Intuner.TerminalGui
         private View actions;
         private View body;
         private Label sizeWarning;
+        private Label notice;
         private Screen screen;
         private bool waiting;
         private bool loading;
@@ -390,7 +567,7 @@ namespace Intuner.TerminalGui
         {
             if (screen == null || busyView || tabs == null) return;
             var position = new ViewPosition();
-            position.Tab = tabs.SelectedTab == null ? null : tabs.SelectedTab.Text.ToString();
+            position.Tab = tabs.SelectedTab == null ? null : StyledTabView.NameOf(tabs.SelectedTab);
             foreach (var table in tables)
                 position.Tables[table.Id.ToString()] = new[] { table.SelectedRow, table.SelectedColumn };
             positions[screen.View] = position;
@@ -407,24 +584,28 @@ namespace Intuner.TerminalGui
             loading = busy;
             busyView = busy;
             tables.Clear();
-            window.Title = "INTUNER | " + value.Header;
+            window.Title = " | INTUNER | " + value.Header + " | ";
 
             var breadcrumb = new View { X = 0, Y = 0, Width = Dim.Fill(), Height = 1 };
             breadcrumb.Add(
                 new Label("VIEW: ") { X = 0, Y = 0, Width = 6, Height = 1, ColorScheme = ColorsFor(Color.White) },
                 new Label(value.View) { X = 6, Y = 0, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.BrightCyan) });
-            var notice = new Label(value.Notice) { X = 0, Y = 1, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White) };
+            notice = new Label(value.Notice) { X = 0, Y = 1, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White) };
             if (value.Notice != null && value.Notice.Contains("warning/error")) notice.ColorScheme = CellColors("unavailable");
             bool showInput = !value.SingleKey && !busy;
             bool borderInput = showInput;
             int footerHeight = borderInput ? 6 : 4;
             body = new View { X = 0, Y = 2, Width = Dim.Fill(), Height = Dim.Fill(footerHeight), ColorScheme = ColorsFor(Color.White) };
-            tabs = new TabView { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), ColorScheme = GrayColors() };
-            var tabColors = ColorsFor(Color.BrightCyan);
-            tabColors.HotNormal = tabColors.Normal;
-            tabColors.HotFocus = tabColors.Normal;
+            tabs = new StyledTabView { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), ColorScheme = ColorsFor(Color.White) };
+            tabs.ColorScheme.Focus = tabs.ColorScheme.Normal;
+            var tabColors = ColorsFor(Color.White);
+            tabColors.Focus = tabColors.Normal;
+            tabColors.HotNormal = Application.Driver.MakeAttribute(Color.BrightCyan, Color.Black);
+            tabColors.HotFocus = tabColors.HotNormal;
             tabs.Subviews[0].ColorScheme = tabColors;
-            if (!String.IsNullOrWhiteSpace(value.Text))
+            bool textAboveTables = value.TextAboveTables && value.Grids.Length > 0 && !String.IsNullOrWhiteSpace(value.Text);
+            View diagnostics = null;
+            if (!String.IsNullOrWhiteSpace(value.Text) && !textAboveTables)
             {
                 var text = new DetailsView(value.Headings, value.StyledLines) { Text = value.Text, ReadOnly = true, WordWrap = true, Width = Dim.Fill(), Height = Dim.Fill() };
                 text.ColorScheme = ColorsFor(Color.White);
@@ -434,13 +615,14 @@ namespace Intuner.TerminalGui
                 {
                     if (value.SingleKey && args.KeyEvent.Key == Key.Enter) { Complete(""); args.Handled = true; }
                 };
-                tabs.AddTab(new TabView.Tab("Default View", text), true);
+                if (value.Grids.Any(grid => grid.Title == "Default View")) diagnostics = text;
+                else tabs.AddTab(new TabView.Tab(" Default View ", text), true);
             }
             foreach (var grid in value.Grids)
             {
                 var table = new StyledTableView(grid.Data)
                 {
-                    Id = grid.Title, Width = Dim.Fill(), Height = Dim.Fill(1), FullRowSelect = true,
+                    Id = grid.Title, Width = Dim.Fill(), Height = Dim.Fill(1), FullRowSelect = String.IsNullOrEmpty(grid.LinkColumn),
                     MultiSelect = false, ColorScheme = GrayColors()
                 };
                 table.KeyPress += HandleKey;
@@ -451,24 +633,64 @@ namespace Intuner.TerminalGui
                 foreach (DataColumn column in grid.Data.Columns)
                 {
                     var style = table.Style.GetOrCreateColumnStyle(column);
-                    style.MaxWidth = 55;
+                    style.MaxWidth = column.ColumnName == "Title" || column.ColumnName == "URL"
+                        ? Math.Max(55, grid.Data.Rows.Cast<DataRow>().Select(row => (Convert.ToString(row[column]) ?? "").Length + 2).DefaultIfEmpty(55).Max())
+                        : 55;
+                    style.MinWidth = Math.Max(6, column.ColumnName.Length + 2);
                     style.MinAcceptableWidth = 6;
+                    style.RepresentationGetter = cell => " " + (Convert.ToString(cell) ?? "") + " ";
                     style.ColorGetter = cell =>
                     {
                         var cellValue = Convert.ToString(cell.CellValue);
                         var healthStatus = column.ColumnName == "Status" &&
                             grid.Title.IndexOf("Intune cases", StringComparison.OrdinalIgnoreCase) >= 0;
-                        var colors = healthStatus ? ServiceHealthColors(cellValue) : CellColors(cellValue);
+                        var colors = column.ColumnName == grid.LinkColumn
+                            ? ColorsFor(Color.BrightCyan)
+                            : grid.ActivateMenu && column.ColumnName == "Key"
+                                ? ColorsFor(Color.BrightMagenta)
+                                : healthStatus ? ServiceHealthColors(cellValue) : CellColors(cellValue);
                         colors.HotNormal = table.ColorScheme.HotNormal;
                         colors.HotFocus = table.ColorScheme.HotFocus;
                         return colors;
                     };
                 }
+                if (grid.ActivateMenu)
+                {
+                    var selected = Application.Driver.MakeAttribute(Color.Black, Color.White);
+                    table.ColorScheme.Focus = selected;
+                    table.ColorScheme.HotNormal = selected;
+                    table.ColorScheme.HotFocus = selected;
+                }
+                table.CellClick = (row, column) =>
+                {
+                    if (row < 0 || row >= grid.Data.Rows.Count || grid.LinkColumn == null ||
+                        column != grid.Data.Columns.IndexOf(grid.LinkColumn)) return;
+                    if (grid.LinkUrls != null && row < grid.LinkUrls.Length)
+                        OpenLink(grid.LinkUrls[row]);
+                    else
+                        notice.Text = "Link unavailable: no target was provided.";
+                };
                 table.CellActivated += args =>
                 {
-                    if (grid.ActivateNumber && table.SelectedRow >= 0 && table.SelectedRow < grid.Data.Rows.Count)
+                    if (args.Row >= 0 && args.Row < grid.Data.Rows.Count &&
+                        grid.LinkColumn != null && args.Col == grid.Data.Columns.IndexOf(grid.LinkColumn))
+                    {
+                        if (!table.IsMouseActivation)
+                        {
+                            if (grid.LinkUrls != null && args.Row < grid.LinkUrls.Length)
+                                OpenLink(grid.LinkUrls[args.Row]);
+                            else
+                                notice.Text = "Link unavailable: no target was provided.";
+                        }
+                    }
+                    else if (grid.ActivateMenu && args.Row >= 0 && args.Row < grid.Data.Rows.Count &&
+                        grid.MenuKeys != null && args.Row < grid.MenuKeys.Length &&
+                        !String.IsNullOrWhiteSpace(grid.MenuKeys[args.Row]))
+                        Complete(grid.MenuKeys[args.Row]);
+                    else if (grid.ActivateNumber && table.SelectedRow >= 0 && table.SelectedRow < grid.Data.Rows.Count)
                         Complete(Convert.ToString(grid.Data.Rows[table.SelectedRow]["Number"]));
-                    else if (value.SingleKey) Complete("");
+                    else if (!grid.ActivateMenu && !grid.ActivateNumber && value.SingleKey && !table.IsMouseActivation)
+                        Complete("");
                 };
                 int[] position;
                 if (saved != null && saved.Tables.TryGetValue(grid.Title, out position) && grid.Data.Rows.Count > 0)
@@ -477,12 +699,31 @@ namespace Intuner.TerminalGui
                     table.SelectedColumn = Math.Min(position[1], grid.Data.Columns.Count - 1);
                 }
                 tables.Add(table);
-                var tableView = new View { Width = Dim.Fill(), Height = Dim.Fill() };
-                tableView.Add(table, new GridBottomLine { Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 });
-                tabs.AddTab(new TabView.Tab(grid.Title, tableView), tables.Count == 1 || grid.ActivateNumber);
+                View tableView;
+                if (textAboveTables && tables.Count == 1)
+                {
+                    int textHeight = value.Text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None).Length;
+                    var details = new DetailsView(value.Headings, value.StyledLines)
+                    {
+                        Text = value.Text, ReadOnly = true, WordWrap = true, Width = Dim.Fill(), Height = textHeight,
+                        ColorScheme = ColorsFor(Color.White)
+                    };
+                    table.Y = textHeight;
+                    tableView = new View { Width = Dim.Fill(), Height = Dim.Fill() };
+                    tableView.Add(details, table, new GridBottomLine { Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 });
+                }
+                else
+                {
+                    tableView = new View { Width = Dim.Fill(), Height = Dim.Fill() };
+                    tableView.Add(table, new GridBottomLine { Y = Pos.AnchorEnd(1), Width = Dim.Fill(), Height = 1 });
+                }
+                tabs.AddTab(new TabView.Tab(" " + grid.Title + " ", tableView), tables.Count == 1 || grid.ActivateNumber);
             }
+            if (diagnostics != null) tabs.AddTab(new TabView.Tab(" Diagnostics ", diagnostics), false);
             if (saved != null && saved.Tab != null)
-                foreach (var tab in tabs.Tabs) if (tab.Text.ToString() == saved.Tab) tabs.SelectedTab = tab;
+                foreach (var tab in tabs.Tabs) if (StyledTabView.NameOf(tab) == saved.Tab) tabs.SelectedTab = tab;
+            if (!String.IsNullOrWhiteSpace(value.SelectedTab))
+                foreach (var tab in tabs.Tabs) if (StyledTabView.NameOf(tab) == value.SelectedTab) { tabs.SelectedTab = tab; break; }
             body.Add(tabs);
 
             actions = new FrameView("Actions") { X = Pos.AnchorEnd(25), Y = 2, Width = 25, Height = Dim.Fill(footerHeight) };
@@ -513,11 +754,15 @@ namespace Intuner.TerminalGui
             window.Add(breadcrumb, notice, body, actions, prompt, inputContainer, activity, footer, sizeWarning);
             lastWidth = -1;
             Resize();
+            window.LayoutSubviews();
+            tabs.TabScrollOffset = 0;
+            tabs.EnsureSelectedTabIsVisible();
             body.Enabled = !busy;
             actions.Enabled = !busy;
             if (!busy)
             {
                 if (input.Visible) input.SetFocus();
+                else if (textAboveTables && tables.Count > 0) tables[0].SetFocus();
                 else tabs.SetFocus();
             }
             timer.Stop();
@@ -567,7 +812,12 @@ namespace Intuner.TerminalGui
                 if (showReturn && row == 1) row++;
                 else if (row > 0 && previousGroup != null && shortcut.Group != previousGroup) row++;
                 var key = "[" + shortcut.Key + "]";
-                view.Add(new Label(key) { X = 0, Y = row, Width = 5, Height = 1, ColorScheme = ColorsFor(Color.BrightMagenta) });
+                Action activate = () =>
+                {
+                    if (screen.SingleKey || shortcut.Key == "ESC")
+                        Complete(shortcut.Action ?? shortcut.Key);
+                };
+                view.Add(new ActionLabel(key, activate) { X = 0, Y = row, Width = 5, Height = 1, ColorScheme = ColorsFor(Color.BrightMagenta) });
                 string remaining = shortcut.Text;
                 do
                 {
@@ -577,7 +827,7 @@ namespace Intuner.TerminalGui
                         int space = remaining.LastIndexOf(' ', length - 1, length);
                         if (space > 0) length = space;
                     }
-                    view.Add(new Label(remaining.Substring(0, length)) { X = 6, Y = row++, Width = 17, Height = 1 });
+                    view.Add(new ActionLabel(remaining.Substring(0, length), activate) { X = 6, Y = row++, Width = 17, Height = 1 });
                     remaining = remaining.Substring(length).TrimStart();
                 } while (remaining.Length > 0);
                 previousGroup = shortcut.Group;
@@ -615,6 +865,26 @@ namespace Intuner.TerminalGui
                 HotFocus = Application.Driver.MakeAttribute(Color.BrightMagenta, Color.White),
                 Disabled = Application.Driver.MakeAttribute(Color.Gray, Color.White)
             };
+        }
+
+        private void OpenLink(string value)
+        {
+            Uri uri;
+            if (!Uri.TryCreate(value, UriKind.Absolute, out uri) ||
+                uri.Scheme != Uri.UriSchemeHttps || uri.Port != 443 ||
+                (uri.Host != "learn.microsoft.com" && uri.Host != "admin.microsoft.com"))
+            {
+                notice.Text = "Link unavailable: only approved Microsoft links can be opened.";
+                return;
+            }
+            try
+            {
+                Process.Start(new ProcessStartInfo { FileName = uri.AbsoluteUri, UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                notice.Text = "Could not open the link: " + ex.Message;
+            }
         }
 
         private static ColorScheme CellColors(string value)

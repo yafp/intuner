@@ -57,6 +57,7 @@ try {
 		function Connect-IntunerGraph { return $true }
 		function Set-IntunerTenantHeader { }
 		function Write-IntunerMenuOption { param($Key, $Text, $Alert) $menu.Add("$Key|$Text") }
+		function Write-IntunerMenuSpacer { $menu.Add('Spacer') }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey, $IdleTimeoutSeconds) return $answers.Dequeue() }
 		function Show-DeviceLookupMenu { $events.Add('Native lookup opened') }
 		function Show-UserLookupMenu { $events.Add('User lookup opened') }
@@ -70,8 +71,10 @@ try {
 		function Exit-Intuner { }
 		Start-Intuner
 		if ($menu[1] -ne '2|Device Lookup' -or $menu[2] -ne '3|User Lookup' -or @($menu | Where-Object { $_ -like 'T|*' }).Count -ne 0 -or
+			$menu[-7] -ne 'Spacer' -or $menu[-6] -ne 'A|About Intuner' -or $menu[-3] -ne 'S|Intune Service Health' -or
+			$menu[-2] -ne 'Spacer' -or $menu[-1] -ne 'E|Exit Intuner' -or
 			$script:irTerminalGuiActive -or $null -ne $script:irTerminalGuiSession -or $events[-1] -ne 'Disposed') {
-			throw 'The main menu must show only the standard lookup entry and release its native session on exit.'
+			throw 'The main menu must show the requested groups and exit row, then release its native session.'
 		}
 		if (@($events | Where-Object { $_ -eq 'Native lookup opened' }).Count -ne 1 -or 'Invalid menu selection.' -notin $events) { throw 'Only the standard device lookup shortcut must open the shared native workflow.' }
 		foreach ($event in @('User lookup opened', 'Reports opened', 'Audit opened', 'Hygiene opened', 'About opened', 'Search opened', 'Health opened')) {
@@ -124,16 +127,38 @@ if ($TerminalGuiSmokeTest) {
 		$irNativeModule = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
 		& $irNativeModule {
 			Initialize-IntunerTerminalGui
-			$bridgeHash = [Intuner.TerminalGui.Session]::SourceHash
+			$originalBridge = $script:irTerminalGuiSessionType
+			$originalSourcePath = $script:irTerminalGuiSourcePath
+			$tempBridgeRoot = Join-Path ([IO.Path]::GetTempPath()) ('intuner-bridge-test-' + [guid]::NewGuid().ToString('N'))
 			try {
-				[Intuner.TerminalGui.Session]::SourceHash = 'outdated'
-				$restartRequired = $false
-				try { Initialize-IntunerTerminalGui }
-				catch { $restartRequired = $_.Exception.Message -like '*Close this PowerShell process*' }
-				if (-not $restartRequired) { throw 'A stale native bridge must require a fresh PowerShell process.' }
+				[void](New-Item -ItemType Directory -Path (Join-Path $tempBridgeRoot 'TerminalGui') -Force)
+				[void](New-Item -ItemType Directory -Path (Join-Path $tempBridgeRoot 'lib') -Force)
+				Copy-Item -LiteralPath (Join-Path $originalSourcePath 'TerminalGui\IntunerTerminalGui.cs') -Destination (Join-Path $tempBridgeRoot 'TerminalGui')
+				Copy-Item -LiteralPath (Join-Path $originalSourcePath 'TerminalGui.Dependencies.psd1') -Destination $tempBridgeRoot
+				Copy-Item -LiteralPath (Join-Path $originalSourcePath 'lib\TerminalGui') -Destination (Join-Path $tempBridgeRoot 'lib') -Recurse
+				$script:irTerminalGuiSourcePath = $tempBridgeRoot
+				Initialize-IntunerTerminalGui
+				if ($script:irTerminalGuiSessionType -ne $originalBridge) { throw 'Identical bridge source must reuse its loaded version.' }
+				Add-Content -LiteralPath (Join-Path $tempBridgeRoot 'TerminalGui\IntunerTerminalGui.cs') -Value "`n// Reload test"
+				Initialize-IntunerTerminalGui
+				if ($script:irTerminalGuiSessionType -eq $originalBridge) { throw 'A changed bridge must load a distinct version in the same process.' }
+				$updatedBridge = $script:irTerminalGuiSessionType
+				Show-IntunerHeader -View 'Bridge reload test'
+				Write-Host 'Updated bridge'
+				$updatedScreen = Get-IntunerTerminalGuiScreen
+				if ($updatedScreen.GetType().Assembly -ne $updatedBridge.Assembly -or $updatedScreen.Text -ne 'Updated bridge') {
+					throw 'The reloaded bridge must create compatible screen models.'
+				}
+				Initialize-IntunerTerminalGui
+				if ($script:irTerminalGuiSessionType -ne $updatedBridge) { throw 'An unchanged bridge must reuse its loaded version.' }
 			}
-			finally { [Intuner.TerminalGui.Session]::SourceHash = $bridgeHash }
+			finally {
+				$script:irTerminalGuiSourcePath = $originalSourcePath
+				if (Test-Path -LiteralPath $tempBridgeRoot) { Remove-Item -LiteralPath $tempBridgeRoot -Recurse -Force }
+			}
 			Initialize-IntunerTerminalGui
+			if ($script:irTerminalGuiSessionType -ne $originalBridge) { throw 'Returning to an already loaded bridge version must reuse it.' }
+			$script:irTenantDisplayName = 'Example Tenant'
 			Show-IntunerHeader -View 'Device Lookup -> Native test'
 			$rows = @(1..200 | ForEach-Object {
 				$state = if ($_ -eq 1) { 'failed' } elseif ($_ -eq 2) { 'compliant' } elseif ($_ -eq 3) { 'pending' } else { 'compliant' }
@@ -184,21 +209,72 @@ if ($TerminalGuiSmokeTest) {
 				throw 'Prompt actions must be projected with the existing numeric and shared shortcuts.'
 			}
 			Show-IntunerHeader -View 'Intune Service Health'
-			Write-IntunerBold -Text 'Latest Intune cases (including resolved)' -ForegroundColor Cyan
+			$script:irUiNotice = 'Intune status: serviceOperational'
+			Write-Host ' compliant ' -ForegroundColor White -BackgroundColor Green
+			Write-Host ' noncompliant ' -ForegroundColor White -BackgroundColor Red
+			Write-IntunerBold -Text 'Intune cases (including resolved)' -ForegroundColor Cyan
+			$longCaseTitle = 'Active case ' + ('x' * 70)
 			Write-IntunerTable -Rows @(
-				[pscustomobject]@{ ID = 'IT1'; Status = 'investigating'; Updated = '2026-12-01'; Resolved = $false; Title = 'Active case' }
+				[pscustomobject]@{ ID = 'IT1'; Status = 'investigating'; Updated = '2026-12-01'; Resolved = $false; Title = $longCaseTitle }
 				[pscustomobject]@{ ID = 'IT2'; Status = 'serviceRestored'; Updated = '2026-11-30'; Resolved = $true; Title = 'Resolved case' }
 				[pscustomobject]@{ ID = 'IT3'; Status = 'unknownFutureValue'; Updated = '2026-11-29'; Resolved = $false; Title = 'Future status' }
 				[pscustomobject]@{ ID = 'IT4'; Status = 'newStatus'; Updated = '2026-11-28'; Resolved = $false; Title = 'Unrecognized status' }
-			) -Property @('ID', 'Status', 'Updated', 'Resolved', 'Title')
+			) -Property @('ID', 'Status', 'Updated', 'Resolved', 'Title') -LinkColumn 'ID' -LinkUrls @(
+				'https://example.com/IT1'
+				'https://example.com/IT2'
+				'https://example.com/IT3'
+				'https://example.com/IT4'
+			)
 			$healthScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER or ESC to return to Main Menu: ' -SingleKey
 			if ($healthScreen.Grids.Count -ne 1 -or $healthScreen.Grids[0].Data.Rows.Count -ne 4 -or
-				$healthScreen.Grids[0].Data.Rows[0].Title -ne 'Active case') {
+				$healthScreen.Grids[0].Data.Rows[0].Title -ne $longCaseTitle -or
+				$healthScreen.Grids[0].LinkColumn -ne 'ID' -or $healthScreen.Grids[0].LinkUrls.Count -ne 4 -or
+				$healthScreen.Notice -ne 'Intune status: serviceOperational') {
 				throw 'Latest Intune cases must be projected as a native structured table.'
 			}
+			Show-IntunerHeader -View 'About Intuner'
+			Write-Host 'INTUNER metadata'
+			Write-IntunerTable -Rows @(
+				[pscustomobject]@{ Scope = 'User.Read.All'; Status = 'In session'; URL = 'https://example.com/first' }
+				[pscustomobject]@{ Scope = 'Device.Read.All'; Status = 'In session'; URL = 'https://example.com/second' }
+			) -Property @('Scope', 'Status', 'URL') -LinkColumn 'URL' -LinkUrls @('https://example.com/first', 'https://example.com/second')
+			$script:irUiNotice = 'Select a URL cell and press ENTER, or left-click it to open the link.'
+			$aboutScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER or ESC to return: ' -SingleKey
+			if ($aboutScreen.Grids.Count -ne 1 -or $aboutScreen.Grids[0].LinkColumn -ne 'URL' -or
+				$aboutScreen.Grids[0].LinkUrls[0] -ne 'https://example.com/first' -or
+				$aboutScreen.Notice -notmatch 'press ENTER, or left-click') {
+				throw 'About scope references must be projected as clickable Microsoft documentation links.'
+			}
+			$aboutScreen.Grids[0].LinkUrls = @('https://example.com/first')
+			Show-IntunerHeader -View 'User Lookup -> Native tabs'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Property = 'Name'; Value = 'Person' }) -Property @('Property', 'Value') -TabTitle 'Default View'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'HOST-01' }) -Property @('Name') -TabTitle 'Devices'
+			Write-IntunerTable -Rows @([pscustomobject]@{ License = 'Microsoft 365' }) -Property @('License') -TabTitle 'Licenses'
+			$script:irUiSelectedTab = 'Licenses'
+			$userCleanScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER for another user, or ESC to return: ' -SingleKey
+			Write-Host 'Example warning' -ForegroundColor Yellow
+			$script:irUiActions.Add([pscustomobject]@{ Key = 'D'; Text = 'Devices' })
+			$script:irUiActions.Add([pscustomobject]@{ Key = 'L'; Text = 'Licenses' })
+			$script:irUiSelectedTab = 'Licenses'
+			$userActionsScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER for another user, or ESC to return: ' -SingleKey
+			if (($userActionsScreen.Grids.Title -join ',') -ne 'Default View,Devices,Licenses' -or
+				$userActionsScreen.SelectedTab -ne 'Licenses' -or $script:irUiSelectedTab -or
+				$userActionsScreen.Notice -notmatch 'review Diagnostics') {
+				throw 'User actions must keep one stable tab per action and focus the latest action tab.'
+			}
+			$script:irTerminalGuiActive = $true
 			Show-IntunerHeader -View 'Main Menu'
+			Write-IntunerMenuOption -Key '1' -Text 'Global Search'
+			Write-IntunerMenuSpacer
 			Write-IntunerMenuOption -Key '2' -Text 'Device Lookup'
 			$mainMenuScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey
+			$script:irTerminalGuiActive = $false
+			if ($mainMenuScreen.Grids.Count -ne 1 -or -not $mainMenuScreen.Grids[0].ActivateMenu -or
+				($mainMenuScreen.Grids[0].MenuKeys -join ',') -ne '1,,2' -or
+				$mainMenuScreen.Grids[0].Data.Rows.Count -ne 3 -or
+				$mainMenuScreen.Grids[0].Data.Rows[1].Key -ne '') {
+				throw 'Main Menu options must be projected as an interactive native table.'
+			}
 			$references = @([Terminal.Gui.Application].Assembly.Location, [NStack.ustring].Assembly.Location)
 			if ($PSVersionTable.PSVersion.Major -le 5) {
 				$references += @('System.dll', 'System.Core.dll', 'System.Data.dll', 'System.Xml.dll', ([Reflection.Assembly]::Load('netstandard, Version=2.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51')).Location)
@@ -209,7 +285,7 @@ if ($TerminalGuiSmokeTest) {
 			if ($PSVersionTable.PSVersion.Major -gt 5) { $parameters.CompilerOptions = @('/nowarn:1701') }
 			$references = @($references | Where-Object { $_ })
 			Add-Type -TypeDefinition $testCode -ReferencedAssemblies $references @parameters -ErrorAction Stop
-			[Intuner.TerminalGui.Tests.NativeSmoke]::Run([Intuner.TerminalGui.Session], $screen, $actions, $mainMenuScreen, $healthScreen)
+			[Intuner.TerminalGui.Tests.NativeSmoke]::Run($script:irTerminalGuiSessionType, $screen, $actions, $mainMenuScreen, $healthScreen, $userActionsScreen, $userCleanScreen, $aboutScreen)
 			$script:irUiActive = $false
 		}
 		Write-Output 'Terminal.Gui native smoke checks passed: real fake-driver controls, editing, row selection, shortcuts, resize, activity, errors and teardown.'

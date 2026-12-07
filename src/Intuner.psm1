@@ -109,13 +109,14 @@ function Start-Intuner {
 		Write-IntunerMenuOption -Key '4' -Text 'Reports'
 		Write-IntunerMenuOption -Key '5' -Text 'Audit & Change History'
 		Write-IntunerMenuOption -Key '6' -Text 'Hygiene Scanner'
-		Write-Host
+		Write-IntunerMenuSpacer
 		Write-IntunerMenuOption -Key 'A' -Text 'About Intuner'
 		Write-IntunerMenuOption -Key 'P' -Text 'Whats new in Microsoft Intune Prod'
 		Write-IntunerMenuOption -Key 'D' -Text 'Whats new in Microsoft Intune Development'
 		Write-IntunerMenuOption -Key 'S' -Text 'Intune Service Health' -Alert $irHealthAlert
 		if ($irHealthError) { Write-Host $irHealthError -ForegroundColor Yellow }
-		Write-Host
+		Write-IntunerMenuSpacer
+		Write-IntunerMenuOption -Key 'E' -Text 'Exit Intuner'
 		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey -IdleTimeoutSeconds $(if ($irHealthChecked) { 0 } else { 30 })
 
 		switch ($choice) {

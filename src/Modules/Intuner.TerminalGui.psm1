@@ -9,7 +9,7 @@ function Initialize-IntunerTerminalGui {
 	.SYNOPSIS
 		Loads the explicitly restored Terminal.Gui dependencies.
 	.DESCRIPTION
-		Loads the pinned runtime-specific assemblies and compiles the native UI bridge on first use. A changed bridge requires a fresh PowerShell process. Never installs or downloads software.
+		Loads the pinned runtime-specific assemblies and compiles each version of the native UI bridge once per process. Never installs or downloads software.
 	.EXAMPLE
 		Initialize-IntunerTerminalGui
 
@@ -25,12 +25,14 @@ function Initialize-IntunerTerminalGui {
 	#>
 	$bridgePath = Join-Path $script:irTerminalGuiSourcePath 'TerminalGui\IntunerTerminalGui.cs'
 	$sourceHash = (Get-FileHash -LiteralPath $bridgePath -Algorithm SHA256 -ErrorAction Stop).Hash
-	$bridgeType = 'Intuner.TerminalGui.Session' -as [type]
+	$bridgeNamespace = 'Intuner.TerminalGui.H{0}' -f $sourceHash
+	$bridgeType = ('{0}.Session' -f $bridgeNamespace) -as [type]
 	if ($null -ne $bridgeType) {
-		$hashField = $bridgeType.GetField('SourceHash')
-		if ($null -eq $hashField -or $hashField.GetValue($null) -ne $sourceHash) {
-			throw 'The Terminal.Gui bridge changed since it was loaded. Close this PowerShell process and start INTUNER in a new PowerShell window.'
-		}
+		$script:irTerminalGuiSessionType = $bridgeType
+		$script:irTerminalGuiScreenType = $bridgeType.Assembly.GetType("$bridgeNamespace.Screen", $true)
+		$script:irTerminalGuiGridType = $bridgeType.Assembly.GetType("$bridgeNamespace.Grid", $true)
+		$script:irTerminalGuiStyledLineType = $bridgeType.Assembly.GetType("$bridgeNamespace.StyledLine", $true)
+		$script:irTerminalGuiShortcutType = $bridgeType.Assembly.GetType("$bridgeNamespace.Shortcut", $true)
 		return
 	}
 	if ($PSVersionTable.PSVersion.Major -gt 5 -and [Environment]::Version.Major -lt 8) {
@@ -68,8 +70,13 @@ function Initialize-IntunerTerminalGui {
 		throw ('Required Terminal.Gui assemblies are missing: {0}. Run .\tests\Restore-IntunerTerminalGui.ps1 from the project directory, then restart INTUNER.' -f ($missingPaths -join ', '))
 	}
 	$loaded = 'Terminal.Gui.Application' -as [type]
-	if ($null -ne $loaded -and $loaded.Assembly.GetName().Version -ne [version]'1.19.0.0') {
-		throw 'A different Terminal.Gui version is already loaded. Start INTUNER in a fresh PowerShell process.'
+	if ($null -ne $loaded) {
+		$loadedVersion = @($loaded.Assembly.GetCustomAttributes([Reflection.AssemblyInformationalVersionAttribute], $false))
+		$expectedIdentity = [Reflection.AssemblyName]::GetAssemblyName($terminalPath).FullName
+		if ($loaded.Assembly.FullName -ne $expectedIdentity -or $loadedVersion.Count -ne 1 -or
+			$loadedVersion[0].InformationalVersion -notmatch '^1\.19\.0(?:\+|$)') {
+			throw 'A different Terminal.Gui version is already loaded. Start INTUNER in a fresh PowerShell process.'
+		}
 	}
 	if ($PSVersionTable.PSVersion.Major -gt 5) {
 		Add-Type -Path $systemCodeDomPath -ErrorAction Stop
@@ -86,8 +93,16 @@ function Initialize-IntunerTerminalGui {
 	# PowerShell 7.6 runs .NET 10; its runtime unifies Terminal.Gui's .NET 8 framework references.
 	$compilerParameters = @{}
 	if ($PSVersionTable.PSVersion.Major -gt 5) { $compilerParameters.CompilerOptions = @('/nowarn:1701') }
-	Add-Type -Path $bridgePath -ReferencedAssemblies $references @compilerParameters -ErrorAction Stop
-	[Intuner.TerminalGui.Session]::SourceHash = $sourceHash
+	$bridgeSource = [IO.File]::ReadAllText($bridgePath)
+	if ((Get-FileHash -LiteralPath $bridgePath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $sourceHash) {
+		throw 'The Terminal.Gui bridge changed while loading. Start INTUNER again.'
+	}
+	if (-not $bridgeSource.Contains('namespace Intuner.TerminalGui')) {
+		throw 'The Terminal.Gui bridge namespace is missing.'
+	}
+	$bridgeSource = $bridgeSource.Replace('namespace Intuner.TerminalGui', "namespace $bridgeNamespace")
+	Add-Type -TypeDefinition $bridgeSource -ReferencedAssemblies $references @compilerParameters -ErrorAction Stop
+	Initialize-IntunerTerminalGui
 }
 
 function ConvertTo-IntunerTerminalGuiTable {
@@ -128,7 +143,7 @@ function Get-IntunerTerminalGuiScreen {
 	.SYNOPSIS
 		Projects the existing view buffer into native controls.
 	.DESCRIPTION
-		Uses raw structured table blocks rather than parsing rendered console tables. Text notices and diagnostics remain available in the Default View tab, with cyan headings retained.
+		Uses raw structured table blocks rather than parsing rendered console tables. Text notices and diagnostics remain available in a text tab, with cyan headings retained.
 	.PARAMETER prompt
 		Current workflow prompt.
 	.PARAMETER singleKey
@@ -149,24 +164,27 @@ function Get-IntunerTerminalGuiScreen {
 		https://gui-cs.github.io/Terminal.GuiV1Docs/
 	#>
 	param([string]$prompt = '', [switch]$singleKey, [int]$idleTimeoutSeconds = 0)
-	$screen = [Intuner.TerminalGui.Screen]::new()
+	$screen = $script:irTerminalGuiScreenType::new()
 	$screen.Header = 'Version: {0} | Tenant: {1}' -f $script:intunerVersion, $script:irTenantDisplayName
 	$screen.View = $script:irUiView
+	$screen.SelectedTab = $script:irUiSelectedTab
+	$script:irUiSelectedTab = ''
+	$screen.TextAboveTables = $script:irUiView -eq 'About Intuner'
 	$screen.Prompt = if ($prompt -and $script:irUiPromptSegments.Count) { @($script:irUiPromptSegments | ForEach-Object { $_.Text }) -join '' } else { $prompt }
 	$screen.SingleKey = $singleKey.IsPresent
 	$screen.IdleTimeoutSeconds = $idleTimeoutSeconds
 	$screen.Timing = 'Last data operation: {0:N1} ms' -f ($script:irUiLastLoadDurationSeconds * 1000)
 	$text = [System.Collections.Generic.List[string]]::new()
-	$styledLines = [System.Collections.Generic.List[Intuner.TerminalGui.StyledLine]]::new()
+	$styledLines = [System.Collections.Generic.List[object]]::new()
 	$headings = [System.Collections.Generic.List[string]]::new()
-	$grids = [System.Collections.Generic.List[Intuner.TerminalGui.Grid]]::new()
+	$grids = [System.Collections.Generic.List[object]]::new()
 	$counts = [System.Collections.Generic.List[object]]::new()
 	$noticeCount = 0
 	$tableCaption = ''
 	$countCaption = ''
 	$appendCounts = {
 		if ($counts.Count -eq 0) { return }
-		$grid = [Intuner.TerminalGui.Grid]::new()
+		$grid = $script:irTerminalGuiGridType::new()
 		$caption = if ($countCaption) { $countCaption.Trim() } else { 'Counts' }
 		$grid.Title = '{0}: {1}' -f ($grids.Count + 1), $caption
 		$grid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $counts.ToArray() -Property @('Result', 'Count', 'Percent')
@@ -185,10 +203,14 @@ function Get-IntunerTerminalGuiScreen {
 					$counts.Add([pscustomobject]@{ Result = $parameters.label; Count = $parameters.count; Percent = ('{0:N2}%' -f $percent) })
 				}
 				{ $_ -in @('Write-IntunerTable', 'Write-IntunerSearchMatch', 'Write-IntunerCatalogSearchResults') } {
-					$grid = [Intuner.TerminalGui.Grid]::new()
+					$grid = $script:irTerminalGuiGridType::new()
 					$selection = $prompt -in @('Select a device number: ', 'Select a user number: ')
 					$caption = if ($prompt -eq 'Select a device number: ') { 'Matching devices' } elseif ($prompt -eq 'Select a user number: ') { 'Matching users' } elseif ($tableCaption) { $tableCaption.Trim() } else { 'Results' }
-					$grid.Title = '{0}: {1}' -f ($grids.Count + 1), $caption
+					$grid.Title = if ($block.Parameters.ContainsKey('tabTitle') -and $block.Parameters.tabTitle) {
+						[string]$block.Parameters.tabTitle
+					} else {
+						'{0}: {1}' -f ($grids.Count + 1), $caption
+					}
 					$properties = switch ($block.Writer) {
 						'Write-IntunerSearchMatch' { @('Number', 'Name', 'UPN', 'State') }
 						'Write-IntunerCatalogSearchResults' { @('Rank', 'Name', 'Type', 'Description', 'Id') }
@@ -196,6 +218,8 @@ function Get-IntunerTerminalGuiScreen {
 					}
 					$grid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $block.Parameters.rows -Property $properties
 					$grid.ActivateNumber = $selection
+					if ($block.Parameters.ContainsKey('linkColumn')) { $grid.LinkColumn = [string]$block.Parameters.linkColumn }
+					if ($block.Parameters.ContainsKey('linkUrls')) { $grid.LinkUrls = @($block.Parameters.linkUrls) }
 					$grids.Add($grid)
 				}
 				default { throw ('Unsupported native table writer: {0}' -f $block.Writer) }
@@ -206,10 +230,11 @@ function Get-IntunerTerminalGuiScreen {
 			& $appendCounts
 			$line = @($block | ForEach-Object { $_.Text }) -join ''
 			$text.Add($line)
-			$styled = [Intuner.TerminalGui.StyledLine]::new()
+			$styled = $script:irTerminalGuiStyledLineType::new()
 			$styled.Text = $line
 			$styled.Segments = @($block | ForEach-Object { [string]$_.Text })
 			$styled.Colors = @($block | ForEach-Object { [string]$_.Color })
+			$styled.Backgrounds = @($block | ForEach-Object { [string]$_.Background })
 			$styledLines.Add($styled)
 			if (-not [string]::IsNullOrWhiteSpace($line) -and @($block | Where-Object { $_.Text -and $_.Color -ne 'Cyan' }).Count -eq 0) {
 				$headings.Add($line.Trim())
@@ -223,12 +248,36 @@ function Get-IntunerTerminalGuiScreen {
 	$screen.Text = $text -join [Environment]::NewLine
 	$screen.StyledLines = $styledLines.ToArray()
 	$screen.Headings = $headings.ToArray()
-	$screen.Notice = if ($noticeCount) { '{0} warning/error line(s) - review Default View' -f $noticeCount } else { '' }
+	$diagnosticTab = if (@($grids | Where-Object { $_.Title -eq 'Default View' }).Count) { 'Diagnostics' } else { 'Default View' }
+	$screen.Notice = if ($script:irUiNotice) {
+		if ($noticeCount) { '{0} | {1} warning/error line(s) - review {2}' -f $script:irUiNotice, $noticeCount, $diagnosticTab }
+		else { $script:irUiNotice }
+	}
+	elseif ($noticeCount) { '{0} warning/error line(s) - review {1}' -f $noticeCount, $diagnosticTab }
+	else { '' }
 	$screen.Grids = $grids.ToArray()
+	if ($script:irUiView -eq 'Main Menu' -and $script:irUiMenuOptions.Count -gt 0) {
+		$menuRows = @($script:irUiMenuOptions | ForEach-Object {
+			if ($_.Spacer) {
+				[pscustomobject]@{ Key = ''; Option = '' }
+			}
+			else {
+				$label = [string]$_.Text
+				if (-not [string]::IsNullOrWhiteSpace([string]$_.Alert)) { $label += ' ' + [string]$_.Alert }
+				[pscustomobject]@{ Key = '[{0}]' -f $_.Key; Option = $label }
+			}
+		})
+		$menuGrid = $script:irTerminalGuiGridType::new()
+		$menuGrid.Title = 'Menu'
+		$menuGrid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $menuRows -Property @('Key', 'Option')
+		$menuGrid.ActivateMenu = $true
+		$menuGrid.MenuKeys = @($script:irUiMenuOptions | ForEach-Object { if ($_.Spacer) { '' } else { [string]$_.Key } })
+		$screen.Grids = @($menuGrid) + @($screen.Grids)
+	}
 	$numberedActions = @(Get-IntunerNumberedActions -Actions $script:irUiActions.ToArray())
 	$orderedActions = @($numberedActions | Where-Object Group -eq 'Shared' | Sort-Object { @('R', 'C', 'S').IndexOf([string]$_.Key) }) + @($numberedActions | Where-Object Group -ne 'Shared')
 	$screen.Shortcuts = @(foreach ($action in $orderedActions) {
-		$shortcut = [Intuner.TerminalGui.Shortcut]::new()
+		$shortcut = $script:irTerminalGuiShortcutType::new()
 		$shortcut.Key = $action.Key
 		$shortcut.Action = $action.OriginalKey
 		$shortcut.Text = $action.Text
@@ -259,7 +308,7 @@ function Start-IntunerTerminalGui {
 	#>
 	Initialize-IntunerTerminalGui
 	if ([Console]::IsInputRedirected) { throw 'Terminal.Gui requires an interactive terminal.' }
-	$script:irTerminalGuiSession = [Intuner.TerminalGui.Session]::new()
+	$script:irTerminalGuiSession = $script:irTerminalGuiSessionType::new()
 	$script:irTerminalGuiActive = $true
 }
 
@@ -291,6 +340,6 @@ function Invoke-IntunerTerminalGuiConsoleAction {
 	$session.Dispose()
 	try { return (& $action) }
 	finally {
-		$script:irTerminalGuiSession = [Intuner.TerminalGui.Session]::new()
+		$script:irTerminalGuiSession = $script:irTerminalGuiSessionType::new()
 	}
 }

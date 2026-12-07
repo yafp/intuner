@@ -373,6 +373,12 @@ function Write-IntunerTable {
 	    Highlight non-Intune Management cells in yellow.
 	.PARAMETER colorAppState
 	    Color reported app installation states without treating unknown states as success.
+	.PARAMETER linkColumn
+	    Name of the displayed column whose cells open the corresponding link.
+	.PARAMETER linkUrls
+	    URLs aligned with the supplied rows for the clickable column.
+	.PARAMETER tabTitle
+	    Optional stable native tab name for this table.
 	.EXAMPLE
 	    Write-IntunerTable -Rows @([pscustomobject]@{ Application = 'Example'; Failed = 0 }) -Property @('Application', 'Failed')
 
@@ -386,9 +392,11 @@ function Write-IntunerTable {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	param([AllowEmptyCollection()][object[]]$rows = @(), [Parameter(Mandatory)][string[]]$property, [switch]$boldFirstRow, [switch]$colorCompliance, [switch]$highlightFalseValue, [string]$searchTerm, [switch]$colorResult, [switch]$colorManagement, [switch]$searchWildcard, [switch]$colorAppState)
+	param([AllowEmptyCollection()][object[]]$rows = @(), [Parameter(Mandatory)][string[]]$property, [switch]$boldFirstRow, [switch]$colorCompliance, [switch]$highlightFalseValue, [string]$searchTerm, [switch]$colorResult, [switch]$colorManagement, [switch]$searchWildcard, [switch]$colorAppState, [string]$linkColumn, [AllowEmptyCollection()][string[]]$linkUrls, [string]$tabTitle)
 
 	if ($rows.Count -eq 0) { Write-Host 'No matching results.' -ForegroundColor White; return }
+	if ($linkColumn -and $linkColumn -notin $property) { throw 'The clickable column must be included in the displayed properties.' }
+	if ($null -ne $linkUrls -and $linkUrls.Count -ne $rows.Count) { throw 'Clickable URLs must match the number of displayed rows.' }
 	if ($null -ne $script:irReportTables -and -not $script:irUiRenderingTable) {
 		$script:irReportTables.Add([pscustomobject]@{
 			Rows = @($rows | Select-Object -Property $property)
@@ -2006,7 +2014,7 @@ function Show-IntuneServiceHealthReport {
 	.SYNOPSIS
 	    Lists the tenant's Microsoft Intune service health.
 	.DESCRIPTION
-	    Reads the v1.0 health overview and tenant service-health issues, including resolved cases. Shows the current Intune state followed by a table of the five most recently updated Intune issues. Unavailable issue data is not reported as healthy.
+	    Reads the v1.0 health overview and tenant service-health issues, including resolved cases. Shows the current Intune state followed by every returned Intune issue. Unavailable issue data is not reported as healthy.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-IntuneServiceHealthReport }
 	.EXAMPLE
@@ -2022,6 +2030,7 @@ function Show-IntuneServiceHealthReport {
 		$services = @(Invoke-WithSpinner -Action { Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/admin/serviceAnnouncement/healthOverviews' } | Where-Object { $_.service -match '(?i)\bIntune\b' -or $_.id -ieq 'Intune' })
 		if ($services.Count -eq 0) { Write-Host 'No Intune health overview was returned; this does not confirm that Intune is healthy.' -ForegroundColor Yellow }
 		foreach ($service in $services) {
+			$script:irUiNotice = 'Intune status: {0}' -f $service.status
 			Write-IntunerBold -Text $service.service -ForegroundColor Cyan
 			Write-Host '------' -ForegroundColor Cyan
 			Write-Host 'Status: ' -ForegroundColor White -NoNewline
@@ -2038,23 +2047,26 @@ function Show-IntuneServiceHealthReport {
 				})
 				Write-Host
 				Write-Host
-				Write-IntunerBold -Text 'Latest Intune cases (including resolved)' -ForegroundColor Cyan
+				Write-IntunerBold -Text 'Intune cases (including resolved)' -ForegroundColor Cyan
 				Write-Host ('Issues returned: {0}' -f $issues.Count) -ForegroundColor White
 				if ($issues.Count -eq 0) {
 					Write-Host 'No Intune issues were returned by Microsoft Graph.' -ForegroundColor White
 				}
-				$irLatestIssues = @($issues | Sort-Object @{ Expression = {
+				$irSortedIssues = @($issues | Sort-Object @{ Expression = {
 					$irModified = [DateTimeOffset]::MinValue
 					if ([DateTimeOffset]::TryParse([string]$_.lastModifiedDateTime, [ref]$irModified)) { $irModified }
 					else { [DateTimeOffset]::MinValue }
-				}; Descending = $true }, @{ Expression = { [string]$_.id } } | Select-Object -First 5)
-				$irIssueRows = @($irLatestIssues | ForEach-Object {
+				}; Descending = $true }, @{ Expression = { [string]$_.id } })
+				$irIssueRows = @($irSortedIssues | ForEach-Object {
 					$irModified = [DateTimeOffset]::MinValue
 					$irUpdated = if ([DateTimeOffset]::TryParse([string]$_.lastModifiedDateTime, [ref]$irModified)) { $irModified.ToLocalTime().ToString('yyyy-MM-dd HH:mm') } else { 'Unavailable' }
 					[pscustomobject]@{ Updated = $irUpdated; ID = $_.id; Status = $_.status; Resolved = $_.isResolved; Title = $_.title }
 				})
 				if ($irIssueRows.Count -gt 0) {
-					Write-IntunerTable -Rows $irIssueRows -Property @('ID', 'Status', 'Updated', 'Resolved', 'Title')
+					$irIssueUrls = @($irSortedIssues | ForEach-Object {
+						'https://admin.microsoft.com/Adminportal/Home#/servicehealth/:/alerts/{0}' -f [uri]::EscapeDataString([string]$_.id)
+					})
+					Write-IntunerTable -Rows $irIssueRows -Property @('ID', 'Status', 'Updated', 'Resolved', 'Title') -LinkColumn 'ID' -LinkUrls $irIssueUrls
 				}
 			}
 			catch {
