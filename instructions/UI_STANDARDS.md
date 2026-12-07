@@ -172,6 +172,7 @@ When terminal dimensions change:
 
 ### CONTENT NAVIGATION
 
+- Highlight the entire selected row with a white background in report categories and report-selection menus, Audit & Change History, and Hygiene Scanner. Keep section headings non-actionable.
 - Use arrows and `PAGE UP` / `PAGE DOWN` to navigate native tables and text.
 - Preserve the selected table row and tab when returning from another view where possible.
 - Open links by left-clicking their text or selecting their cell and pressing `ENTER`; other clicks must not open a link, and right-click must not activate or close a view.

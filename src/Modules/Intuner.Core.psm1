@@ -156,7 +156,7 @@ function Write-IntunerMenuOption {
 	.SYNOPSIS
 	    Displays menu keys consistently with the dialog navigation keys.
 	.DESCRIPTION
-	    Displays menu keys consistently with the dialog navigation keys.
+	    Displays menu keys consistently with the dialog navigation keys and retains structured options for native report, audit and hygiene menus.
 	.PARAMETER key
 	    Keyboard key shown next to a menu option.
 	.PARAMETER text
@@ -177,6 +177,10 @@ function Write-IntunerMenuOption {
 	if ($script:irTerminalGuiActive -and $script:irUiView -eq 'Main Menu') {
 		$script:irUiMenuOptions.Add([pscustomobject]@{ Key = $key; Text = $text; Alert = $alert; Spacer = $false })
 		return
+	}
+	if ($script:irTerminalGuiActive -and
+		($script:irUiView -like 'Reports -> *' -or $script:irUiView -in @('Audit & Change History', 'Hygiene Scanner'))) {
+		$script:irUiMenuOptions.Add([pscustomobject]@{ Key = $key; Text = $text; Alert = $alert; LineIndex = $script:irUiLines.Count })
 	}
 
 	Write-IntunerBold -Text ('[{0}]' -f $key) -ForegroundColor Magenta -NoNewline

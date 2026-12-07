@@ -504,7 +504,28 @@ try {
 		$probe.Counts.Clear(); $probe.Headers.Clear(); $probe.Selects.Clear()
 		foreach ($answer in @('1', '1', 'ESC')) { $probe.Answers.Enqueue($answer) }
 		Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }
-		if ($probe.Selects[0] -ne 'operatingSystem,lastSyncDateTime' -or -not $probe.Headers[0].Short -or $probe.Counts[1].Label -ne '0-30 days' -or $probe.Counts[1].Count -ne 3 -or $probe.Counts[4].Count -ne 2) { throw 'Default sync-age buckets must remain unchanged.' }
+		if ($probe.Selects[0] -ne 'operatingSystem,lastSyncDateTime' -or -not $probe.Headers[0].Short -or $probe.Counts[1].Label -ne '0-14 days' -or $probe.Counts[1].Count -ne 3 -or $probe.Counts[7].Count -ne 2) { throw 'Default sync-age buckets must retain device totals and unknown dates.' }
+		$probe.Counts.Clear(); $probe.Exports.Clear()
+		$devices = @(
+			foreach ($days in @(0, 14, 14.5, 15, 30, 30.5, 31, 60, 60.5, 61, 90, 90.5, 91, 180, 180.5, 181, 365, -1)) {
+				@{ operatingSystem = 'Windows'; lastSyncDateTime = $irFixedNow.AddDays(-$days).ToString('o') }
+			}
+			@{ operatingSystem = 'Windows'; lastSyncDateTime = 'invalid' }
+			@{ operatingSystem = 'Windows'; lastSyncDateTime = $null }
+			@{ operatingSystem = 'iOS'; lastSyncDateTime = $irFixedNow.AddDays(-181).ToString('o') }
+		)
+		foreach ($answer in @('1', '1', 'C', 'ESC')) { $probe.Answers.Enqueue($answer) }
+		Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }
+		if (($probe.Counts.Label -join ',') -ne 'Overall devices,0-14 days,15-30 days,31-60 days,61-90 days,91-180 days,181+ days,Unknown last sync' -or
+			(@($probe.Counts | ForEach-Object { $_.Count }) -join ',') -ne '20,4,3,3,3,3,2,2' -or
+			@($probe.Counts | Where-Object { $_.Total -ne 20 }).Count -ne 0) {
+			throw 'Default sync-age buckets must classify every completed-day boundary once and separate unknown dates.'
+		}
+		if ($probe.Exports.Count -ne 1 -or $probe.Exports[0].Count -ne 1 -or
+			($probe.Exports[0][0].Property -join ',') -ne 'Label,Count,Total,Percent' -or
+			($probe.Exports[0][0].Rows.Label -join ',') -ne ($probe.Counts.Label -join ',')) {
+			throw 'Default sync-age CSV export must include each displayed bucket and the unknown count.'
+		}
 		$probe.Selects.Clear()
 		foreach ($answer in @('1', '2', 'ESC')) { $probe.Answers.Enqueue($answer) }
 		Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }

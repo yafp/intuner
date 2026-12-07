@@ -146,7 +146,7 @@ namespace Intuner.TerminalGui.Tests
                 throw new Exception("Single-key and busy views must not show an input border.");
         }
 
-        public static void Run(Type sessionType, object selection, object actions, object menu, object health, object userActions, object userClean, object about)
+        public static void Run(Type sessionType, object selection, object actions, object menu, object health, object userActions, object userClean, object about, object[] navigationScreens, object hygieneEdit)
         {
             type = sessionType;
             driver = new FakeDriver();
@@ -219,6 +219,96 @@ namespace Intuner.TerminalGui.Tests
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
                 if (result != "2") throw new Exception("Main menu keys must reach the workflow.");
+
+                foreach (var navigation in navigationScreens)
+                {
+                    var grids = (Array)navigation.GetType().GetField("Grids").GetValue(navigation);
+                    var grid = grids.GetValue(0);
+                    var keys = (string[])grid.GetType().GetField("MenuKeys").GetValue(grid);
+                    int first = Array.FindIndex(keys, key => !String.IsNullOrWhiteSpace(key));
+                    int second = Array.FindIndex(keys, first + 1, key => !String.IsNullOrWhiteSpace(key));
+                    result = Read(navigation, () =>
+                    {
+                        var tabs = (TabView)Field("tabs");
+                        var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                        var window = (Window)Field("window");
+                        window.LayoutSubviews();
+                        window.Redraw(window.Bounds);
+                        int selected = driver.MakeAttribute(Color.Black, Color.White).Value;
+                        if (!table.HasFocus || !table.FullRowSelect || table.SelectedRow != first ||
+                            !Painted("First option", selected))
+                            throw new Exception("Menu selection must initially highlight the first action as a full row.");
+                        if (keys[second] == "A" && !Painted("# Unused objects", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
+                            throw new Exception("Hygiene section headings must remain visible and cyan.");
+                        var cell = table.CellToScreen(0, first).Value;
+                        var origin = ScreenOrigin(table);
+                        int row = origin.Y + cell.Y;
+                        for (int x = 1; x < table.Bounds.Width - 1; x++)
+                            if (driver.Contents[row, origin.X + x, 1] != selected)
+                                throw new Exception("The entire selected menu row must have a white background.");
+                        driver.SendKeys('\0', ConsoleKey.UpArrow, false, false, false);
+                        if (table.SelectedRow != first)
+                            throw new Exception("Menu navigation must not select leading headings or blank rows.");
+                        driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
+                        window.Redraw(window.Bounds);
+                        if (table.SelectedRow != second || !Painted("Second option", selected))
+                            throw new Exception("Menu navigation must skip headings and highlight the next action.");
+                        if (keys[second] == "A" &&
+                            table.Style.GetOrCreateColumnStyle(table.Table.Columns["Option"]).MaxWidth <= 55)
+                            throw new Exception("Long hygiene choices must remain available through horizontal scrolling.");
+                        driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                    });
+                    if (result != keys[second]) throw new Exception("Menu Enter must invoke the highlighted action.");
+                }
+
+                result = Read(navigationScreens.Last(), () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    var window = (Window)Field("window");
+                    var originalFrame = window.Frame;
+                    window.Frame = new Rect(0, 0, 64, 18);
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    window.LayoutSubviews();
+                    table.SetSelection(0, table.Table.Rows.Count - 1, false);
+                    table.EnsureSelectedCellIsVisible();
+                    window.Redraw(window.Bounds);
+                    var cell = table.CellToScreen(0, table.SelectedRow);
+                    if (cell == null) throw new Exception("The selected menu row must remain visible after resizing.");
+                    var origin = ScreenOrigin(table);
+                    int selected = driver.MakeAttribute(Color.Black, Color.White).Value;
+                    for (int x = 1; x < table.Bounds.Width - 1; x++)
+                        if (driver.Contents[origin.Y + cell.Value.Y, origin.X + x, 1] != selected)
+                            throw new Exception("The full menu row must remain highlighted after resizing and scrolling.");
+                    window.Frame = originalFrame;
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("Resized menu navigation must remain available.");
+
+                result = Read(navigationScreens.Last(), () => driver.SendKeys('M', ConsoleKey.M, false, false, false));
+                if (result != "M") throw new Exception("Hygiene multiple-selection shortcut must remain available.");
+                result = Read(navigationScreens.Last(), () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    table.SetSelection(0, table.Table.Rows.Count - 1, false);
+                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                });
+                if (result != "M") throw new Exception("Selecting the hygiene multiple-query row must invoke M.");
+                result = Read(hygieneEdit, () =>
+                {
+                    var input = (TextField)Field("input");
+                    if (!input.HasFocus || !input.Visible) throw new Exception("Hygiene multiple selection must focus editable input.");
+                    driver.SendKeys('1', ConsoleKey.D1, false, false, false);
+                    driver.SendKeys(',', ConsoleKey.OemComma, false, false, false);
+                    driver.SendKeys('2', ConsoleKey.D2, false, false, false);
+                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                });
+                if (result != "1,2") throw new Exception("Hygiene multiple selection must submit the entered query numbers.");
+
                 result = Read(selection, () =>
                 {
                     var tabs = (TabView)Field("tabs");

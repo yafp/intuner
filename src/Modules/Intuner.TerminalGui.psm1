@@ -143,7 +143,7 @@ function Get-IntunerTerminalGuiScreen {
 	.SYNOPSIS
 		Projects the existing view buffer into native controls.
 	.DESCRIPTION
-		Uses raw structured table blocks rather than parsing rendered console tables. Text notices and diagnostics remain available in a text tab, with cyan headings retained.
+		Uses structured table blocks and menu options rather than parsing rendered console tables. Text notices and diagnostics remain available in a text tab, with cyan headings retained.
 	.PARAMETER prompt
 		Current workflow prompt.
 	.PARAMETER singleKey
@@ -182,6 +182,14 @@ function Get-IntunerTerminalGuiScreen {
 	$noticeCount = 0
 	$tableCaption = ''
 	$countCaption = ''
+	$structuredMenu = $script:irUiView -ne 'Main Menu' -and $script:irUiMenuOptions.Count -gt 0
+	$menuRows = [System.Collections.Generic.List[object]]::new()
+	$menuKeys = [System.Collections.Generic.List[string]]::new()
+	$menuColors = [System.Collections.Generic.List[string]]::new()
+	$menuByLine = @{}
+	if ($structuredMenu) {
+		foreach ($option in $script:irUiMenuOptions) { $menuByLine[[int]$option.LineIndex] = $option }
+	}
 	$appendCounts = {
 		if ($counts.Count -eq 0) { return }
 		$grid = $script:irTerminalGuiGridType::new()
@@ -191,7 +199,17 @@ function Get-IntunerTerminalGuiScreen {
 		$grids.Add($grid)
 		$counts.Clear()
 	}
-	foreach ($block in $script:irUiLines) {
+	for ($lineIndex = 0; $lineIndex -lt $script:irUiLines.Count; $lineIndex++) {
+		$block = $script:irUiLines[$lineIndex]
+		if ($structuredMenu -and $menuByLine.ContainsKey($lineIndex)) {
+			$option = $menuByLine[$lineIndex]
+			$label = [string]$option.Text
+			if (-not [string]::IsNullOrWhiteSpace([string]$option.Alert)) { $label += ' ' + [string]$option.Alert }
+			$menuRows.Add([pscustomobject]@{ Key = '[{0}]' -f $option.Key; Option = $label })
+			$menuKeys.Add([string]$option.Key)
+			$menuColors.Add('White')
+			continue
+		}
 		if ($block -is [pscustomobject] -and $block.Kind -eq 'Table') {
 			if ($block.Writer -ne 'Write-IntunerReportCount') { & $appendCounts }
 			switch ($block.Writer) {
@@ -229,6 +247,14 @@ function Get-IntunerTerminalGuiScreen {
 		else {
 			& $appendCounts
 			$line = @($block | ForEach-Object { $_.Text }) -join ''
+			if ($structuredMenu) {
+				$menuRows.Add([pscustomobject]@{ Key = ''; Option = $line })
+				$menuKeys.Add('')
+				$lineColor = @($block | Where-Object { $_.Text -and $_.Color -in @('Cyan', 'Yellow', 'Red') } | Select-Object -First 1)
+				$menuColors.Add($(if ($lineColor.Count) { [string]$lineColor[0].Color } else { 'White' }))
+				if (@($block | Where-Object { $_.Color -in @('Yellow', 'Red') }).Count) { $noticeCount++ }
+				continue
+			}
 			$text.Add($line)
 			$styled = $script:irTerminalGuiStyledLineType::new()
 			$styled.Text = $line
@@ -248,7 +274,7 @@ function Get-IntunerTerminalGuiScreen {
 	$screen.Text = $text -join [Environment]::NewLine
 	$screen.StyledLines = $styledLines.ToArray()
 	$screen.Headings = $headings.ToArray()
-	$diagnosticTab = if (@($grids | Where-Object { $_.Title -eq 'Default View' }).Count) { 'Diagnostics' } else { 'Default View' }
+	$diagnosticTab = if ($structuredMenu) { 'Menu' } elseif (@($grids | Where-Object { $_.Title -eq 'Default View' }).Count) { 'Diagnostics' } else { 'Default View' }
 	$screen.Notice = if ($script:irUiNotice) {
 		if ($noticeCount) { '{0} | {1} warning/error line(s) - review {2}' -f $script:irUiNotice, $noticeCount, $diagnosticTab }
 		else { $script:irUiNotice }
@@ -256,6 +282,16 @@ function Get-IntunerTerminalGuiScreen {
 	elseif ($noticeCount) { '{0} warning/error line(s) - review {1}' -f $noticeCount, $diagnosticTab }
 	else { '' }
 	$screen.Grids = $grids.ToArray()
+	if ($structuredMenu) {
+		$menuGrid = $script:irTerminalGuiGridType::new()
+		$menuGrid.Title = 'Menu'
+		$menuGrid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $menuRows.ToArray() -Property @('Key', 'Option')
+		$menuGrid.ActivateMenu = $true
+		$menuGrid.SkipMenuLabels = $true
+		$menuGrid.MenuKeys = $menuKeys.ToArray()
+		$menuGrid.MenuTextColors = $menuColors.ToArray()
+		$screen.Grids = @($menuGrid) + @($screen.Grids)
+	}
 	if ($script:irUiView -eq 'Main Menu' -and $script:irUiMenuOptions.Count -gt 0) {
 		$menuRows = @($script:irUiMenuOptions | ForEach-Object {
 			if ($_.Spacer) {

@@ -18,7 +18,9 @@ namespace Intuner.TerminalGui
         public DataTable Data;
         public bool ActivateNumber;
         public bool ActivateMenu;
+        public bool SkipMenuLabels;
         public string[] MenuKeys;
+        public string[] MenuTextColors;
         public string LinkColumn;
         public string[] LinkUrls;
     }
@@ -633,7 +635,8 @@ namespace Intuner.TerminalGui
                 foreach (DataColumn column in grid.Data.Columns)
                 {
                     var style = table.Style.GetOrCreateColumnStyle(column);
-                    style.MaxWidth = column.ColumnName == "Title" || column.ColumnName == "URL"
+                    style.MaxWidth = column.ColumnName == "Title" || column.ColumnName == "URL" ||
+                        (grid.SkipMenuLabels && column.ColumnName == "Option")
                         ? Math.Max(55, grid.Data.Rows.Cast<DataRow>().Select(row => (Convert.ToString(row[column]) ?? "").Length + 2).DefaultIfEmpty(55).Max())
                         : 55;
                     style.MinWidth = Math.Max(6, column.ColumnName.Length + 2);
@@ -648,6 +651,18 @@ namespace Intuner.TerminalGui
                             ? ColorsFor(Color.BrightCyan)
                             : grid.ActivateMenu && column.ColumnName == "Key"
                                 ? ColorsFor(Color.BrightMagenta)
+                                : grid.SkipMenuLabels && column.ColumnName == "Option" &&
+                                    grid.MenuTextColors != null && cell.RowIndex < grid.MenuTextColors.Length &&
+                                    grid.MenuTextColors[cell.RowIndex] == "Cyan"
+                                    ? ColorsFor(Color.BrightCyan)
+                                : grid.SkipMenuLabels && column.ColumnName == "Option" &&
+                                    grid.MenuTextColors != null && cell.RowIndex < grid.MenuTextColors.Length &&
+                                    grid.MenuTextColors[cell.RowIndex] == "Yellow"
+                                    ? ColorsFor(Color.BrightYellow)
+                                : grid.SkipMenuLabels && column.ColumnName == "Option" &&
+                                    grid.MenuTextColors != null && cell.RowIndex < grid.MenuTextColors.Length &&
+                                    grid.MenuTextColors[cell.RowIndex] == "Red"
+                                    ? ColorsFor(Color.BrightRed)
                                 : healthStatus ? ServiceHealthColors(cellValue) : CellColors(cellValue);
                         colors.HotNormal = table.ColorScheme.HotNormal;
                         colors.HotFocus = table.ColorScheme.HotFocus;
@@ -660,6 +675,21 @@ namespace Intuner.TerminalGui
                     table.ColorScheme.Focus = selected;
                     table.ColorScheme.HotNormal = selected;
                     table.ColorScheme.HotFocus = selected;
+                }
+                if (grid.SkipMenuLabels)
+                {
+                    table.SelectedCellChanged += args =>
+                    {
+                        if (grid.MenuKeys == null || args.NewRow < 0 || args.NewRow >= grid.MenuKeys.Length ||
+                            !String.IsNullOrWhiteSpace(grid.MenuKeys[args.NewRow])) return;
+                        int direction = args.NewRow < args.OldRow ? -1 : 1;
+                        int row = args.NewRow;
+                        while (row >= 0 && row < grid.MenuKeys.Length && String.IsNullOrWhiteSpace(grid.MenuKeys[row]))
+                            row += direction;
+                        if (row < 0 || row >= grid.MenuKeys.Length) row = args.OldRow;
+                        if (row >= 0 && row < grid.MenuKeys.Length && !String.IsNullOrWhiteSpace(grid.MenuKeys[row]))
+                            table.SetSelection(args.NewCol, row, false);
+                    };
                 }
                 table.CellClick = (row, column) =>
                 {
@@ -683,7 +713,7 @@ namespace Intuner.TerminalGui
                                 notice.Text = "Link unavailable: no target was provided.";
                         }
                     }
-                    else if (grid.ActivateMenu && args.Row >= 0 && args.Row < grid.Data.Rows.Count &&
+                    else if (grid.ActivateMenu && value.SingleKey && args.Row >= 0 && args.Row < grid.Data.Rows.Count &&
                         grid.MenuKeys != null && args.Row < grid.MenuKeys.Length &&
                         !String.IsNullOrWhiteSpace(grid.MenuKeys[args.Row]))
                         Complete(grid.MenuKeys[args.Row]);
@@ -697,6 +727,12 @@ namespace Intuner.TerminalGui
                 {
                     table.SelectedRow = Math.Min(position[0], grid.Data.Rows.Count - 1);
                     table.SelectedColumn = Math.Min(position[1], grid.Data.Columns.Count - 1);
+                }
+                if (grid.SkipMenuLabels && grid.MenuKeys != null &&
+                    (table.SelectedRow >= grid.MenuKeys.Length || String.IsNullOrWhiteSpace(grid.MenuKeys[table.SelectedRow])))
+                {
+                    var first = Array.FindIndex(grid.MenuKeys, key => !String.IsNullOrWhiteSpace(key));
+                    if (first >= 0) table.SetSelection(0, first, false);
                 }
                 tables.Add(table);
                 View tableView;
@@ -762,7 +798,7 @@ namespace Intuner.TerminalGui
             if (!busy)
             {
                 if (input.Visible) input.SetFocus();
-                else if (textAboveTables && tables.Count > 0) tables[0].SetFocus();
+                else if ((textAboveTables || value.Grids.Any(grid => grid.ActivateMenu)) && tables.Count > 0) tables[0].SetFocus();
                 else tabs.SetFocus();
             }
             timer.Stop();

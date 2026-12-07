@@ -275,6 +275,41 @@ if ($TerminalGuiSmokeTest) {
 				$mainMenuScreen.Grids[0].Data.Rows[1].Key -ne '') {
 				throw 'Main Menu options must be projected as an interactive native table.'
 			}
+			$script:irTerminalGuiActive = $true
+			$navigationScreens = @(
+				foreach ($view in @('Reports -> Report Categories', 'Reports -> Application Reports', 'Reports -> Device Reports',
+					'Reports -> Policy Reports', 'Reports -> Script Reports', 'Reports -> Device Reports -> OS Versions -> Platform selection',
+					'Reports -> Device Reports -> Device Sync Age -> Windows -> View selection', 'Audit & Change History', 'Hygiene Scanner')) {
+					Show-IntunerHeader -View $view
+					if ($view -eq 'Hygiene Scanner') {
+						Write-Host
+						Write-IntunerBold -Text '# Unused objects' -ForegroundColor Cyan
+					}
+					$firstKey = if ($view -eq 'Audit & Change History') { '0' } else { '1' }
+					Write-IntunerMenuOption -Key $firstKey -Text 'First option'
+					if ($view -eq 'Hygiene Scanner') {
+						Write-Host
+						Write-IntunerBold -Text '# Suspicious configuration' -ForegroundColor Cyan
+					}
+					$secondKey = if ($view -eq 'Hygiene Scanner') { 'A' } else { '2' }
+					$secondLabel = if ($view -eq 'Hygiene Scanner') { 'Second option ' + ('x' * 70) } else { 'Second option' }
+					Write-IntunerMenuOption -Key $secondKey -Text $secondLabel
+					if ($view -eq 'Hygiene Scanner') { Write-IntunerMenuOption -Key 'M' -Text 'Multiple queries by number' }
+					$menuScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey
+					$actionKeys = @($menuScreen.Grids[0].MenuKeys | Where-Object { $_ })
+					if ($menuScreen.Grids.Count -ne 1 -or -not $menuScreen.Grids[0].ActivateMenu -or
+						-not $menuScreen.Grids[0].SkipMenuLabels -or ($actionKeys[0..1] -join ',') -ne "$firstKey,$secondKey" -or
+						-not [string]::IsNullOrWhiteSpace($menuScreen.Text)) {
+						throw ('Menu selection must project structured choices: {0}.' -f $view)
+					}
+					if ($view -eq 'Hygiene Scanner' -and
+						(@($menuScreen.Grids[0].MenuTextColors | Where-Object { $_ -eq 'Cyan' }).Count -ne 2 -or
+						'M' -notin $actionKeys)) { throw 'Hygiene sections and the multiple-query choice must remain available.' }
+					$menuScreen
+				}
+			)
+			$hygieneEditScreen = Get-IntunerTerminalGuiScreen -Prompt 'Enter selection numbers separated by commas: '
+			$script:irTerminalGuiActive = $false
 			$references = @([Terminal.Gui.Application].Assembly.Location, [NStack.ustring].Assembly.Location)
 			if ($PSVersionTable.PSVersion.Major -le 5) {
 				$references += @('System.dll', 'System.Core.dll', 'System.Data.dll', 'System.Xml.dll', ([Reflection.Assembly]::Load('netstandard, Version=2.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51')).Location)
@@ -285,7 +320,7 @@ if ($TerminalGuiSmokeTest) {
 			if ($PSVersionTable.PSVersion.Major -gt 5) { $parameters.CompilerOptions = @('/nowarn:1701') }
 			$references = @($references | Where-Object { $_ })
 			Add-Type -TypeDefinition $testCode -ReferencedAssemblies $references @parameters -ErrorAction Stop
-			[Intuner.TerminalGui.Tests.NativeSmoke]::Run($script:irTerminalGuiSessionType, $screen, $actions, $mainMenuScreen, $healthScreen, $userActionsScreen, $userCleanScreen, $aboutScreen)
+			[Intuner.TerminalGui.Tests.NativeSmoke]::Run($script:irTerminalGuiSessionType, $screen, $actions, $mainMenuScreen, $healthScreen, $userActionsScreen, $userCleanScreen, $aboutScreen, $navigationScreens, $hygieneEditScreen)
 			$script:irUiActive = $false
 		}
 		Write-Output 'Terminal.Gui native smoke checks passed: real fake-driver controls, editing, row selection, shortcuts, resize, activity, errors and teardown.'

@@ -1437,7 +1437,7 @@ function Show-DeviceSyncAgeReport {
 	.SYNOPSIS
 	    Reports sync-age buckets or devices older than a custom threshold.
 	.DESCRIPTION
-	    Reports default sync-age buckets or a custom day threshold. Missing or invalid timestamps are counted separately in the threshold view. Matching device details are available for CSV export, and selections are retained on reload.
+	    Reports default sync-age buckets using completed days or a custom day threshold. Missing or invalid timestamps are counted separately in both views. Matching device details are available for CSV export, and selections are retained on reload.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }
 	.EXAMPLE
@@ -1522,39 +1522,38 @@ function Show-DeviceSyncAgeReport {
 			Write-Host
 			continue
 		}
-		$recentCount = 0
-		$oneToTwoMonthsCount = 0
-		$twoToSixMonthsCount = 0
-		$olderOrUnknownCount = 0
+		$buckets = @(
+			@{ Label = '0-14 days'; Limit = 15; Color = 'Green'; Count = 0 }
+			@{ Label = '15-30 days'; Limit = 31; Color = 'Green'; Count = 0 }
+			@{ Label = '31-60 days'; Limit = 61; Color = 'Yellow'; Count = 0 }
+			@{ Label = '61-90 days'; Limit = 91; Color = 'DarkYellow'; Count = 0 }
+			@{ Label = '91-180 days'; Limit = 181; Color = 'DarkYellow'; Count = 0 }
+			@{ Label = '181+ days'; Limit = [double]::PositiveInfinity; Color = 'Red'; Count = 0 }
+		)
+		$unknownCount = 0
 
 		foreach ($device in $platformDevices) {
 			$lastSync = [DateTimeOffset]::MinValue
 			if (-not [DateTimeOffset]::TryParse([string]$device.lastSyncDateTime, [ref]$lastSync)) {
-				$olderOrUnknownCount++
+				$unknownCount++
 				continue
 			}
 
 			$ageInDays = ($now - $lastSync.ToUniversalTime()).TotalDays
-			if ($ageInDays -le 30) {
-				$recentCount++
-			}
-			elseif ($ageInDays -le 60) {
-				$oneToTwoMonthsCount++
-			}
-			elseif ($ageInDays -le 180) {
-				$twoToSixMonthsCount++
-			}
-			else {
-				$olderOrUnknownCount++
+			foreach ($bucket in $buckets) {
+				if ($ageInDays -lt $bucket.Limit) {
+					$bucket.Count++
+					break
+				}
 			}
 		}
 
 		Write-IntunerCountHeader -ItemName ('{0} devices' -f $platform) -ShortPercent
 		Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
-		Write-IntunerReportCount -Label '0-30 days' -Count $recentCount -Total $total -Color $(if ($recentCount -gt 0) { 'Green' } else { 'White' })
-		Write-IntunerReportCount -Label '31-60 days' -Count $oneToTwoMonthsCount -Total $total -Color $(if ($oneToTwoMonthsCount -gt 0) { 'Yellow' } else { 'White' })
-		Write-IntunerReportCount -Label '61-180 days' -Count $twoToSixMonthsCount -Total $total -Color $(if ($twoToSixMonthsCount -gt 0) { 'DarkYellow' } else { 'White' })
-		Write-IntunerReportCount -Label 'Over 180 / unknown' -Count $olderOrUnknownCount -Total $total -Color $(if ($olderOrUnknownCount -gt 0) { 'Red' } else { 'White' })
+		foreach ($bucket in $buckets) {
+			Write-IntunerReportCount -Label $bucket.Label -Count $bucket.Count -Total $total -Color $(if ($bucket.Count -gt 0) { $bucket.Color } else { 'White' })
+		}
+		Write-IntunerReportCount -Label 'Unknown last sync' -Count $unknownCount -Total $total -Color $(if ($unknownCount -gt 0) { 'Red' } else { 'White' })
 		Write-Host
 	}
 

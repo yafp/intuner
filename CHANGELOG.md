@@ -32,6 +32,7 @@
   - [#1](https://github.com/yafp/intuner/issues/1) - Improvement to Proactive Remediation overview report
   - [#26](https://github.com/yafp/intuner/issues/26) - Improving table formater
   - [#30](https://github.com/yafp/intuner/issues/30) - Improving windows compliance reporting
+  - [#34](https://github.com/yafp/intuner/issues/34) - Minor adjustments to the Device Sync Age report
 
 - **Audit:** 
   - Changes during last x days: Audit events now begin on the summary page; use PgDn for more.

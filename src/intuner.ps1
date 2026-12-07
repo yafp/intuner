@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
 
-# - INTUNER 0.4.20261206-224610: Graph-based Intune reporting and device assistance.
+# - INTUNER 0.4.20261207-134454: Graph-based Intune reporting and device assistance.
 # - Menu-driven search, device/user lookup, reports, audits, hygiene, and service health.
 # - Requires PowerShell 5.1+, Microsoft.Graph.Authentication, and restored Terminal.Gui dependencies.
 # - Graph operations require an active connection and their feature-specific scopes.
