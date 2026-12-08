@@ -291,9 +291,9 @@ function Wait-IntunerReport {
 	param([Parameter(Mandatory)][string]$returnMenu, [switch]$allowNextSearch, [AllowEmptyCollection()][object[]]$unlinkedRows, [ref]$navigationChoice, [string]$additionalActionKey, [string]$additionalActionText)
 
 	while ($true) {
-		$prompt = if ($allowNextSearch) { 'Press S for a new search, R to reload, or ENTER or ESC to return to {0}: ' -f $returnMenu }
-		else { 'Press R to reload, or ENTER or ESC to return to {0}: ' -f $returnMenu }
-		if ($PSBoundParameters.ContainsKey('unlinkedRows')) { $prompt = 'Press L to list unlinked, R to reload, or ENTER or ESC to return to {0}: ' -f $returnMenu }
+		$prompt = if ($allowNextSearch) { 'Press S for a new search, R to reload, or ENTER to return to {0}: ' -f $returnMenu }
+		else { 'Press R to reload, or ENTER to return to {0}: ' -f $returnMenu }
+		if ($PSBoundParameters.ContainsKey('unlinkedRows')) { $prompt = 'Press L to list unlinked, R to reload, or ENTER to return to {0}: ' -f $returnMenu }
 		if ($additionalActionKey) { $prompt = $prompt -replace '^Press ', ('Press {0} to {1}, ' -f $additionalActionKey, $additionalActionText) }
 		$irHasExportData = ($null -ne $script:irReportTables -and $script:irReportTables.Count -gt 0) -or ($null -ne $script:irReportCountRows -and $script:irReportCountRows.Count -gt 0)
 		if ($irHasExportData) { $prompt = $prompt -replace ': $', ', C to export CSV: ' }
@@ -341,7 +341,7 @@ function Read-IntunerInput {
 	.PARAMETER idleTimeoutSeconds
 	    Return IDLE after this many seconds without input; zero disables the timeout.
 	.EXAMPLE
-	    Read-IntunerInput -Prompt 'Select an option (ENTER or ESC): ' -SingleKey
+	    Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
 	.EXAMPLE
 	    Get-Help Read-IntunerInput -Full
 	.NOTES
@@ -359,7 +359,7 @@ function Read-IntunerInput {
 		if ($cacheSelection -and -not $singleKey -and $selection -notin @('', 'ESC')) { $script:reportSelections[$prompt] = $selection }
 		return $selection
 	}
-	if ($script:irUiView -like 'Reports -> *' -and $prompt -match '^Press ENTER or ESC to return') { $prompt = ' ' }
+	if ($script:irUiView -like 'Reports -> *' -and $prompt -match '^Press ENTER to return') { $prompt = ' ' }
 	Write-IntunerPrompt -Prompt $prompt
 	$numberedActions = if ($singleKey -and $script:irUiActive) { @(Get-IntunerNumberedActions -Actions $script:irUiActions.ToArray()) } else { @() }
 	$script:irUiInputBuffer = ''
@@ -465,7 +465,7 @@ function Read-IntunerMenuSelection {
 	param([Parameter(Mandatory)][string]$prompt, [ValidateRange(1, 16)][int]$choiceCount, [switch]$noAll)
 	$irSelection = Read-IntunerInput -Prompt $prompt -SingleKey
 	if ($irSelection -eq 'M') {
-		$irMultiPrompt = if ($noAll) { 'Enter selection numbers separated by commas (ENTER to confirm; ESC to return): ' } else { 'Enter selection numbers separated by commas, or ALL (ENTER to confirm; ESC to return): ' }
+		$irMultiPrompt = if ($noAll) { 'Enter selection numbers separated by commas (ENTER to confirm): ' } else { 'Enter selection numbers separated by commas, or ALL (ENTER to confirm): ' }
 		$irSelection = Read-IntunerInput -Prompt $irMultiPrompt
 	}
 	elseif ($irSelection -eq '0') { $irSelection = if ($noAll) { '?' } else { 'ALL' } }
@@ -644,7 +644,7 @@ function Test-GraphAccess {
 
 	if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue)) {
 		Write-Host 'Microsoft Graph PowerShell is not available in this session.' -ForegroundColor Red
-		if (-not $noWaitOnMissingScopes) { [void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ') }
+		if (-not $noWaitOnMissingScopes) { [void](Read-IntunerInput -Prompt 'Press ENTER to return: ') }
 		return $false
 	}
 
@@ -653,13 +653,13 @@ function Test-GraphAccess {
 		$script:irGraphCacheIdentity = $null
 		$script:irSearchInventoryCache = @{}
 		Write-Host 'There is no active Microsoft Graph connection.' -ForegroundColor Red
-		if (-not $noWaitOnMissingScopes) { [void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ') }
+		if (-not $noWaitOnMissingScopes) { [void](Read-IntunerInput -Prompt 'Press ENTER to return: ') }
 		return $false
 	}
 
 	if (-not (Get-Command Invoke-MgGraphRequest -ErrorAction SilentlyContinue)) {
 		Write-Host 'The Microsoft Graph request command is not available.' -ForegroundColor Red
-		if (-not $noWaitOnMissingScopes) { [void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ') }
+		if (-not $noWaitOnMissingScopes) { [void](Read-IntunerInput -Prompt 'Press ENTER to return: ') }
 		return $false
 	}
 
@@ -692,7 +692,7 @@ function Test-GraphAccess {
 				Write-Host 'In Main Menu > About Intuner, use the action to request all missing listed permissions; administrator approval may be needed.' -ForegroundColor Yellow
 				Write-Host 'After approval, use the reconnect action to load all listed permissions.' -ForegroundColor Yellow
 			}
-			[void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ')
+			[void](Read-IntunerInput -Prompt 'Press ENTER to return: ')
 		}
 		return $false
 	}
@@ -1314,7 +1314,7 @@ function Read-IntunerPlatformSelection {
 			if ($allowMultiple) { Write-IntunerMenuOption -Key 'M' -Text 'Multiple platforms' }
 		}
 		$choice = Read-IntunerInput -Prompt $prompt -SingleKey
-		if ($allowMultiple -and $choice -eq 'M') { $choice = Read-IntunerInput -Prompt 'Enter platform numbers (e.g. 1,3 or 6 for All; ENTER to confirm; ESC to return): ' }
+		if ($allowMultiple -and $choice -eq 'M') { $choice = Read-IntunerInput -Prompt 'Enter platform numbers (e.g. 1,3 or 6 for All; ENTER to confirm): ' }
 		if ($choice -in @('', '0', 'ESC')) { return }
 				$selectedNumbers = @($choice -split ',' | ForEach-Object { $_.Trim() })
 				$validSelection = $selectedNumbers.Count -gt 0 -and @($selectedNumbers | Where-Object { $_ -notmatch '^[1-6]$' }).Count -eq 0
@@ -1699,10 +1699,10 @@ function Show-AboutIntuner {
 		   Write-IntunerTable -Rows $irScopeRows -Property @('Scope', 'Status', 'URL') -LinkColumn 'URL' -LinkUrls @($irScopeRows | ForEach-Object { $_.URL })
 
 		   Write-Host
-		   $action = Read-IntunerInput -Prompt 'Press ENTER or ESC to return to Main Menu, M to request missing scopes, R to reconnect after approval: ' -SingleKey
+		   $action = Read-IntunerInput -Prompt 'Press ENTER to return to Main Menu, M to request missing scopes, R to reconnect after approval: ' -SingleKey
 		   if ($action -eq 'R') {
 			   if (Update-IntunerGraphScopes -Scopes $scopes) { Set-IntunerTenantHeader }
-			   [void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return to About Intuner: ')
+			   [void](Read-IntunerInput -Prompt 'Press ENTER to return to About Intuner: ')
 			   continue
 		   }
 		   if ($action -ne 'M') { return }
@@ -1724,7 +1724,7 @@ function Show-AboutIntuner {
 		   }
 		   catch {
 			   Write-Host ('Could not open the Microsoft Graph scope request: {0}' -f $_.Exception.Message) -ForegroundColor Red
-			   [void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return to About Intuner: ')
+			   [void](Read-IntunerInput -Prompt 'Press ENTER to return to About Intuner: ')
 		   }
 	   }
 }

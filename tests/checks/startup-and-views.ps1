@@ -399,7 +399,7 @@ try {
 		if (($irState.TableProperty -join ',') -ne 'Number,Name,OS,Vendor,Serial,Last Sync' -or $irState.Choices[0].'Last Sync' -ne 'Unavailable' -or $irState.Prompts[0] -ne 'Select a device number: ') { throw 'Device chooser columns, unavailable timestamp or concise prompt regressed.' }
 		if ($irState.SearchTerm -ne 'SC-DE3') { throw 'Device choices must pass the literal search term to shared highlighting.' }
 		if (@($irState.Events | Where-Object { $_ -match '/managedDevices/b\?' }).Count -ne 1 -or @($irState.Events | Where-Object { $_ -match '/managedDevices/a\?' }).Count -ne 0) { throw 'Device selection loaded the wrong device.' }
-		if ($irState.Events[-1] -ne 'Serial number' -or @($irState.Events | Where-Object { $_ -in @('compliance', 'configuration', 'analytics') }).Count -gt 0 -or $irState.Prompts[-1] -ne 'Press ENTER for another device, or ESC to return: ') { throw 'Initial device view must stop at serial and defer related data until an action.' }
+		if ($irState.Events[-1] -ne 'Serial number' -or @($irState.Events | Where-Object { $_ -in @('compliance', 'configuration', 'analytics') }).Count -gt 0 -or $irState.Prompts[-1] -ne 'Press ENTER for another device: ') { throw 'Initial device view must stop at serial and defer related data until an action.' }
 		$irState.Events.Clear(); $irState.Answers.Enqueue('ESC')
 		if ((Invoke-DeviceLookup -DeviceName 'SC-DE3') -ne 'ESC' -or $irState.Events.Count -ne 0) { throw 'Cancelled device chooser fetched details.' }
 		$irState.Throttle = $true; $irState.Colors.Clear(); $irState.Events.Clear()
@@ -425,7 +425,7 @@ try {
 		$irState.Events.Clear(); $irState.Prompts.Clear()
 		function Invoke-ManagedDeviceSync { param($DeviceId) $irState.Events.Add(('sync:{0}' -f $DeviceId)) }
 		$irState.Answers.Enqueue('1'); $irState.Answers.Enqueue('S'); $irState.Answers.Enqueue('ESC')
-		if ((Invoke-DeviceLookup -DeviceName 'SC-DE3') -ne 'ESC' -or 'sync:a' -notin $irState.Events -or @($irState.Events | Where-Object { $_ -match '/managedDevices/a\?' }).Count -ne 1 -or @($irState.Prompts | Where-Object { $_ -eq 'Select a device number: ' }).Count -ne 1 -or @($irState.Prompts | Where-Object { $_ -eq 'Press ENTER for another device, or ESC to return: ' }).Count -ne 2) { throw 'Sync must target the selected device and stay on its detail view without repeating the search.' }
+		if ((Invoke-DeviceLookup -DeviceName 'SC-DE3') -ne 'ESC' -or 'sync:a' -notin $irState.Events -or @($irState.Events | Where-Object { $_ -match '/managedDevices/a\?' }).Count -ne 1 -or @($irState.Prompts | Where-Object { $_ -eq 'Select a device number: ' }).Count -ne 1 -or @($irState.Prompts | Where-Object { $_ -eq 'Press ENTER for another device: ' }).Count -ne 2) { throw 'Sync must target the selected device and stay on its detail view without repeating the search.' }
 		$script:irUiActive = $true; $script:irUiActions = [collections.generic.list[object]]::new()
 		$irState.ActionSnapshots = [collections.generic.list[string]]::new()
 		function Show-IntunerHeader { param($View) $script:irUiActions.Clear() }

@@ -296,7 +296,7 @@ function Show-IntunerHygieneScan {
 	if (-not (Test-GraphAccess -RequiredScopes @($requiredScopes | Sort-Object -Unique))) { return }
 	$expectedFilterIds = @()
 	if (14 -in $checkIds) {
-		$baseline = Read-IntunerInput -Prompt 'Enter hygiene object IDs expected to have filters (comma-separated, NONE if unknown; ENTER or ESC to return): '
+		$baseline = Read-IntunerInput -Prompt 'Enter hygiene object IDs expected to have filters (comma-separated, NONE if unknown): '
 		if ([string]::IsNullOrWhiteSpace($baseline) -or $baseline -eq 'ESC') { return }
 		if ($baseline.Trim() -ine 'NONE') { $expectedFilterIds = @($baseline.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Sort-Object -Unique) }
 	}

@@ -134,7 +134,7 @@ function Invoke-UserLookup {
 		$users = @(Invoke-WithSpinner -Action { Find-IntunerLookupMatches -Collection users -SearchTerm $identity -Select $select } | Sort-Object @{ Expression = { [string]$_.displayName } }, @{ Expression = { [string]$_.userPrincipalName } })
 		if ($users.Count -eq 0) {
 			Write-Host 'No matching users were found.' -ForegroundColor Yellow
-			return (Read-IntunerInput -Prompt 'Press ENTER for another user lookup, or ESC to return: ' -SingleKey)
+			return (Read-IntunerInput -Prompt 'Press ENTER for another user lookup: ' -SingleKey)
 		}
 		$user = $users[0]
 		if ($users.Count -gt 1) {
@@ -193,7 +193,7 @@ function Invoke-UserLookup {
 				if ($result.Warnings.Count -gt 0) { Write-Host }
 			}
 			$script:irUiSelectedTab = $selectedActionTab
-			$action = Read-IntunerInput -Prompt 'Press ENTER for another user, or ESC to return: ' -SingleKey
+			$action = Read-IntunerInput -Prompt 'Press ENTER for another user: ' -SingleKey
 			if ($action -in @('', 'ESC')) { return $action }
 			if ($action -notin @('D', 'L')) { continue }
 
@@ -307,7 +307,7 @@ function Invoke-UserLookup {
 		}
 	}
 	catch { Write-Host ('User lookup failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
-	Read-IntunerInput -Prompt 'Press ENTER for another user lookup, or ESC to return: ' -SingleKey
+	Read-IntunerInput -Prompt 'Press ENTER for another user lookup: ' -SingleKey
 }
 
 function Show-UserLookupMenu {

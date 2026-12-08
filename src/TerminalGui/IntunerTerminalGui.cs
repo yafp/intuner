@@ -14,13 +14,13 @@ namespace Intuner.TerminalGui
 {
     internal static class ThemePalette
     {
-        public static string Current = "Default";
+        public static string Current = "Transylvania (Default)";
         public static Color Background
         {
             get
             {
                 if (Current == "Solarized Light") return Color.Gray;
-                if (Current == "Blue-ish") return Color.Blue;
+                if (Current == "Old-School") return Color.Blue;
                 return Color.Black;
             }
         }
@@ -46,7 +46,7 @@ namespace Intuner.TerminalGui
                 if (color == Color.BrightYellow) return Color.Brown;
                 if (color == Color.BrightRed) return Color.Red;
             }
-            if (Current == "Blue-ish" && color == Color.White) return Color.Gray;
+            if (Current == "Old-School" && color == Color.White) return Color.Gray;
             return color;
         }
 
@@ -654,7 +654,7 @@ namespace Intuner.TerminalGui
             var timer = Stopwatch.StartNew();
             foreach (var old in new List<View>(window.Subviews)) { window.Remove(old); old.Dispose(); }
             screen = value;
-            ThemePalette.Current = value.Theme ?? "Default";
+            ThemePalette.Current = value.Theme ?? "Transylvania (Default)";
             window.ColorScheme = GrayColors();
             ViewPosition saved;
             positions.TryGetValue(value.View, out saved);

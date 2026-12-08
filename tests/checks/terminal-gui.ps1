@@ -49,8 +49,9 @@ try {
 		$menu = [System.Collections.Generic.List[string]]::new()
 		$answers = [System.Collections.Generic.Queue[string]]::new()
 		foreach ($answer in @('1', '2', 'T', '3', '4', '5', '6', 'A', 'H', 'S', '2', '3', '1', 'ESC', 'E')) { $answers.Enqueue($answer) }
-		$script:irTheme = 'Default'
+		$script:irTheme = 'Transylvania (Default)'
 		$themeSelections = [collections.generic.list[string]]::new()
+		$themePrompts = [collections.generic.list[string]]::new()
 		function Start-IntunerTerminalGui {
 			$script:irTerminalGuiActive = $true
 			$script:irTerminalGuiSession = [pscustomobject]@{}
@@ -60,7 +61,7 @@ try {
 		function Set-IntunerTenantHeader { }
 		function Write-IntunerMenuOption { param($Key, $Text, $Alert) $menu.Add("$Key|$Text") }
 		function Write-IntunerMenuSpacer { $menu.Add('Spacer') }
-		function Read-IntunerInput { param($Prompt, [switch]$SingleKey, $IdleTimeoutSeconds) return $answers.Dequeue() }
+		function Read-IntunerInput { param($Prompt, [switch]$SingleKey, $IdleTimeoutSeconds) if ($Prompt -like 'Select a theme*') { $themePrompts.Add($Prompt) }; return $answers.Dequeue() }
 		function Show-DeviceLookupMenu { $events.Add('Native lookup opened') }
 		function Show-UserLookupMenu { $events.Add('User lookup opened') }
 		function Show-ReportCategoriesMenu { $events.Add('Reports opened') }
@@ -69,7 +70,7 @@ try {
 		function Show-AboutIntuner { $events.Add('About opened') }
 		function Show-IntunerGlobalSearch { $events.Add('Search opened') }
 		function Show-IntuneServiceHealthReport { $events.Add('Health opened') }
-		function Write-IntunerTable { param($Rows, $Property, $TabTitle) if ($TabTitle -ne 'Themes' -or ($Rows.Theme -join ',') -ne 'Default,Blue-ish,Solarized Light') { throw 'Settings must show all themes.' }; $themeSelections.Add(($Rows | Where-Object Active -eq 'Yes').Theme) }
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle) if ($TabTitle -ne 'Themes' -or ($Rows.Theme -join ',') -ne 'Transylvania (Default),Old-School,Solarized Light') { throw 'Settings must show all themes.' }; $themeSelections.Add(($Rows | Where-Object Active -eq 'Yes').Theme) }
 		function Invoke-IntunerReport { param($Action) & $Action }
 		function Exit-Intuner { }
 		Start-Intuner
@@ -81,7 +82,7 @@ try {
 			throw 'The main menu must show the requested groups and exit row, then release its native session.'
 		}
 		if (@($events | Where-Object { $_ -eq 'Native lookup opened' }).Count -ne 1 -or 'Invalid menu selection.' -notin $events) { throw 'Only the standard device lookup shortcut must open the shared native workflow.' }
-		if (($themeSelections -join ',') -ne 'Default,Blue-ish,Solarized Light,Default') { throw 'Theme selection must apply and mark each chosen theme.' }
+		if (($themeSelections -join ',') -ne 'Transylvania (Default),Old-School,Solarized Light,Transylvania (Default)' -or $themePrompts.Count -ne 4 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme with ENTER: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
 		foreach ($event in @('User lookup opened', 'Reports opened', 'Audit opened', 'Hygiene opened', 'About opened', 'Search opened', 'Health opened')) {
 			if (@($events | Where-Object { $_ -eq $event }).Count -ne 1) { throw ('Native main menu did not invoke {0} exactly once.' -f $event) }
 		}
@@ -201,7 +202,7 @@ if ($TerminalGuiSmokeTest) {
 			Write-IntunerCountHeader -ItemName 'items'
 			Write-IntunerReportCount -Label 'Second' -Count 2 -Total 2
 			Write-IntunerCatalogSearchResults -Rows @([pscustomobject]@{ Rank = 1; Name = 'Setting'; Type = 'Policy'; Description = 'Details'; Id = 'setting-id' }) -QueryTerms @([pscustomobject]@{ Text = 'Setting' })
-			$reportScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER or ESC to return: ' -SingleKey
+			$reportScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER to return: ' -SingleKey
 			if ($reportScreen.Grids.Count -ne 3 -or $reportScreen.Grids[0].Data.Rows[0].Result -ne 'First' -or
 				$reportScreen.Grids[1].Data.Rows[0].Result -ne 'Second' -or $reportScreen.Grids[2].Data.Rows[0].Id -ne 'setting-id') {
 				throw 'Native reports must retain distinct count groups and catalog setting details.'
@@ -231,15 +232,15 @@ if ($TerminalGuiSmokeTest) {
 			}
 			Show-IntunerHeader -View 'Settings'
 			$script:irTheme = 'Solarized Light'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Number = 1; Theme = 'Default'; Active = 'Yes' }, [pscustomobject]@{ Number = 2; Theme = 'Blue-ish'; Active = '' }, [pscustomobject]@{ Number = 3; Theme = 'Solarized Light'; Active = '' }) -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Number = 1; Theme = 'Transylvania (Default)'; Active = 'Yes' }, [pscustomobject]@{ Number = 2; Theme = 'Old-School'; Active = '' }, [pscustomobject]@{ Number = 3; Theme = 'Solarized Light'; Active = '' }) -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
 			$settingsScreen = Get-IntunerTerminalGuiScreen -SingleKey
-			if ($settingsScreen.Theme -ne 'Solarized Light' -or $settingsScreen.Grids.Count -ne 1 -or $settingsScreen.Grids[0].Title -ne 'Themes' -or $settingsScreen.Grids[0].Data.Rows[0].Theme -ne 'Default') {
-				throw 'Settings must present the Default theme in its Themes tab.'
+				if ($settingsScreen.Theme -ne 'Solarized Light' -or $settingsScreen.Grids.Count -ne 1 -or $settingsScreen.Grids[0].Title -ne 'Themes' -or $settingsScreen.Grids[0].Data.Rows[0].Theme -ne 'Transylvania (Default)') {
+				throw 'Settings must present the Transylvania (Default) theme in its Themes tab.'
 			}
 			$script:irTheme = 'Default'
 			Show-IntunerHeader -View 'Reports -> Native test'
 			Write-IntunerReportCount -Label 'First' -Count 1 -Total 1
-			Write-IntunerPrompt -Prompt 'Press L to list unlinked, R to reload, or ENTER or ESC to return: '
+			Write-IntunerPrompt -Prompt 'Press L to list unlinked, R to reload, or ENTER to return: '
 			$reportActions = Get-IntunerTerminalGuiScreen -Prompt 'Report actions' -SingleKey
 			if (@($reportActions.Shortcuts | Where-Object { $_.Key -eq '1' -and $_.Action -eq 'L' }).Count -ne 1 -or
 				@($reportActions.Shortcuts | Where-Object { $_.Key -eq 'R' -and $_.Action -eq 'R' }).Count -ne 1 -or
@@ -263,7 +264,7 @@ if ($TerminalGuiSmokeTest) {
 				'https://example.com/IT3'
 				'https://example.com/IT4'
 			)
-			$healthScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER or ESC to return to Main Menu: ' -SingleKey
+			$healthScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER to return to Main Menu: ' -SingleKey
 			if ($healthScreen.Grids.Count -ne 1 -or $healthScreen.Grids[0].Data.Rows.Count -ne 4 -or
 				$healthScreen.Grids[0].Title -ne 'Recent issues' -or
 				$healthScreen.Grids[0].Data.Rows[0].Title -ne $longCaseTitle -or
@@ -272,7 +273,7 @@ if ($TerminalGuiSmokeTest) {
 				throw 'Latest Intune cases must be projected as a native structured table.'
 			}
 			Write-Host 'Issue check incomplete' -ForegroundColor Yellow
-			$healthWarning = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER or ESC to return to Main Menu: ' -SingleKey
+			$healthWarning = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER to return to Main Menu: ' -SingleKey
 			if ($healthWarning.Notice -notmatch 'review Overall Status') {
 				throw 'Health warnings must point to the Overall Status tab.'
 			}
@@ -283,14 +284,14 @@ if ($TerminalGuiSmokeTest) {
 				[pscustomobject]@{ Scope = 'Device.Read.All'; Status = 'In session'; URL = 'https://example.com/second' }
 			) -Property @('Scope', 'Status', 'URL') -LinkColumn 'URL' -LinkUrls @('https://example.com/first', 'https://example.com/second')
 			$script:irUiNotice = 'Select a URL cell and press ENTER, or left-click it to open the link.'
-			$aboutScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER or ESC to return: ' -SingleKey
+			$aboutScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER to return: ' -SingleKey
 			if ($aboutScreen.Grids.Count -ne 1 -or $aboutScreen.Grids[0].Title -ne 'Overview' -or $aboutScreen.Grids[0].LinkColumn -ne 'URL' -or
 				$aboutScreen.Grids[0].LinkUrls[0] -ne 'https://example.com/first' -or
 				$aboutScreen.Notice -notmatch 'press ENTER, or left-click') {
 				throw 'About scope references must be projected as clickable Microsoft documentation links.'
 			}
 			Write-Host 'Scope warning' -ForegroundColor Yellow
-			$aboutWarning = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER or ESC to return: ' -SingleKey
+			$aboutWarning = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER to return: ' -SingleKey
 			if ($aboutWarning.Notice -notmatch 'review Overview') {
 				throw 'About warnings must point to the Overview tab.'
 			}
@@ -300,12 +301,12 @@ if ($TerminalGuiSmokeTest) {
 			Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'HOST-01' }) -Property @('Name') -TabTitle 'Devices'
 			Write-IntunerTable -Rows @([pscustomobject]@{ License = 'Microsoft 365' }) -Property @('License') -TabTitle 'Licenses'
 			$script:irUiSelectedTab = 'Licenses'
-			$userCleanScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER for another user, or ESC to return: ' -SingleKey
+			$userCleanScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER for another user: ' -SingleKey
 			Write-Host 'Example warning' -ForegroundColor Yellow
 			$script:irUiActions.Add([pscustomobject]@{ Key = 'D'; Text = 'Devices' })
 			$script:irUiActions.Add([pscustomobject]@{ Key = 'L'; Text = 'Licenses' })
 			$script:irUiSelectedTab = 'Licenses'
-			$userActionsScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER for another user, or ESC to return: ' -SingleKey
+			$userActionsScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER for another user: ' -SingleKey
 			if (($userActionsScreen.Grids.Title -join ',') -ne 'Default View,Devices,Licenses' -or
 				$userActionsScreen.SelectedTab -ne 'Licenses' -or $script:irUiSelectedTab -or
 				$userActionsScreen.Notice -notmatch 'review Diagnostics') {

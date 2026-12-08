@@ -296,7 +296,7 @@ namespace Intuner.TerminalGui.Tests
                 });
                 if (result != "2") throw new Exception("Main menu keys must reach the workflow.");
 
-                foreach (var theme in new[] { "Default", "Blue-ish", "Solarized Light" })
+                foreach (var theme in new[] { "Transylvania (Default)", "Old-School", "Solarized Light" })
                 {
                     settings.GetType().GetField("Theme").SetValue(settings, theme);
                     result = Read(settings, () =>
@@ -307,7 +307,7 @@ namespace Intuner.TerminalGui.Tests
                         window.LayoutSubviews();
                         window.Redraw(window.Bounds);
                         var background = theme == "Solarized Light" ? Color.Gray :
-                            theme == "Blue-ish" ? Color.Blue : Color.Black;
+                            theme == "Old-School" ? Color.Blue : Color.Black;
                         if (window.ColorScheme.Normal.Background != background || !table.HasFocus)
                             throw new Exception("The selected theme must change the live screen palette and focus the theme table.");
                         table.SetSelection(0, 0, false);
@@ -324,8 +324,8 @@ namespace Intuner.TerminalGui.Tests
                             var observed = driver.Contents[origin.Y + cell.Y, origin.X + cell.X + 1, 1];
                             throw new Exception(String.Format("The selected theme row must remain legible: {0}, row {1}, focus {2}, expected {3}, hot {4}, observed {5}.", theme, table.SelectedRow, table.HasFocus, selected, table.ColorScheme.HotFocus.Value, observed));
                         }
-                        if (theme == "Blue-ish" && !Painted("Blue-ish", driver.MakeAttribute(Color.Gray, Color.Blue).Value))
-                            throw new Exception("Blue-ish must visibly render table text on its distinct dark background.");
+                        if (theme == "Old-School" && !Painted("Old-School", driver.MakeAttribute(Color.Gray, Color.Blue).Value))
+                            throw new Exception("Old-School must visibly render table text on its distinct dark background.");
                         driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
                         driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                     });

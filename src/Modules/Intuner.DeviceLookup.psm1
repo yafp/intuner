@@ -734,7 +734,7 @@ function Invoke-DeviceLookup {
 
 		if ($devices.Count -eq 0) {
 			Write-Host 'No matching managed devices were found.' -ForegroundColor Yellow
-			if ($script:irTerminalGuiActive) { return (Read-IntunerInput -Prompt 'Press ENTER for another device, or ESC to return: ' -SingleKey) }
+			if ($script:irTerminalGuiActive) { return (Read-IntunerInput -Prompt 'Press ENTER for another device: ' -SingleKey) }
 			return
 		}
 
@@ -789,7 +789,7 @@ function Invoke-DeviceLookup {
 						if (-not @($script:irUiActions | Where-Object { $_.Key -eq $irAction[0] }).Count) { $script:irUiActions.Add([pscustomobject]@{ Key = $irAction[0]; Text = $irAction[1] }) }
 					}
 				}
-				$actionChoice = Read-IntunerInput -Prompt 'Press ENTER for another device, or ESC to return: ' -SingleKey
+				$actionChoice = Read-IntunerInput -Prompt 'Press ENTER for another device: ' -SingleKey
 				if ($actionChoice -eq 'S') {
 					Invoke-ManagedDeviceSync -DeviceId $device.id
 					continue
@@ -888,7 +888,7 @@ function Invoke-DeviceLookup {
 	}
 	catch {
 		Write-Host ('Device search failed for {0}: {1}' -f $deviceName, $_.Exception.Message) -ForegroundColor Red
-		if ($script:irTerminalGuiActive) { return (Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ' -SingleKey) }
+		if ($script:irTerminalGuiActive) { return (Read-IntunerInput -Prompt 'Press ENTER to return: ' -SingleKey) }
 	}
 }
 

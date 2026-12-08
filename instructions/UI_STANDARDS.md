@@ -100,7 +100,7 @@ Examples:
 - Separate the final menu action from the `[E] Exit Intuner` option with a blank row.
 - Highlight the entire selected menu row with a white background, or dark gray in Solarized Light.
 - Wrap Up from the first menu action to the last and Down from the last to the first, skipping non-actionable headings and spacers at the boundaries.
-- Hide the actions sidebar entirely on Main Menu and use the available width for content. Settings selects Default, Blue-ish or Solarized Light for the current session; colors use the 16-color terminal palette.
+- Hide the actions sidebar entirely on Main Menu and use the available width for content. Settings selects Transylvania (Default), Old-School or Solarized Light for the current session; colors use the 16-color terminal palette.
 
 ### SIDEBAR
 

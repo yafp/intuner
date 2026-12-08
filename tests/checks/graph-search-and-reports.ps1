@@ -533,3 +533,76 @@ try {
 	}
 }
 catch { $failures.Add(('Device sync-age threshold core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($name in @('Show-DeviceReportsMenu', 'Show-PrimaryUserNotEqualLastLoggedInReport')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $definition.Name) -Value ($definition.Body.GetScriptBlock())
+		}
+		$probe = @{
+			Answers = [collections.generic.queue[string]]::new()
+			Menu = [collections.generic.list[string]]::new()
+			Scopes = @()
+			Uri = ''
+			Rows = @()
+			Properties = @()
+			TabTitle = ''
+			ReturnMenu = ''
+		}
+		$devices = @(
+			@{
+				deviceName = 'Matching device'; operatingSystem = 'Windows'; userId = 'same-id'
+				usersLoggedOn = @(
+					@{ userId = 'other-id'; lastLogOnDateTime = '2026-12-01T10:00:00Z' }
+					@{ userId = 'same-id'; lastLogOnDateTime = '2026-12-02T10:00:00Z' }
+				)
+			}
+			@{
+				deviceName = 'Mismatch device'; operatingSystem = 'Android'; userId = 'primary-id'; userPrincipalName = 'primary@example.test'
+				usersLoggedOn = @(
+					@{ userId = 'older-id'; lastLogOnDateTime = '2026-12-01T10:00:00Z' }
+					@{ userId = 'last-id'; lastLogOnDateTime = '2026-12-03T10:00:00Z' }
+				)
+			}
+			@{
+				deviceName = 'No primary user'; operatingSystem = 'iOS'; userId = ''
+				usersLoggedOn = @(@{ userId = 'signed-in-id'; lastLogOnDateTime = '2026-12-03T10:00:00Z' })
+			}
+			@{
+				deviceName = 'No timestamp'; operatingSystem = 'Windows'; userId = 'primary-id'
+				usersLoggedOn = @(@{ userId = 'signed-in-id'; lastLogOnDateTime = 'invalid' })
+			}
+		)
+		$script:deviceReportScopes = @('DeviceManagementManagedDevices.Read.All')
+		function Show-IntunerHeader { param($View) }
+		function Write-IntunerMenuOption { param($Key, $Text) $probe.Menu.Add("$Key|$Text") }
+		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $probe.Answers.Dequeue() }
+		function Invoke-IntunerReport { param($Action) & $Action }
+		function Test-GraphAccess { param($RequiredScopes) $probe.Scopes = @($RequiredScopes); $true }
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Get-GraphCollection { param($Uri) $probe.Uri = $Uri; $devices }
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle) $probe.Rows = @($Rows); $probe.Properties = @($Property); $probe.TabTitle = $TabTitle }
+		function Write-Host { param($Object, $ForegroundColor) }
+		function Wait-IntunerReport { param($ReturnMenu) $probe.ReturnMenu = $ReturnMenu }
+
+		$probe.Answers.Enqueue('9')
+		$probe.Answers.Enqueue('ESC')
+		Show-DeviceReportsMenu
+
+		if ('9|Primary user not equal last logged in' -notin $probe.Menu -or
+			$probe.Uri -ne 'https://graph.microsoft.com/beta/deviceManagement/managedDevices?$select=id,deviceName,operatingSystem,userId,userPrincipalName,userDisplayName,usersLoggedOn' -or
+			($probe.Scopes -join ',') -ne 'DeviceManagementManagedDevices.Read.All') {
+			throw 'The new report must be routed from Device Reports and query the beta logged-on-user data with the existing managed-device scope.'
+		}
+		if ($probe.Rows.Count -ne 1 -or $probe.Rows[0].Hostname -ne 'Mismatch device' -or
+			$probe.Rows[0].'Primary user' -ne 'primary@example.test' -or
+			$probe.Rows[0].'Last logged in user ID' -ne 'last-id' -or
+			$probe.Rows[0].'Last logon' -ne '2026-12-03T10:00:00Z' -or
+			($probe.Properties -join ',') -ne 'Hostname,Platform,Primary user,Last logged in user ID,Last logon' -or
+			$probe.TabTitle -ne 'Primary user not equal last logged in' -or $probe.ReturnMenu -ne 'Device Reports') {
+			throw 'The report must show only confirmed mismatches, use the latest timestamped sign-in and return to Device Reports.'
+		}
+	}
+}
+catch { $failures.Add(('Primary-user mismatch report core regression: {0}' -f $_.Exception.Message)) }

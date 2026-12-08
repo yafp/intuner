@@ -33,6 +33,7 @@
   - [#26](https://github.com/yafp/intuner/issues/26) - Improving table formater
   - [#30](https://github.com/yafp/intuner/issues/30) - Improving windows compliance reporting
   - [#34](https://github.com/yafp/intuner/issues/34) - Minor adjustments to the Device Sync Age report
+  - [#45](https://github.com/yafp/intuner/issues/45) - New report: Primary user != last logged in
 
 - **Audit:** 
   - Changes during last x days: Audit events now begin on the summary page; use PgDn for more.
@@ -53,6 +54,7 @@
   - [#40](https://github.com/yafp/intuner/issues/40) - Show info URL for each scope
 
 - **General/Misc:**
+  - [#39](https://github.com/yafp/intuner/issues/39) - Introducing basic support for themes within "Settings"
   - [#38](https://github.com/yafp/intuner/issues/38) - Introducing Terminal.GUI (https://github.com/tui-cs/Terminal.Gui)
   - [#37](https://github.com/yafp/intuner/issues/37) - Dependency check for Microsoft.Graph.Authentication #37
   - [#36](https://github.com/yafp/intuner/issues/36) - Migrated sidebar actions to numeric shortcuts

@@ -103,13 +103,13 @@ function Show-IntunerAuditHistory {
 	if (-not (Test-GraphAccess -RequiredScopes $script:auditHistoryScopes)) { return }
 	$days = if ($mode -eq 1) { 7 } else { 30 }
 	if ($mode -ne 1) {
-		$inputDays = Read-IntunerInput -Prompt 'Enter audit lookback days (1-365; ENTER or ESC to return): '
+		$inputDays = Read-IntunerInput -Prompt 'Enter audit lookback days (1-365): '
 		if ($inputDays -in @('', 'ESC')) { return }
 		if (-not [int]::TryParse($inputDays, [ref]$days) -or $days -lt 1 -or $days -gt 365) { Write-Host 'Enter 1-365 days.' -ForegroundColor Yellow; return }
 	}
 	$term = ''
 	if ($mode -in @(4, 9)) {
-		$term = Read-IntunerInput -Prompt 'Enter audit search text or administrator (ENTER or ESC to return): '
+		$term = Read-IntunerInput -Prompt 'Enter audit search text or administrator: '
 		if ([string]::IsNullOrWhiteSpace($term) -or $term -eq 'ESC') { return }
 		$term = $term.Trim()
 	}

@@ -37,7 +37,7 @@ $script:intunerDescription = [string]$irConfiguration.PrivateData.Intuner.Descri
 $script:intunerVersion = Format-IntunerVersion -ModuleVersion $irConfiguration.ModuleVersion
 $script:irAppUpdateMappingPath = Join-Path $PSScriptRoot 'AppUpdateMappings.psd1'
 $script:irTerminalGuiSourcePath = $PSScriptRoot
-$script:irTheme = 'Default'
+$script:irTheme = 'Transylvania (Default)'
 Import-Module -Name (Join-Path $PSScriptRoot 'Modules\Intuner.AppUpdateData.psm1') -Scope Local -ErrorAction Stop
 
 $featureFiles = @(
@@ -149,14 +149,14 @@ function Start-Intuner {
 				try { Start-Process -FilePath 'https://learn.microsoft.com/en-us/intune/whats-new/' -ErrorAction Stop }
 				catch {
 					Write-Host ('Could not open the default browser: {0}' -f $_.Exception.Message) -ForegroundColor Red
-					[void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ' -SingleKey)
+					[void](Read-IntunerInput -Prompt 'Press ENTER to return: ' -SingleKey)
 				}
 			}
 			'D' {
 				try { Start-Process -FilePath 'https://learn.microsoft.com/en-us/intune/whats-new/in-development' -ErrorAction Stop }
 				catch {
 					Write-Host ('Could not open the default browser: {0}' -f $_.Exception.Message) -ForegroundColor Red
-					[void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ' -SingleKey)
+					[void](Read-IntunerInput -Prompt 'Press ENTER to return: ' -SingleKey)
 				}
 			}
 			'H' { Invoke-IntunerReport -Action { Show-IntuneServiceHealthReport } }
@@ -190,18 +190,18 @@ function Show-IntunerSettings {
 	.EXAMPLE
 	    Get-Help Show-IntunerSettings -Full
 	.NOTES
-	    Blue-ish and Solarized Light use the terminal's available 16-color palette.
+	    Old-School and Solarized Light use the terminal's available 16-color palette.
 	.LINK
 	    https://gui-cs.github.io/Terminal.GuiV1Docs/
 	#>
-	$themes = @('Default', 'Blue-ish', 'Solarized Light')
+	$themes = @('Transylvania (Default)', 'Old-School', 'Solarized Light')
 	while ($true) {
 		Show-IntunerHeader -View 'Settings'
 		$rows = @(for ($index = 0; $index -lt $themes.Count; $index++) {
 			[pscustomobject]@{ Number = $index + 1; Theme = $themes[$index]; Active = if ($themes[$index] -eq $script:irTheme) { 'Yes' } else { '' } }
 		})
 		Write-IntunerTable -Rows $rows -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
-		$choice = Read-IntunerInput -Prompt 'Select a theme with ENTER, or ESC to return: ' -SingleKey
+		$choice = Read-IntunerInput -Prompt 'Select a theme with ENTER: ' -SingleKey
 		if ($choice -in @('', 'ESC')) { return }
 		$selected = 0
 		if ([int]::TryParse($choice, [ref]$selected) -and $selected -ge 1 -and $selected -le $themes.Count) {

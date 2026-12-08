@@ -205,7 +205,7 @@ try {
 		$irLines = [collections.generic.list[object]]::new()
 		function Write-Host { param($Object, $ForegroundColor, [switch]$NoNewline) $irLines.Add(@{ Text = [string]$Object; Color = [string]$ForegroundColor }) }
 		function Write-IntunerBold { param($Text, $ForegroundColor, [switch]$NoNewline) $irLines.Add(@{ Text = [string]$Text; Color = [string]$ForegroundColor }) }
-		Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER or ESC to return.'
+		Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER to return.'
 		if ($irLines.Count -eq 0 -or $irLines[0].Text -ne '') { throw 'Navigation tips must start after a blank line.' }
 	}
 }

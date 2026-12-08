@@ -40,7 +40,7 @@ and a consistent responsive console UI.
 </details>
 
 ## VERSION
-0.4.20261207-134454
+0.4.20261208-081657
 
 ## WHY INTUNER
 - **Work faster:** Access Intune information directly from your terminal without navigating multiple portals.
@@ -59,7 +59,7 @@ User Lookup provides user details and optional related data.
 - **Reports**
   - Offers a large number of pre-compiled reports
     - **Application Reports**: Deployment Health, App overview and assignment audit, and Windows app updates. Select platforms for the overview; press **A** to load assignment audit details with the additional required permissions.
-    - **Device Reports**: Device Compliance, OS Versions, Hardware Models, Device Sync Age, Enrollment-Age, Duplicated Devices, Windows Battery, and Windows Primary User.
+    - **Device Reports**: Device Compliance, OS Versions, Hardware Models, Device Sync Age, Enrollment-Age, Duplicated Devices, Windows Battery, Windows Primary User, and Primary user not equal last logged in.
     - **Policy Reports**: Compliance policies.
     - **Script Reports**: Windows remediation overview, remediation failures, and platform-script overview.
 - **Audit & Change History**

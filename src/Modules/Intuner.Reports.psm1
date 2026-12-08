@@ -68,6 +68,8 @@ function Show-DeviceReportsMenu {
 
 		Write-IntunerMenuOption -Key '8' -Text 'Devices without primary user'
 
+		Write-IntunerMenuOption -Key '9' -Text 'Primary user not equal last logged in'
+
 		Write-Host
 		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
 
@@ -80,6 +82,7 @@ function Show-DeviceReportsMenu {
 			'6' { Invoke-IntunerReport -Action { Show-DuplicatedDevicesReport } }
 			'7' { Invoke-IntunerReport -Action { Show-WindowsBatteryReport } }
 			'8' { Invoke-IntunerReport -Action { Show-WindowsPrimaryUserReport } }
+			'9' { Invoke-IntunerReport -Action { Show-PrimaryUserNotEqualLastLoggedInReport } }
 			{ $_ -in @('', '0', 'ESC') } { return }
 			default { Write-Host 'Invalid menu selection.' -ForegroundColor Yellow }
 		}
@@ -648,7 +651,7 @@ function Invoke-IntunerReportCsvExport {
 			}
 		}
 		catch { Write-Host ('CSV export failed: {0}' -f $_.Exception.Message) -ForegroundColor Red }
-		do { $irChoice = Read-IntunerInput -Prompt 'Press ENTER or ESC to return to the report: ' -SingleKey } until ($irChoice -in @('', 'ESC'))
+		do { $irChoice = Read-IntunerInput -Prompt 'Press ENTER to return to the report: ' -SingleKey } until ($irChoice -in @('', 'ESC'))
 	}
 	finally { foreach ($irName in $irSavedUi.Keys) { Set-Variable -Name $irName -Scope Script -Value $irSavedUi[$irName] } }
 }
@@ -960,7 +963,7 @@ function Show-IntunerReportList {
 		if ($notices.Count -gt 0) { Write-Host }
 		Write-IntunerTable -Rows $rows -Property $property
 		do {
-			$irChoice = Read-IntunerInput -Prompt 'Press C to export CSV, or ENTER or ESC to return: ' -SingleKey
+			$irChoice = Read-IntunerInput -Prompt 'Press C to export CSV, or ENTER to return: ' -SingleKey
 			if ($irChoice -eq 'C') {
 				Invoke-IntunerReportCsvExport -Tables $script:irReportTables.ToArray() -View $view
 			}
@@ -1159,7 +1162,7 @@ function Show-IntunerAppReport {
 				$script:reportSelections.Remove('appAssignmentAuditReload')
 				$irChoice = 'A'
 			}
-			else { $irChoice = Read-IntunerInput -Prompt 'Press A for assignment audit, R to reload, or ENTER or ESC to return: ' -SingleKey }
+			else { $irChoice = Read-IntunerInput -Prompt 'Press A for assignment audit, R to reload, or ENTER to return: ' -SingleKey }
 			if ($irChoice -eq 'R') { $script:reloadReport = $true; return }
 			if ($irChoice -in @('', 'ESC')) { return }
 			if ($irChoice -eq 'A') {
@@ -1287,7 +1290,7 @@ function Show-DeviceComplianceReport {
 		}
 		catch {
 			Write-Host ('Noncompliant setting summaries could not be loaded: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red
-			[void](Read-IntunerInput -Prompt 'Press ENTER or ESC to return: ' -SingleKey)
+			[void](Read-IntunerInput -Prompt 'Press ENTER to return: ' -SingleKey)
 			continue
 		}
 		$notices = @(
@@ -1443,7 +1446,7 @@ function Show-DeviceSyncAgeReport {
 	if ($mode -eq '2') {
 		$thresholdInput = if ($null -ne $script:reportSelections) { $script:reportSelections[$thresholdKey] }
 		while (-not [int]::TryParse([string]$thresholdInput, [ref]$threshold) -or $threshold -lt 1) {
-			$thresholdInput = Read-IntunerInput -Prompt 'Enter sync-age threshold in days (positive whole number; ENTER or ESC to return): '
+			$thresholdInput = Read-IntunerInput -Prompt 'Enter sync-age threshold in days (positive whole number): '
 			if ([string]::IsNullOrWhiteSpace($thresholdInput) -or $thresholdInput -eq 'ESC') { return }
 			if (-not [int]::TryParse([string]$thresholdInput, [ref]$threshold) -or $threshold -lt 1) {
 				Write-Host 'Enter a positive whole number of days.' -ForegroundColor Yellow
@@ -1937,6 +1940,89 @@ function Show-WindowsPrimaryUserReport {
 	} | Sort-Object @{ Expression = { Get-IntunerReportSyncSortTime -Value $_.lastSyncDateTime }; Descending = $true }, @{ Expression = { [string]$_.deviceName } } |
 		ForEach-Object { [pscustomobject]@{ Hostname = $_.deviceName; 'Last sync' = $_.lastSyncDateTime; Id = $_.id } })
 	Write-IntunerTable -Rows $irDeviceRowsWithoutUser -Property @('Hostname', 'Last sync', 'Id') -TabTitle 'Devices without primary user'
+	Wait-IntunerReport -ReturnMenu 'Device Reports'
+}
+
+function Show-PrimaryUserNotEqualLastLoggedInReport {
+	<#
+	.SYNOPSIS
+	    Lists devices whose primary user differs from their most recently logged-on user.
+	.DESCRIPTION
+	    Compares each managed device's primary-user ID with the user ID from its latest
+	    timestamped logged-on-user record. Devices without both identities are excluded.
+	    Checks Graph access and offers reload, CSV export, or return to Device Reports.
+	.EXAMPLE
+	    Invoke-IntunerReport -Action { Show-PrimaryUserNotEqualLastLoggedInReport }
+
+	    Displays all-platform devices with a confirmed primary-user/sign-in mismatch.
+	.EXAMPLE
+	    Get-Help Show-PrimaryUserNotEqualLastLoggedInReport -Full
+
+	    Displays the full help for this report.
+	.NOTES
+	    Uses the Intune managed-device beta endpoint and DeviceManagementManagedDevices.Read.All.
+	    The caller validates permissions; user IDs are compared without additional directory queries.
+	.LINK
+	    https://learn.microsoft.com/graph/api/resources/intune-devices-manageddevice?view=graph-rest-beta
+	#>
+	Show-IntunerHeader -View 'Reports -> Device Reports -> Primary user not equal last logged in'
+	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
+		return
+	}
+
+	try {
+		$devices = @(Invoke-WithSpinner -Action {
+			Get-GraphCollection -Uri 'https://graph.microsoft.com/beta/deviceManagement/managedDevices?$select=id,deviceName,operatingSystem,userId,userPrincipalName,userDisplayName,usersLoggedOn'
+		})
+	}
+	catch {
+		Write-Host ('Primary-user mismatch report failed: {0}' -f $_.Exception.Message) -ForegroundColor Red
+		Wait-IntunerReport -ReturnMenu 'Device Reports'
+		return
+	}
+
+	$irMismatchRows = [System.Collections.Generic.List[object]]::new()
+	foreach ($device in $devices) {
+		$primaryUserId = [string]$device.userId
+		if ([string]::IsNullOrWhiteSpace($primaryUserId)) { continue }
+
+		$latestLoggedOnUser = $null
+		$latestLogOnDateTime = [datetimeoffset]::MinValue
+		foreach ($loggedOnUser in @($device.usersLoggedOn)) {
+			$loggedOnUserId = [string]$loggedOnUser.userId
+			if ([string]::IsNullOrWhiteSpace($loggedOnUserId)) { continue }
+
+			$logOnDateTime = [datetimeoffset]::MinValue
+			if (-not [datetimeoffset]::TryParse([string]$loggedOnUser.lastLogOnDateTime, [ref]$logOnDateTime)) { continue }
+			if ($null -eq $latestLoggedOnUser -or $logOnDateTime -gt $latestLogOnDateTime) {
+				$latestLoggedOnUser = $loggedOnUser
+				$latestLogOnDateTime = $logOnDateTime
+			}
+		}
+
+		if ($null -eq $latestLoggedOnUser -or $primaryUserId -ieq [string]$latestLoggedOnUser.userId) { continue }
+
+		$primaryUser = if (-not [string]::IsNullOrWhiteSpace([string]$device.userPrincipalName)) {
+			[string]$device.userPrincipalName
+		}
+		elseif (-not [string]::IsNullOrWhiteSpace([string]$device.userDisplayName)) {
+			[string]$device.userDisplayName
+		}
+		else {
+			$primaryUserId
+		}
+
+		$irMismatchRows.Add([pscustomobject]@{
+			Hostname = [string]$device.deviceName
+			Platform = [string]$device.operatingSystem
+			'Primary user' = $primaryUser
+			'Last logged in user ID' = [string]$latestLoggedOnUser.userId
+			'Last logon' = [string]$latestLoggedOnUser.lastLogOnDateTime
+		})
+	}
+	$irMismatchRows = @($irMismatchRows | Sort-Object Hostname)
+	Write-IntunerTable -Rows $irMismatchRows -Property @('Hostname', 'Platform', 'Primary user', 'Last logged in user ID', 'Last logon') -TabTitle 'Primary user not equal last logged in'
+	Write-Host 'Devices without a primary-user ID or timestamped sign-in are excluded.' -ForegroundColor White
 	Wait-IntunerReport -ReturnMenu 'Device Reports'
 }
 

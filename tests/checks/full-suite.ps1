@@ -93,10 +93,10 @@ if ($userLookupText -notmatch 'Test-GraphAccess' -or
 	$functionBodies['Write-IntunerSearchMatch'] -notmatch 'ForegroundColor Green') {
 	$failures.Add('User Lookup must highlight search matches, color disabled accounts, and select single-digit results immediately.')
 }
-if ($aboutText -notmatch 'Press ENTER or ESC to return to Main Menu') {
+if ($aboutText -notmatch 'Press ENTER to return to Main Menu') {
 	$failures.Add('ABOUT must show its Main Menu navigation options.')
 }
-if ($aboutText -notmatch "Press ENTER or ESC to return to Main Menu, M to request missing scopes" -or
+if ($aboutText -notmatch "Press ENTER to return to Main Menu, M to request missing scopes" -or
 	$aboutText -notmatch 'Start-IntunerGraphScopeRequest -Scopes \$missingScopes' -or
 	$aboutText -notmatch 'missingScopes = @\(\$scopes \| Where-Object' -or
 	$aboutText -match 'Connect-MgGraph') {

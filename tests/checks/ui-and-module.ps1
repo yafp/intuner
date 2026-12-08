@@ -312,7 +312,7 @@ try {
 			Show-IntunerHeader -View 'Main Menu'
 			Write-IntunerMenuOption -Key '1' -Text 'Reports'
 			Write-IntunerMenuOption -Key '2' -Text 'Device Lookup'
-			Write-IntunerPrompt -Prompt 'Select an option or ESC to return: '
+			Write-IntunerPrompt -Prompt 'Select an option: '
 			if ($irDraws.Count -ne 0) { throw 'View construction must buffer output without drawing incomplete frames.' }
 			if ($script:irUiLines.Count -ne 2 -or $script:irUiActions.Count -ne 0 -or $script:irUiPromptSegments.Count -eq 0) { throw 'Deferred drawing must preserve content without registering menu options or footer navigation as Sidebar actions.' }
 			Write-IntunerScreen
@@ -372,7 +372,7 @@ try {
 				if ($irLayout.HasSidebar -and ($irSubmenuFrame -notmatch 'ACTIONS' -or $irSubmenuFrame -notmatch '\[1;95m\[ESC\]' -or $irSubmenuFrame -notmatch 'Return')) { throw ('Non-main menu views must show their universal Return action: {0}.' -f $irMenuView) }
 				if ($irLayout.HasSidebar -and -not $irSubmenuFrame.Contains(("{0}[6;{1}H{0}[0;90m|" -f $irEscape, (2 + $irLayout.ContentWidth)))) { throw 'Menu Sidebar cleanup must preserve the shared frame.' }
 				[void]$irCapture.GetStringBuilder().Clear()
-				Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER or ESC to return: '
+				Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER to return: '
 				Write-IntunerScreen
 				$irActionFrame = $irCapture.ToString()
 				if (($script:irUiActions.Key -join ',') -ne 'R') { throw 'Prompt navigation must not be registered as a view-specific action.' }
@@ -384,10 +384,10 @@ try {
 				if (@($script:irUiPromptSegments | Where-Object { $_.Color -ne 'White' -or $_.Bold }).Count) { throw 'Ordinary prompt words such as Enter and a must stay white.' }
 			}
 			foreach ($irCase in @(
-				@{ Prompt = 'Press S for a new search, R to reload, or ENTER or ESC to return: '; Keys = @('S', 'R'); Expected = 'Press ENTER or ESC to return: ' }
-				@{ Prompt = 'Press L to list unlinked, R to reload, or ENTER or ESC to return, C to export CSV: '; Keys = @('1', 'R', 'C'); Expected = 'Press ENTER or ESC to return: ' }
-				@{ Prompt = 'Press ENTER or ESC to return to Main Menu, M to request missing scopes, R to reconnect after approval: '; Keys = @('1', '2'); Expected = 'Press ENTER or ESC to return to Main Menu: ' }
-				@{ Prompt = 'Press C to export CSV, or ENTER or ESC to return: '; Keys = @('C'); Expected = 'Press ENTER or ESC to return: ' }
+				@{ Prompt = 'Press S for a new search, R to reload, or ENTER to return: '; Keys = @('S', 'R'); Expected = 'Press ENTER to return: ' }
+				@{ Prompt = 'Press L to list unlinked, R to reload, or ENTER to return, C to export CSV: '; Keys = @('1', 'R', 'C'); Expected = 'Press ENTER to return: ' }
+				@{ Prompt = 'Press ENTER to return to Main Menu, M to request missing scopes, R to reconnect after approval: '; Keys = @('1', '2'); Expected = 'Press ENTER to return to Main Menu: ' }
+				@{ Prompt = 'Press C to export CSV, or ENTER to return: '; Keys = @('C'); Expected = 'Press ENTER to return: ' }
 				@{ Prompt = 'Press R to reload: '; Keys = @('R'); Expected = '' }
 				@{ Prompt = 'Press L to list devices without user, R to reload: '; Keys = @('1', 'R'); Expected = '' }
 			)) {
@@ -418,7 +418,7 @@ try {
 				foreach ($irAction in @(@('S', 'Sync'), @('C', 'Compliance policies'), @('P', 'Configuration policies'), @('A', 'Apps'), @('T', 'Scripts'))) {
 					$script:irUiActions.Add([pscustomobject]@{ Key = $irAction[0]; Text = $irAction[1] })
 				}
-				Write-IntunerPrompt -Prompt 'Press ENTER for another device, or ESC to return: '
+				Write-IntunerPrompt -Prompt 'Press ENTER for another device: '
 				$irTestWidth = 64
 				[void]$irCapture.GetStringBuilder().Clear()
 				Write-IntunerScreen
@@ -433,7 +433,7 @@ try {
 				$irResizedFrame = $irCapture.ToString()
 				if ($irResizedFrame -notmatch 'ACTIONS' -or [regex]::Matches($irResizedFrame, 'Compliance policies').Count -ne 1) { throw 'Resizing must restore the Sidebar without duplicating its actions.' }
 				Show-IntunerHeader -View 'Reports -> Example'
-				Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER or ESC to return, C to export CSV: '
+				Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER to return, C to export CSV: '
 				foreach ($irTestWidth in @(110, 64)) {
 					[void]$irCapture.GetStringBuilder().Clear()
 					Write-IntunerScreen
@@ -446,7 +446,7 @@ try {
 				}
 				$irTestWidth = 110
 				Show-IntunerHeader -View 'Reports -> Paginated example'
-				Write-IntunerPrompt -Prompt 'Press S for a new search, R to reload, or ENTER or ESC to return, C to export CSV, L to show details: '
+				Write-IntunerPrompt -Prompt 'Press S for a new search, R to reload, or ENTER to return, C to export CSV, L to show details: '
 				for ($irIndex = 0; $irIndex -lt ($irLayout.BodyHeight + 2); $irIndex++) { Write-Host "Result $irIndex" }
 				[void]$irCapture.GetStringBuilder().Clear()
 				Write-IntunerScreen
@@ -488,11 +488,11 @@ try {
 			$irHighlightedKeys = @($script:irUiPromptSegments | Where-Object { $_.Color -eq 'Magenta' -and $_.Bold } | ForEach-Object { $_.Text })
 			if (($irHighlightedKeys -join '|') -ne ($irNavigationKeys -join '|')) { throw 'Navigation keys must be individually highlighted in bold magenta.' }
 			Show-IntunerHeader -View 'Reports -> Device Reports -> OS Versions -> Windows'
-			Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER or ESC to return to Device Reports: '
+			Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER to return to Device Reports: '
 			if ($script:irUiPromptSegments.Count -eq 0 -or $script:irUiCapturingPrompt -or ($script:irUiActions.Key -join ',') -ne 'R') { throw 'OS Versions must retain its prompt and Reload action for responsive rendering.' }
 			[void]$irCapture.GetStringBuilder().Clear()
 			Show-IntunerHeader -View 'Intune Service Health'
-			Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER or ESC to return to Main Menu: '
+			Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER to return to Main Menu: '
 			if ($script:irUiPromptSegments.Count -eq 0 -or $script:irUiCapturingPrompt -or ($script:irUiActions.Key -join ',') -ne 'R') { throw 'Service Health must retain its prompt and Reload action for responsive rendering.' }
 			for ($irLineIndex = 0; $irLineIndex -lt ($irLayout.BodyHeight + 2); $irLineIndex++) { Write-Host ('Health item {0}' -f $irLineIndex) }
 			Write-IntunerScreen
