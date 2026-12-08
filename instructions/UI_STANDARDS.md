@@ -192,6 +192,17 @@ When terminal dimensions change:
 - Do not allow table content to overwrite the Sidebar or other UI areas.
 - Use the available Content width efficiently.
 
+
+### TABs
+- TABs should always have a clear name followed by the number of shown data-records in brackets. (Example: "iOS (10)")
+- A view should have in general only 1 TAB out of the box (exceptions are reports for multiple platform - then each platform gets on TAB)
+- Actions being selected on the right sidebar - can open additional TABs - which should appear to the right of the original TAB.
+
+### TABLES
+- Tables should use Terminal.GUI where possible.
+- In the footer of the GUI - above the data operation time measurements area - we should display a full line search field - which allows live-filtering the loaded data locally while typing. The search field should be eye-catching with a contrast background (white) and a focus-catching border (magenta).
+
+
 ### SEARCH INTERFACES
 
 - Search interfaces must use the global UI layout.
