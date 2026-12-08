@@ -65,6 +65,7 @@ namespace Intuner.TerminalGui
         public bool SkipMenuLabels;
         public string[] MenuKeys;
         public string[] MenuTextColors;
+        public string AlertColumn;
         public string LinkColumn;
         public string[] LinkUrls;
     }
@@ -444,6 +445,8 @@ namespace Intuner.TerminalGui
         public string Prompt;
         public string Timing;
         public bool SingleKey;
+        public bool LiveFilter;
+        public string InitialInputText;
         public int IdleTimeoutSeconds;
         public Grid[] Grids;
         public Shortcut[] Shortcuts;
@@ -476,6 +479,7 @@ namespace Intuner.TerminalGui
         private string timingText;
         private int frame;
         private int lastWidth = -1;
+        private object[][] liveFilterRows;
         private sealed class ViewPosition
         {
             public string Tab;
@@ -591,6 +595,30 @@ namespace Intuner.TerminalGui
             answered.Set();
         }
 
+        private void ApplyLiveFilter(string filter)
+        {
+            if (liveFilterRows == null || tables.Count == 0 || screen.Grids.Length == 0) return;
+            var table = tables[0];
+            var data = screen.Grids[0].Data;
+            int selectedRow = table.SelectedRow;
+            data.BeginLoadData();
+            try
+            {
+                data.Rows.Clear();
+                foreach (var values in liveFilterRows)
+                {
+                    if (String.IsNullOrEmpty(filter) || values.Any(value =>
+                        (Convert.ToString(value) ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0))
+                        data.Rows.Add((object[])values.Clone());
+                }
+            }
+            finally { data.EndLoadData(); }
+            table.SelectedRow = data.Rows.Count == 0 ? 0 : Math.Min(Math.Max(0, selectedRow), data.Rows.Count - 1);
+            if (data.Rows.Count > 0) table.EnsureSelectedCellIsVisible();
+            table.SetNeedsDisplay();
+            tabs.SetNeedsDisplay();
+        }
+
         private void HandleKey(View.KeyEventEventArgs args)
         {
             if (!waiting) { args.Handled = true; return; }
@@ -654,6 +682,9 @@ namespace Intuner.TerminalGui
             var timer = Stopwatch.StartNew();
             foreach (var old in new List<View>(window.Subviews)) { window.Remove(old); old.Dispose(); }
             screen = value;
+            liveFilterRows = value.LiveFilter && value.Grids != null && value.Grids.Length > 0
+                ? value.Grids[0].Data.Rows.Cast<DataRow>().Select(row => row.ItemArray.ToArray()).ToArray()
+                : null;
             ThemePalette.Current = value.Theme ?? "Transylvania (Default)";
             window.ColorScheme = GrayColors();
             ViewPosition saved;
@@ -741,14 +772,17 @@ namespace Intuner.TerminalGui
                     table.EnsureSelectedCellIsVisible();
                     args.Handled = true;
                 };
-                table.Style.AlwaysShowHeaders = true;
+                table.Style.AlwaysShowHeaders = String.IsNullOrEmpty(grid.AlertColumn);
                 table.Style.InvertSelectedCellFirstCharacter = false;
                 table.ColorScheme.HotNormal = ThemePalette.Selection;
                 table.ColorScheme.HotFocus = table.ColorScheme.HotNormal;
                 foreach (DataColumn column in grid.Data.Columns)
                 {
                     var style = table.Style.GetOrCreateColumnStyle(column);
-                    style.MaxWidth = column.ColumnName == "Title" || column.ColumnName == "URL" ||
+                    bool menuAlert = column.ColumnName == grid.AlertColumn;
+                    style.MaxWidth = menuAlert
+                        ? Math.Max(6, grid.Data.Rows.Cast<DataRow>().Select(row => (Convert.ToString(row[column]) ?? "").Length + 2).DefaultIfEmpty(6).Max())
+                        : column.ColumnName == "Title" || column.ColumnName == "URL" ||
                         (grid.SkipMenuLabels && column.ColumnName == "Option")
                         ? Math.Max(55, grid.Data.Rows.Cast<DataRow>().Select(row => (Convert.ToString(row[column]) ?? "").Length + 2).DefaultIfEmpty(55).Max())
                         : 55;
@@ -759,7 +793,10 @@ namespace Intuner.TerminalGui
                     {
                         var cellValue = Convert.ToString(cell.CellValue);
                         var healthStatus = column.ColumnName == "Status" && value.View == "Intune Service Health";
-                        var colors = column.ColumnName == grid.LinkColumn
+                        var menuAlert = column.ColumnName == grid.AlertColumn;
+                        var colors = menuAlert
+                            ? ColorsFor(Color.BrightRed)
+                            : column.ColumnName == grid.LinkColumn
                             ? ColorsFor(Color.BrightCyan)
                             : grid.ActivateMenu && column.ColumnName == "Key"
                                 ? ColorsFor(Color.BrightMagenta)
@@ -776,8 +813,17 @@ namespace Intuner.TerminalGui
                                     grid.MenuTextColors[cell.RowIndex] == "Red"
                                     ? ColorsFor(Color.BrightRed)
                                 : healthStatus ? ServiceHealthColors(cellValue) : CellColors(cellValue);
-                        colors.HotNormal = table.ColorScheme.HotNormal;
-                        colors.HotFocus = table.ColorScheme.HotFocus;
+                        if (menuAlert && cell.RowIndex == table.SelectedRow)
+                        {
+                            var selectedBackground = ThemePalette.Current == "Solarized Light" ? Color.DarkGray : Color.White;
+                            colors.HotNormal = ThemePalette.Make(Color.BrightRed, selectedBackground);
+                            colors.HotFocus = colors.HotNormal;
+                        }
+                        else
+                        {
+                            colors.HotNormal = table.ColorScheme.HotNormal;
+                            colors.HotFocus = table.ColorScheme.HotFocus;
+                        }
                         return colors;
                     };
                 }
@@ -919,6 +965,8 @@ namespace Intuner.TerminalGui
             {
                 if (args.KeyEvent.Key == Key.Enter) { Complete(input.Text.ToString()); args.Handled = true; }
             };
+            if (value.LiveFilter) input.TextChanged += args => ApplyLiveFilter(input.Text.ToString());
+            if (!String.IsNullOrEmpty(value.InitialInputText)) input.Text = value.InitialInputText;
             View inputContainer = input;
             if (borderInput)
             {

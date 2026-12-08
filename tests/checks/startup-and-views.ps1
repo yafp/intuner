@@ -30,7 +30,12 @@ try {
 	& {
 		$irDefinition = $functions | Where-Object { $_.Name -eq 'Connect-IntunerGraph' }
 		Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
-		$irTest = @{ Context = $null; Answer = ''; Mode = 'Success'; Parameters = $null; Prompts = 0 }
+		$irTest = @{ Context = $null; Answer = ''; Mode = 'Success'; Parameters = $null; Prompts = 0; GraphLoaded = $false; Imports = 0; Spinners = 0 }
+		$irPreviousConnectionInitialized = $script:irGraphConnectionInitialized
+		$script:irGraphConnectionInitialized = $false
+		function Get-Module { param($Name) if ($Name -eq 'Microsoft.Graph.Authentication' -and $irTest.GraphLoaded) { return [pscustomobject]@{ Name = $Name } } }
+		function Import-Module { param($Name, $ErrorAction) if ($Name -ne 'Microsoft.Graph.Authentication') { throw 'Unexpected module import.' }; $irTest.GraphLoaded = $true; $irTest.Imports++ }
+		function Invoke-WithSpinner { param($Action) $irTest.Spinners++; & $Action }
 		function Get-MgContext { param($ErrorAction) return $irTest.Context }
 		function Get-MgEnvironment { param($Name, $ErrorAction) return @{ GraphEndpoint = $(if ($Name -eq 'USGov') { 'https://graph.microsoft.us' } else { 'https://graph.microsoft.com' }) } }
 		function Connect-MgGraph {
@@ -42,19 +47,27 @@ try {
 		function Show-IntunerHeader { param($View) }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $irTest.Prompts++; return $irTest.Answer }
 		function Write-Host { param($Object, $ForegroundColor, [switch]$NoNewline) }
-		if (-not (Connect-IntunerGraph) -or $irTest.Parameters.Scopes[0] -ne 'https://graph.microsoft.com/.default' -or $irTest.Parameters.ContextScope -ne 'Process' -or $irTest.Prompts -ne 1) { throw 'Fresh startup must request consented defaults with Process context.' }
+		if (-not (Connect-IntunerGraph) -or $irTest.Parameters.Scopes[0] -ne 'https://graph.microsoft.com/.default' -or $irTest.Parameters.ContextScope -ne 'Process' -or $irTest.Prompts -ne 1 -or $irTest.Imports -ne 1 -or $irTest.Spinners -ne 1) { throw 'First Graph use must lazy-load authentication, then request consented defaults with Process context.' }
+		$script:irGraphConnectionInitialized = $false
 		$irTest.Context = [pscustomobject]@{ AuthType = 'Delegated'; Scopes = @('User.Read.All'); Account = 'user@contoso.com'; ClientId = 'client'; TenantId = 'tenant'; Environment = 'USGov' }
 		$irTest.Prompts = 0
 		if (-not (Connect-IntunerGraph)) { throw 'Existing delegated session refresh failed.' }
 		if ($irTest.Parameters.Scopes[0] -ne 'https://graph.microsoft.us/.default' -or $irTest.Parameters.LoginHint -ne 'user@contoso.com' -or $irTest.Parameters.ClientId -ne 'client' -or $irTest.Parameters.TenantId -ne 'tenant' -or $irTest.Parameters.Environment -ne 'USGov' -or $irTest.Prompts -ne 0) { throw 'Existing account, tenant, client or cloud was lost.' }
+		$irTest.Parameters = $null
+		if (-not (Connect-IntunerGraph) -or $null -ne $irTest.Parameters) { throw 'An initialized Graph session must not reconnect for each feature.' }
+		$script:irGraphConnectionInitialized = $false
 		$irTest.Mode = 'Failure'
 		if (Connect-IntunerGraph) { throw 'Failed sign-in must not report success.' }
+		$script:irGraphConnectionInitialized = $false
 		$irTest.Context = $null; $irTest.Answer = ''; $irTest.Mode = 'NoContext'
 		if (Connect-IntunerGraph) { throw 'Sign-in without a context must not report success.' }
+		$script:irGraphConnectionInitialized = $false
 		$irTest.Context = $null; $irTest.Answer = 'N'; $irTest.Parameters = $null
 		if ((Connect-IntunerGraph) -or $null -ne $irTest.Parameters) { throw 'Declined connection must not authenticate.' }
+		$script:irGraphConnectionInitialized = $false
 		$irTest.Context = [pscustomobject]@{ AuthType = 'AppOnly' }; $irTest.Parameters = $null
 		if (-not (Connect-IntunerGraph) -or $null -ne $irTest.Parameters) { throw 'App-only session must be unchanged.' }
+		$script:irGraphConnectionInitialized = $irPreviousConnectionInitialized
 		$irAboutText = $functionBodies['Show-AboutIntuner']
 		if ($irAboutText -match 'Other scopes enabled|\$irAdditionalScopes' -or
 			$irAboutText -notmatch 'Write-IntunerTable\s+-Rows\s+\$irScopeRows\s+-Property\s+@\(''Scope'', ''Status'', ''URL''\)\s+-LinkColumn ''URL''\s+-LinkUrls' -or
@@ -74,6 +87,7 @@ try {
 		$script:tenantNameScopes = @('Organization.Read.All')
 		$script:irTenantNameAlternatives = @('Directory.Read.All', 'Organization.ReadWrite.All', 'Directory.ReadWrite.All')
 		$irTest = @{ Context = [pscustomobject]@{ TenantId = 'tenant-id'; AuthType = 'Delegated'; Scopes = @('User.Read'); Environment = 'Global' }; Requests = 0; Mode = 'Success'; Required = @() }
+		function Get-Module { param($Name) if ($Name -eq 'Microsoft.Graph.Authentication') { return [pscustomobject]@{ Name = $Name } } }
 		function Get-MgContext { param($ErrorAction) return $irTest.Context }
 		function Test-GraphAccess { param($RequiredScopes, [switch]$NoWaitOnMissingScopes) $irTest.Required = @($RequiredScopes); return $true }
 		function Get-MgEnvironment { param($Name, $ErrorAction) return @{ GraphEndpoint = 'https://graph.microsoft.com' } }
@@ -119,7 +133,9 @@ try {
 		$script:intunerDescriptionLong = ''
 		$script:intunerVersion = '0.4.20261206-224610'
 		$irTest = @{ Context = $null; Lines = [collections.generic.list[string]]::new(); Tables = [collections.generic.list[object]]::new(); Answers = [collections.generic.queue[string]]::new(); Requested = @(); Reconnect = @() }
+		function Get-Module { param($Name) if ($Name -eq 'Microsoft.Graph.Authentication') { return [pscustomobject]@{ Name = $Name } } }
 		function Get-MgContext { param($ErrorAction) return $irTest.Context }
+		function Connect-IntunerGraph { return $true }
 		function Test-IntunerApplicationAuth { param($Context) return $null -eq $Context -or $Context.AuthType -ne 'Delegated' }
 		function Show-IntunerHeader { param($View) }
 		function Write-Host { param($Object, $ForegroundColor, [switch]$NoNewline) $irTest.Lines.Add([string]$Object) }

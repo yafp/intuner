@@ -68,13 +68,31 @@ try {
 	if ($moduleInfo.ExportedCommands.Count -ne 1 -or -not $moduleInfo.ExportedCommands.ContainsKey('Start-Intuner')) {
 		throw 'The root module must export only Start-Intuner.'
 	}
+	& $moduleInfo {
+		if ((Get-Command Show-DeviceLookupMenu -ErrorAction SilentlyContinue) -or
+			(Get-Command Show-ReportCategoriesMenu -ErrorAction SilentlyContinue) -or
+			(Get-Command Show-IntunerAuditMenu -ErrorAction SilentlyContinue)) {
+			throw 'Feature modules must remain unloaded until requested.'
+		}
+		Import-IntunerFeatureModules -Group Audit
+		if (-not (Get-Command Show-IntunerAuditMenu -ErrorAction SilentlyContinue) -or
+			(Get-Command Show-DeviceLookupMenu -ErrorAction SilentlyContinue)) {
+			throw 'Loading one feature group must not load other feature modules.'
+		}
+		Import-IntunerFeatureModules -Group Reports
+		if (-not (Get-Command Write-IntunerTable -ErrorAction SilentlyContinue) -or
+			(Get-Command Show-DeviceLookupMenu -ErrorAction SilentlyContinue) -or
+			(Get-Command Show-IntunerGlobalSearch -ErrorAction SilentlyContinue)) {
+			throw 'Settings and About must load the shared table renderer without activating Graph feature modules.'
+		}
+	}
 	$irLauncherHelp = Get-Help $appPath -Full
 	if ($irLauncherHelp.Synopsis -ne 'Starts the interactive Intuner application.' -or @($irLauncherHelp.Examples.Example).Count -lt 2) {
 		throw 'The launcher must expose its comment-based help and examples without starting Intuner.'
 	}
 	$irExpectedMetadata = Import-PowerShellDataFile -Path (Join-Path $irSourcePath 'Intuner.psd1')
-	if ('Microsoft.Graph.Authentication' -notin @($irExpectedMetadata.RequiredModules)) {
-		throw 'The module manifest must declare Microsoft.Graph.Authentication as a required module.'
+	if ('Microsoft.Graph.Authentication' -in @($irExpectedMetadata.RequiredModules)) {
+		throw 'The module manifest must not load Microsoft.Graph.Authentication during startup.'
 	}
 	$irDependencyDefinition = $functions | Where-Object { $_.Name -eq 'Test-IntunerGraphAuthenticationDependency' }
 	if ($null -eq $irDependencyDefinition) {
@@ -91,7 +109,7 @@ try {
 		}
 		function Write-Host { param($Object, $ForegroundColor) $irDependencyTest.Messages.Add([string]$Object) }
 		if (Test-IntunerGraphAuthenticationDependency) { throw 'A missing Graph dependency must fail its check.' }
-		if (-not ($irDependencyTest.Messages -contains 'Required PowerShell module Microsoft.Graph.Authentication is not installed.') -or
+		if (-not ($irDependencyTest.Messages -contains 'Microsoft.Graph.Authentication is not installed; Graph-backed features are unavailable.') -or
 			-not ($irDependencyTest.Messages -contains 'Install-Module -Name Microsoft.Graph.Authentication -Scope CurrentUser -Repository PSGallery')) {
 			throw 'A missing Graph dependency must display installation guidance.'
 		}

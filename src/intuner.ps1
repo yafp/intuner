@@ -1,8 +1,8 @@
 ﻿#requires -Version 5.1
 
-# - INTUNER 0.4.20261208-081657: Graph-based Intune reporting and device assistance.
+# - INTUNER 0.4.20261208-135517: Graph-based Intune reporting and device assistance.
 # - Menu-driven search, device/user lookup, reports, audits, hygiene, and service health.
-# - Requires PowerShell 5.1+, Microsoft.Graph.Authentication, and restored Terminal.Gui dependencies.
+# - Requires PowerShell 5.1+ and restored Terminal.Gui dependencies; Graph Authentication loads for Graph features.
 # - Graph operations require an active connection and their feature-specific scopes.
 # - Loads the application module and starts the interactive menu.
 
@@ -12,7 +12,9 @@
 .DESCRIPTION
     Imports the Intuner module and starts its menu for Microsoft Intune searches,
     lookups, reports, audit history, and configuration hygiene.
-    Intuner asks before signing in if no Microsoft Graph connection exists.
+    The Main Menu opens before loading or connecting Microsoft Graph. After a
+    three-second idle delay, or when a Graph-backed feature is selected, Intuner
+    loads Graph Authentication and asks before signing in when needed.
 .EXAMPLE
     .\src\intuner.ps1
 
@@ -23,7 +25,8 @@
     Displays help for the launcher without starting the application.
 .NOTES
     Requires an interactive terminal, PowerShell 5.1 or newer, and
-    Microsoft.Graph.Authentication, and restored Terminal.Gui dependencies.
+    restored Terminal.Gui dependencies. Microsoft.Graph.Authentication is required
+    for Graph-backed features.
     Graph queries require appropriate permissions.
 .LINK
     https://github.com/yafp/intuner
@@ -56,7 +59,7 @@ function Test-IntunerGraphAuthenticationDependency {
 		return $true
 	}
 
-	Write-Host 'Required PowerShell module Microsoft.Graph.Authentication is not installed.' -ForegroundColor Red
+	Write-Host 'Microsoft.Graph.Authentication is not installed; Graph-backed features are unavailable.' -ForegroundColor Red
 	Write-Host 'Install it for your user, then start INTUNER again:' -ForegroundColor Yellow
 	Write-Host 'Install-Module -Name Microsoft.Graph.Authentication -Scope CurrentUser -Repository PSGallery' -ForegroundColor Cyan
 	return $false

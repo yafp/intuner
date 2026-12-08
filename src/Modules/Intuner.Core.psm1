@@ -121,7 +121,7 @@ function Write-IntunerPrompt {
 	$script:irUiPromptSegments = [System.Collections.Generic.List[object]]::new()
 	if ($script:irUiActive) {
 		$script:irUiCapturingPrompt = $true
-		$actionMatches = if ($prompt -match '^Press ') { [regex]::Matches($prompt, '(?i)\b(?<key>ENTER|ESC|PAGE UP|PAGE DOWN|[A-Z])\s+(?:to|for)\s+(?<description>[^,;:.]+)') } else { @() }
+		$actionMatches = if ($prompt -match '^Press ') { [regex]::Matches($prompt, '(?i)\b(?<key>ENTER|ESC|PAGE UP|PAGE DOWN|[A-Z0-9])\s+(?:to|for)\s+(?<description>[^,;:.]+)') } else { @() }
 		foreach ($match in $actionMatches) {
 			$key = $match.Groups['key'].Value.ToUpperInvariant()
 			if ($key -in @('ENTER', 'ESC', 'PAGE UP', 'PAGE DOWN')) { continue }
@@ -130,7 +130,7 @@ function Write-IntunerPrompt {
 		}
 		if ($prompt -match '^Press ') {
 			$numberedActions = @(Get-IntunerNumberedActions -Actions $script:irUiActions.ToArray())
-			$prompt = [regex]::Replace($prompt, '(?i)\b(?<key>[A-Z])(?=\s+(?:to|for)\s+)', {
+			$prompt = [regex]::Replace($prompt, '(?i)\b(?<key>[A-Z0-9])(?=\s+(?:to|for)\s+)', {
 				param($match)
 				$action = @($numberedActions | Where-Object { $_.OriginalKey -eq $match.Groups['key'].Value } | Select-Object -First 1)
 				if ($action.Count) { return $action[0].Key }
@@ -340,6 +340,10 @@ function Read-IntunerInput {
 	    Accept a menu or reload key immediately, without requiring ENTER.
 	.PARAMETER idleTimeoutSeconds
 	    Return IDLE after this many seconds without input; zero disables the timeout.
+	.PARAMETER liveFilter
+	    Filter the first displayed native table as the user edits the input.
+	.PARAMETER initialInputText
+	    Text prefilled in the editable input field.
 	.EXAMPLE
 	    Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
 	.EXAMPLE
@@ -349,13 +353,13 @@ function Read-IntunerInput {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	param([Parameter(Mandatory)][string]$prompt, [switch]$singleKey, [int]$idleTimeoutSeconds = 0)
+	param([Parameter(Mandatory)][string]$prompt, [switch]$singleKey, [int]$idleTimeoutSeconds = 0, [switch]$liveFilter, [string]$initialInputText = '')
 
 	$cacheSelection = $null -ne $script:reportSelections -and $prompt -match '^Select a platform|^Enter battery-health threshold|^Select search categories|^Enter search term|^Search with words|^Enter audit|^Enter hygiene|^Select hygiene'
 	if ($cacheSelection -and $script:reportSelections.ContainsKey($prompt)) { return $script:reportSelections[$prompt] }
 	if ($script:irTerminalGuiActive) {
 		Write-IntunerPrompt -Prompt $prompt
-		$selection = $script:irTerminalGuiSession.Read((Get-IntunerTerminalGuiScreen -Prompt $prompt -SingleKey:$singleKey -IdleTimeoutSeconds $idleTimeoutSeconds))
+		$selection = $script:irTerminalGuiSession.Read((Get-IntunerTerminalGuiScreen -Prompt $prompt -SingleKey:$singleKey -IdleTimeoutSeconds $idleTimeoutSeconds -LiveFilter:$liveFilter -InitialInputText $initialInputText))
 		if ($cacheSelection -and -not $singleKey -and $selection -notin @('', 'ESC')) { $script:reportSelections[$prompt] = $selection }
 		return $selection
 	}
@@ -363,8 +367,8 @@ function Read-IntunerInput {
 	Write-IntunerPrompt -Prompt $prompt
 	$numberedActions = if ($singleKey -and $script:irUiActive) { @(Get-IntunerNumberedActions -Actions $script:irUiActions.ToArray()) } else { @() }
 	$script:irUiInputBuffer = ''
-	Write-IntunerScreen -Prompt $prompt
-	$inputText = [System.Text.StringBuilder]::new()
+	$inputText = [System.Text.StringBuilder]::new($initialInputText)
+	Write-IntunerScreen -Prompt $prompt -InputText $inputText.ToString()
 	$lastWidth = [int]$Host.UI.RawUI.WindowSize.Width
 	$lastHeight = [int]$Host.UI.RawUI.WindowSize.Height
 	$idleSince = [datetime]::UtcNow
@@ -886,7 +890,7 @@ function Set-IntunerTenantHeader {
 	#>
 	$script:irTenantDisplayName = ''
 	$script:irTenantHeaderWarning = ''
-	if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue)) { return }
+	if (-not (Get-Module -Name 'Microsoft.Graph.Authentication')) { return }
 
 	$context = Get-MgContext -ErrorAction SilentlyContinue
 	if ($null -eq $context) { return }
@@ -1400,7 +1404,7 @@ function Exit-Intuner {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	$context = if (Get-Command Get-MgContext -ErrorAction SilentlyContinue) { Get-MgContext -ErrorAction SilentlyContinue }
+	$context = if (Get-Module -Name 'Microsoft.Graph.Authentication') { Get-MgContext -ErrorAction SilentlyContinue }
 	if ($null -ne $context) {
 		Write-Host
 				$disconnect = Read-IntunerInput -Prompt 'Disconnect Microsoft Graph before exiting? (y/N): ' -SingleKey
@@ -1466,10 +1470,27 @@ function Connect-IntunerGraph {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	$context = if (Get-Command Get-MgContext -ErrorAction SilentlyContinue) { Get-MgContext -ErrorAction SilentlyContinue }
+	$script:irGraphConnectionAttempted = $true
+	if (-not (Get-Module -Name 'Microsoft.Graph.Authentication')) {
+		try {
+			[void](Invoke-WithSpinner -Action { Import-Module -Name 'Microsoft.Graph.Authentication' -ErrorAction Stop })
+		}
+		catch {
+			Write-Host ('Could not load Microsoft Graph Authentication: {0}' -f $_.Exception.Message) -ForegroundColor Red
+			return $false
+		}
+	}
+
+	if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue)) {
+		Write-Host 'Microsoft Graph Authentication commands are not available after loading the module.' -ForegroundColor Red
+		return $false
+	}
+	$context = Get-MgContext -ErrorAction SilentlyContinue
 	if ($null -ne $context -and $context.AuthType -ne 'Delegated') {
+		$script:irGraphConnectionInitialized = $true
 		return $true
 	}
+	if ($null -ne $context -and $script:irGraphConnectionInitialized) { return $true }
 
 	Show-IntunerHeader -View 'Connect to Microsoft Graph'
 	if ($null -eq $context) {
@@ -1477,13 +1498,13 @@ function Connect-IntunerGraph {
 		$connect = Read-IntunerInput -Prompt 'Connect to Microsoft Graph now? (Y/n): ' -SingleKey
 		if ([string]::IsNullOrWhiteSpace($connect)) { $connect = 'Y' }
 		if ($connect -notmatch '^(y|yes)$') {
-			Write-Host 'INTUNER will close because a Graph connection is required.' -ForegroundColor Blue
+			Write-Host 'INTUNER will return to the Main Menu without a Graph connection.' -ForegroundColor Blue
 			return $false
 		}
 	}
 
 	if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue) -or -not (Get-Command Connect-MgGraph -ErrorAction SilentlyContinue)) {
-		Write-Host 'Microsoft Graph PowerShell is not available. Install/import the Microsoft.Graph module and try again.' -ForegroundColor Red
+		Write-Host 'Microsoft Graph Authentication commands are not available after loading the module.' -ForegroundColor Red
 		return $false
 	}
 
@@ -1518,6 +1539,7 @@ function Connect-IntunerGraph {
 		return $false
 	}
 
+	$script:irGraphConnectionInitialized = $true
 	Write-Host 'Connected to Microsoft Graph.' -ForegroundColor Green
 	return $true
 }
@@ -1684,7 +1706,7 @@ function Show-AboutIntuner {
 		   Write-Host ('{0,-14}{1}' -f 'Version', $script:intunerVersion) -ForegroundColor White
 		   Write-Host ('{0,-14}{1}' -f 'GitHub URL', 'https://github.com/yafp/intuner') -ForegroundColor White
 
-		   $context = if (Get-Command Get-MgContext -ErrorAction SilentlyContinue) { Get-MgContext -ErrorAction SilentlyContinue }
+		   $context = if (Get-Module -Name 'Microsoft.Graph.Authentication') { Get-MgContext -ErrorAction SilentlyContinue }
 		   $grantedScopes = if ($null -ne $context) { @($context.Scopes) } else { @() }
 		   $tenantNameAlternative = @($grantedScopes | Where-Object { $_ -in $script:irTenantNameAlternatives }).Count -gt 0 -or ($null -ne $context -and $context.AuthType -eq 'Delegated' -and 'User.Read' -in $grantedScopes)
 		   $tenantScopes = if ('Organization.Read.All' -in $grantedScopes -or -not $tenantNameAlternative) { $script:tenantNameScopes } else { @() }
@@ -1701,11 +1723,22 @@ function Show-AboutIntuner {
 		   Write-Host
 		   $action = Read-IntunerInput -Prompt 'Press ENTER to return to Main Menu, M to request missing scopes, R to reconnect after approval: ' -SingleKey
 		   if ($action -eq 'R') {
+			   if ($null -eq $context) {
+				   if (-not (Connect-IntunerGraph)) { return }
+				   Set-IntunerTenantHeader
+				   continue
+			   }
+			   if (-not (Connect-IntunerGraph)) { continue }
 			   if (Update-IntunerGraphScopes -Scopes $scopes) { Set-IntunerTenantHeader }
 			   [void](Read-IntunerInput -Prompt 'Press ENTER to return to About Intuner: ')
 			   continue
 		   }
 		   if ($action -ne 'M') { return }
+		   if ($null -eq $context) {
+			   if (-not (Connect-IntunerGraph)) { return }
+			   Set-IntunerTenantHeader
+			   continue
+		   }
 
 		   if (Test-IntunerApplicationAuth -Context $context) {
 			   Write-Host 'Application permissions must be granted to the app by an administrator; delegated scope requests do not change app-only permissions.' -ForegroundColor Yellow

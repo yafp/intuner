@@ -7,6 +7,7 @@
 
 - **MainMenu**
   - [#7](https://github.com/yafp/intuner/issues/7) - Adding a new Microsoft URL to the main menu - to easily access what Microsoft is currently developing
+  - [#51](https://github.com/yafp/intuner/issues/51) - Fixed the broken coloring for Intune Health issues
 
 - **Global Search:** Now displays Results for: <search phrase> in the results view
   - [#18](https://github.com/yafp/intuner/issues/18) - Improving menu for Global Search
@@ -34,7 +35,8 @@
   - [#30](https://github.com/yafp/intuner/issues/30) - Improving windows compliance reporting
   - [#34](https://github.com/yafp/intuner/issues/34) - Minor adjustments to the Device Sync Age report
   - [#45](https://github.com/yafp/intuner/issues/45) - New report: Primary user != last logged in
-
+  - [#53](https://github.com/yafp/intuner/issues/53) - Improved devices without primary user report
+  
 - **Audit:** 
   - Changes during last x days: Audit events now begin on the summary page; use PgDn for more.
   - [#19](https://github.com/yafp/intuner/issues/19) - Improving table output
@@ -54,6 +56,7 @@
   - [#40](https://github.com/yafp/intuner/issues/40) - Show info URL for each scope
 
 - **General/Misc:**
+  - [#52](https://github.com/yafp/intuner/issues/52) - Themes - Introducing storing user-selected themes
   - [#39](https://github.com/yafp/intuner/issues/39) - Introducing basic support for themes within "Settings"
   - [#38](https://github.com/yafp/intuner/issues/38) - Introducing Terminal.GUI (https://github.com/tui-cs/Terminal.Gui)
   - [#37](https://github.com/yafp/intuner/issues/37) - Dependency check for Microsoft.Graph.Authentication #37

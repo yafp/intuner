@@ -1,6 +1,6 @@
 try {
 	& {
-		foreach ($name in @('ConvertTo-IntunerTerminalGuiTable', 'Read-IntunerInput', 'Invoke-WithSpinner', 'Start-Intuner', 'Show-IntunerSettings')) {
+		foreach ($name in @('ConvertTo-IntunerTerminalGuiTable', 'Read-IntunerInput', 'Invoke-WithSpinner', 'Start-Intuner', 'Show-IntunerSettings', 'Get-IntunerThemePreference', 'Save-IntunerThemePreference')) {
 			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
 			Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
 		}
@@ -50,18 +50,26 @@ try {
 		$answers = [System.Collections.Generic.Queue[string]]::new()
 		foreach ($answer in @('1', '2', 'T', '3', '4', '5', '6', 'A', 'H', 'S', '2', '3', '1', 'ESC', 'E')) { $answers.Enqueue($answer) }
 		$script:irTheme = 'Transylvania (Default)'
+		$script:irThemeOptions = @('Transylvania (Default)', 'Old-School', 'Solarized Light')
+		$script:irThemePreferenceWarning = ''
+		$originalThemePreferencePath = $script:irThemePreferencePath
+		$themePreferenceRoot = Join-Path ([IO.Path]::GetTempPath()) ('intuner-theme-test-' + [guid]::NewGuid().ToString('N'))
+		$script:irThemePreferencePath = Join-Path $themePreferenceRoot 'settings.json'
 		$themeSelections = [collections.generic.list[string]]::new()
 		$themePrompts = [collections.generic.list[string]]::new()
+		$startupIdleTimeouts = [collections.generic.list[int]]::new()
 		function Start-IntunerTerminalGui {
 			$script:irTerminalGuiActive = $true
 			$script:irTerminalGuiSession = [pscustomobject]@{}
 			$script:irTerminalGuiSession | Add-Member ScriptMethod Dispose { $events.Add('Disposed') }
 		}
+		function Import-IntunerFeatureModules { param($Group) }
+		function Invoke-WithSpinner { param($Action) & $Action }
 		function Connect-IntunerGraph { return $true }
 		function Set-IntunerTenantHeader { }
 		function Write-IntunerMenuOption { param($Key, $Text, $Alert) $menu.Add("$Key|$Text") }
 		function Write-IntunerMenuSpacer { $menu.Add('Spacer') }
-		function Read-IntunerInput { param($Prompt, [switch]$SingleKey, $IdleTimeoutSeconds) if ($Prompt -like 'Select a theme*') { $themePrompts.Add($Prompt) }; return $answers.Dequeue() }
+		function Read-IntunerInput { param($Prompt, [switch]$SingleKey, $IdleTimeoutSeconds) if ($Prompt -like 'Select a theme*') { $themePrompts.Add($Prompt) }; if ($Prompt -eq 'Select an option: ') { $startupIdleTimeouts.Add([int]$IdleTimeoutSeconds) }; return $answers.Dequeue() }
 		function Show-DeviceLookupMenu { $events.Add('Native lookup opened') }
 		function Show-UserLookupMenu { $events.Add('User lookup opened') }
 		function Show-ReportCategoriesMenu { $events.Add('Reports opened') }
@@ -73,7 +81,14 @@ try {
 		function Write-IntunerTable { param($Rows, $Property, $TabTitle) if ($TabTitle -ne 'Themes' -or ($Rows.Theme -join ',') -ne 'Transylvania (Default),Old-School,Solarized Light') { throw 'Settings must show all themes.' }; $themeSelections.Add(($Rows | Where-Object Active -eq 'Yes').Theme) }
 		function Invoke-IntunerReport { param($Action) & $Action }
 		function Exit-Intuner { }
-		Start-Intuner
+		try {
+			Start-Intuner
+		}
+		finally {
+			if (Test-Path -LiteralPath $themePreferenceRoot) { Remove-Item -LiteralPath $themePreferenceRoot -Recurse -Force }
+			$script:irThemePreferencePath = $originalThemePreferencePath
+			$script:irThemePreferenceWarning = ''
+		}
 		if ($menu[1] -ne '2|Device Lookup' -or $menu[2] -ne '3|User Lookup' -or @($menu | Where-Object { $_ -like 'T|*' }).Count -ne 0 -or
 			$menu[-8] -ne 'Spacer' -or $menu[-7] -ne 'A|About Intuner' -or $menu[-6] -ne 'S|Settings' -or $menu[-5] -ne 'H|Intune Service Health' -or
 			$menu[-4] -ne 'P|Whats new in Microsoft Intune Prod' -or $menu[-3] -ne 'D|Whats new in Microsoft Intune Development' -or
@@ -87,10 +102,37 @@ try {
 			if (@($events | Where-Object { $_ -eq $event }).Count -ne 1) { throw ('Native main menu did not invoke {0} exactly once.' -f $event) }
 		}
 		function Connect-IntunerGraph { throw 'Expected startup failure' }
+		$answers.Enqueue('1')
 		$failed = $false
 		try { Start-Intuner } catch { $failed = $_.Exception.Message -eq 'Expected startup failure' }
 		if (-not $failed -or $script:irTerminalGuiActive -or $null -ne $script:irTerminalGuiSession -or $events[-1] -ne 'Disposed') {
 			throw 'Native startup failures must propagate and release the session.'
+		}
+		$menu.Clear(); $events.Clear()
+		function Connect-IntunerGraph { throw 'Non-Graph views must not connect to Graph.' }
+		$answers.Enqueue('A'); $answers.Enqueue('E')
+		Start-Intuner
+		if (@($events | Where-Object { $_ -eq 'About opened' }).Count -ne 1 -or $script:irTerminalGuiActive -or $null -ne $script:irTerminalGuiSession) {
+			throw 'About must remain available without initializing a Graph connection.'
+		}
+		$menu.Clear(); $events.Clear(); $startupIdleTimeouts.Clear(); $script:delayedConnectCalls = 0
+		function Connect-IntunerGraph { $script:delayedConnectCalls++; $script:irGraphConnectionAttempted = $true; return $true }
+		function Set-IntunerTenantHeader { $events.Add('Tenant header refreshed') }
+		$answers.Enqueue('IDLE'); $answers.Enqueue('E')
+		Start-Intuner
+		if ($script:delayedConnectCalls -ne 1 -or @($menu | Where-Object { $_ -eq '1|Global Search' }).Count -ne 2 -or
+			$startupIdleTimeouts.Count -ne 2 -or $startupIdleTimeouts[0] -lt 1 -or $startupIdleTimeouts[0] -gt 3 -or
+			$startupIdleTimeouts[1] -ne 30 -or @($events | Where-Object { $_ -eq 'Tenant header refreshed' }).Count -ne 1) {
+			throw 'Graph must connect after the initial three-second Main Menu idle period, then refresh the tenant header.'
+		}
+		$menu.Clear(); $events.Clear(); $script:cancelConnectCalls = 0
+		function Connect-IntunerGraph { $script:cancelConnectCalls++; return $false }
+		function Set-IntunerTenantHeader { }
+		$answers.Enqueue('1'); $answers.Enqueue('E')
+		Start-Intuner
+		if ($script:cancelConnectCalls -ne 1 -or @($menu | Where-Object { $_ -eq '1|Global Search' }).Count -ne 2 -or
+			'Search opened' -in $events -or $script:irTerminalGuiActive -or $null -ne $script:irTerminalGuiSession) {
+			throw 'Declining first-use Graph sign-in must return to the Main Menu without opening the feature or closing INTUNER.'
 		}
 	}
 }
@@ -102,7 +144,10 @@ try {
 			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
 			Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
 		}
-		$state = @{ Context = $null; Suspensions = 0; Fail = $false; Messages = [System.Collections.Generic.List[string]]::new() }
+		$state = @{ Context = $null; Suspensions = 0; Fail = $false; Loaded = $false; Messages = [System.Collections.Generic.List[string]]::new() }
+		function Get-Module { param($Name) if ($Name -eq 'Microsoft.Graph.Authentication' -and $state.Loaded) { return [pscustomobject]@{ Name = $Name } } }
+		function Import-Module { param($Name, $ErrorAction) $state.Loaded = $true }
+		function Invoke-WithSpinner { param($Action) & $Action }
 		function Get-MgContext { param($ErrorAction) return $state.Context }
 		function Connect-MgGraph {
 			param($Scopes, $ContextScope, $ErrorAction)
@@ -132,6 +177,48 @@ if ($TerminalGuiSmokeTest) {
 	try {
 		$irNativeModule = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
 		& $irNativeModule {
+			$originalThemePreferencePath = $script:irThemePreferencePath
+			$originalThemePreferenceWarning = $script:irThemePreferenceWarning
+			$themePreferenceRoot = Join-Path ([IO.Path]::GetTempPath()) ('intuner-theme-test-' + [guid]::NewGuid().ToString('N'))
+			try {
+				$script:irThemePreferencePath = Join-Path $themePreferenceRoot 'settings.json'
+				$script:irThemePreferenceWarning = ''
+				Save-IntunerThemePreference -Theme 'Old-School'
+				if ((Get-IntunerThemePreference) -ne 'Old-School') { throw 'A selected theme must persist and restore.' }
+				Save-IntunerThemePreference -Theme 'Solarized Light'
+				if ((Get-IntunerThemePreference) -ne 'Solarized Light') { throw 'Changing the saved theme must replace the prior preference.' }
+				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"Theme":"Missing theme"}')
+				if ((Get-IntunerThemePreference) -ne 'Transylvania (Default)' -or -not $script:irThemePreferenceWarning) {
+					throw 'An unavailable saved theme must use the default and report a warning.'
+				}
+				[IO.File]::WriteAllText($script:irThemePreferencePath, '{invalid')
+				if ((Get-IntunerThemePreference) -ne 'Transylvania (Default)' -or -not $script:irThemePreferenceWarning) {
+					throw 'Malformed saved settings must use the default and report a warning.'
+				}
+			}
+			finally {
+				if (Test-Path -LiteralPath $themePreferenceRoot) { Remove-Item -LiteralPath $themePreferenceRoot -Recurse -Force }
+				$script:irThemePreferencePath = $originalThemePreferencePath
+				$script:irThemePreferenceWarning = $originalThemePreferenceWarning
+			}
+			if ((Get-Command Show-DeviceLookupMenu -ErrorAction SilentlyContinue) -or
+				(Get-Command Show-ReportCategoriesMenu -ErrorAction SilentlyContinue)) {
+				throw 'Feature modules must remain unloaded when the root module is imported.'
+			}
+			Import-IntunerFeatureModules -Group ServiceHealth
+			if (-not (Get-Command Get-IntunerServiceHealthColor -ErrorAction SilentlyContinue) -or
+				(Get-Command Get-IntunerGlobalSearch -ErrorAction SilentlyContinue)) {
+				throw 'The service-health group must load without activating unrelated feature modules.'
+			}
+			Import-IntunerFeatureModules -Group Shared
+			if (-not (Get-Command Show-DeviceLookupMenu -ErrorAction SilentlyContinue) -or
+				-not (Get-Command Show-ReportCategoriesMenu -ErrorAction SilentlyContinue) -or
+				-not $script:irDeviceLookupSelect -or
+				(Get-Command Show-UserLookupMenu -ErrorAction SilentlyContinue) -or
+				(Get-Command Show-IntunerAuditMenu -ErrorAction SilentlyContinue)) {
+				throw 'The shared feature group must load its dependencies without loading unrelated features.'
+			}
+			Import-IntunerFeatureModules -Group @('UserLookup', 'Audit', 'Hygiene', 'AppUpdates')
 			Initialize-IntunerTerminalGui
 			$originalBridge = $script:irTerminalGuiSessionType
 			$originalSourcePath = $script:irTerminalGuiSourcePath
@@ -215,11 +302,32 @@ if ($TerminalGuiSmokeTest) {
 			if (($namedReport.Grids.Title -join '|') -ne 'Example report (1)|Example report (1)' -or $namedReport.Notice -notmatch 'review Example report \(1\)' -or -not $namedReport.TextBelowTables) {
 				throw 'Report table and count tabs and their diagnostics must identify the report.'
 			}
+			Show-IntunerHeader -View 'Reports -> Device Reports -> Enrollment-Age -> Windows, iOS'
+			Write-IntunerCountHeader -ItemName 'Windows devices'
+			Write-IntunerReportCount -Label 'Overall devices' -Count 1825 -Total 1825
+			Write-IntunerReportCount -Label 'Under 1 year' -Count 400 -Total 1825
+			Write-Host
+			Write-IntunerCountHeader -ItemName 'iOS devices'
+			Write-IntunerReportCount -Label 'Overall devices' -Count 897 -Total 897
+			Write-IntunerReportCount -Label 'Under 1 year' -Count 200 -Total 897
+			$enrollmentScreen = Get-IntunerTerminalGuiScreen -SingleKey
+			if (($enrollmentScreen.Grids.Title -join ',') -ne 'Windows (1825),iOS (897)' -or
+				$enrollmentScreen.Grids[0].Data.Rows[0].Result -ne 'Overall devices' -or
+				$enrollmentScreen.Grids[1].Data.Rows[0].Count -ne '897') {
+				throw 'Enrollment-Age count tabs must identify each platform and its overall device total.'
+			}
 			Show-IntunerHeader -View 'Reports -> Device Reports -> Devices without primary user -> Windows'
 			Write-IntunerTable -Rows @() -Property @('Hostname', 'Last sync') -TabTitle 'Devices without primary user'
 			$emptyReport = Get-IntunerTerminalGuiScreen -SingleKey
 			if ($emptyReport.Grids.Count -ne 1 -or $emptyReport.Grids[0].Title -ne 'Devices without primary user (0)' -or $emptyReport.Grids[0].Data.Rows.Count -ne 0) {
 				throw 'An empty named report must retain its tab and columns.'
+			}
+			Show-IntunerHeader -View 'Reports -> Device Reports -> Devices without primary user -> Windows'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Hostname = 'Latest'; COMPLIANCE = 'noncompliant' }) -Property @('Hostname', 'COMPLIANCE') -ColorCompliance
+			$filterScreen = Get-IntunerTerminalGuiScreen -Prompt 'Filter loaded devices: ' -LiveFilter -InitialInputText 'Latest'
+			if (-not $filterScreen.LiveFilter -or $filterScreen.InitialInputText -ne 'Latest' -or
+				$filterScreen.Grids.Count -ne 1 -or $filterScreen.Grids[0].Data.Rows.Count -ne 1) {
+				throw 'Live-filter input must be projected with its initial text and complete table.'
 			}
 			foreach ($name in @('Remediations Overview', 'Remediations - Failures', 'Platform Scripts Overview', 'Compliance Policies')) {
 				Show-IntunerHeader -View ('Reports -> Script Reports -> {0} -> Windows' -f $name)
@@ -246,6 +354,12 @@ if ($TerminalGuiSmokeTest) {
 				@($reportActions.Shortcuts | Where-Object { $_.Key -eq 'R' -and $_.Action -eq 'R' }).Count -ne 1 -or
 				$reportActions.Prompt -notmatch '1 to list unlinked') {
 				throw 'Prompt actions must be projected with the existing numeric and shared shortcuts.'
+			}
+			Show-IntunerHeader -View 'Reports -> Device Reports -> Example'
+			Write-IntunerPrompt -Prompt 'Press 1 to filter devices, R to reload, or ENTER to return: '
+			$filterActions = Get-IntunerTerminalGuiScreen -Prompt 'Filter action' -SingleKey
+			if (@($filterActions.Shortcuts | Where-Object { $_.Key -eq '1' -and $_.Action -eq '1' }).Count -ne 1) {
+				throw 'Numeric report filter actions must appear as native shortcuts.'
 			}
 			Show-IntunerHeader -View 'Intune Service Health'
 			$script:irUiNotice = 'Intune status: serviceOperational'
@@ -326,6 +440,18 @@ if ($TerminalGuiSmokeTest) {
 				throw 'Main Menu options must be projected as an interactive native table.'
 			}
 			$script:irTerminalGuiActive = $true
+			Show-IntunerHeader -View 'Main Menu'
+			Write-IntunerMenuOption -Key 'E' -Text 'Exit Intuner'
+			Write-IntunerMenuOption -Key 'H' -Text 'Intune Service Health' -Alert '(current issues reported)'
+			$healthAlertMenuScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey
+			$script:irTerminalGuiActive = $false
+			if ($healthAlertMenuScreen.Grids[0].AlertColumn -ne 'Alert' -or
+				$healthAlertMenuScreen.Grids[0].Data.Columns.ColumnName -notcontains 'Alert' -or
+				$healthAlertMenuScreen.Grids[0].Data.Rows[1].Option -ne 'Intune Service Health' -or
+				$healthAlertMenuScreen.Grids[0].Data.Rows[1].Alert -ne '(current issues reported)') {
+				throw 'The Main Menu health alert must be projected separately from its option label.'
+			}
+			$script:irTerminalGuiActive = $true
 			$navigationScreens = @(
 				foreach ($view in @('Global Search', 'Reports -> Report Categories', 'Reports -> Application Reports', 'Reports -> Device Reports',
 					'Reports -> Policy Reports', 'Reports -> Script Reports', 'Reports -> Device Reports -> OS Versions -> Platform selection',
@@ -371,7 +497,7 @@ if ($TerminalGuiSmokeTest) {
 			if ($PSVersionTable.PSVersion.Major -gt 5) { $parameters.CompilerOptions = @('/nowarn:1701') }
 			$references = @($references | Where-Object { $_ })
 			Add-Type -TypeDefinition $testCode -ReferencedAssemblies $references @parameters -ErrorAction Stop
-			[Intuner.TerminalGui.Tests.NativeSmoke]::Run($script:irTerminalGuiSessionType, $screen, $actions, $mainMenuScreen, $healthScreen, $userActionsScreen, $userCleanScreen, $aboutScreen, $navigationScreens, $hygieneEditScreen, $settingsScreen, $namedReport)
+			[Intuner.TerminalGui.Tests.NativeSmoke]::Run($script:irTerminalGuiSessionType, $screen, $actions, $mainMenuScreen, $healthAlertMenuScreen, $healthScreen, $userActionsScreen, $userCleanScreen, $aboutScreen, $navigationScreens, $hygieneEditScreen, $settingsScreen, $namedReport)
 			$script:irUiActive = $false
 		}
 		Write-Output 'Terminal.Gui native smoke checks passed: real fake-driver controls, editing, row selection, shortcuts, resize, activity, errors and teardown.'

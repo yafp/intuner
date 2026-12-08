@@ -40,7 +40,7 @@ and a consistent responsive console UI.
 </details>
 
 ## VERSION
-0.4.20261208-081657
+0.4.20261208-135517
 
 ## WHY INTUNER
 - **Work faster:** Access Intune information directly from your terminal without navigating multiple portals.
@@ -72,6 +72,8 @@ User Lookup provides user details and optional related data.
   - Opens Microsoft's Intune features in development page in the default browser.
 - **Intune Service Health**
   - Gives insights about the current health state of the Intune service by Microsoft
+- **Settings**
+  - The selected terminal theme is saved for the current user and restored on the next launch.
 
 
 ## REQUIREMENTS
@@ -81,6 +83,11 @@ User Lookup provides user details and optional related data.
 ### POWERSHELL MODULES
 You need at least the following PowerShell module installed
 - `Microsoft.Graph.Authentication`
+
+INTUNER loads this module after the Main Menu has been idle for three seconds, or
+when you select a Graph-backed feature. The Main Menu, Settings, and About view
+are available before connecting; About actions that request or reconnect Graph
+permissions prompt for a connection when needed.
 
 In case you are missing it - please execute:
 

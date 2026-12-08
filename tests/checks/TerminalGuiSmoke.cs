@@ -57,6 +57,12 @@ namespace Intuner.TerminalGui.Tests
             return false;
         }
 
+        private static bool PaintedWithForeground(string text, Color foreground)
+        {
+            return new[] { Color.Black, Color.White, Color.DarkGray, Color.Blue, Color.Gray }
+                .Any(background => Painted(text, driver.MakeAttribute(foreground, background).Value));
+        }
+
         private static bool PaintedAt(int x, int y, string text, int attribute)
         {
             var contents = driver.Contents;
@@ -146,7 +152,7 @@ namespace Intuner.TerminalGui.Tests
                 throw new Exception("Single-key and busy views must not show an input border.");
         }
 
-        public static void Run(Type sessionType, object selection, object actions, object menu, object health, object userActions, object userClean, object about, object[] navigationScreens, object hygieneEdit, object settings, object report)
+        public static void Run(Type sessionType, object selection, object actions, object menu, object healthAlertMenu, object health, object userActions, object userClean, object about, object[] navigationScreens, object hygieneEdit, object settings, object report)
         {
             type = sessionType;
             driver = new FakeDriver();
@@ -295,6 +301,26 @@ namespace Intuner.TerminalGui.Tests
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
                 if (result != "2") throw new Exception("Main menu keys must reach the workflow.");
+
+                result = Read(healthAlertMenu, () =>
+                {
+                    var window = (Window)Field("window");
+                    var tabs = (TabView)Field("tabs");
+                    var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    table.SetFocus();
+                    table.SetSelection(0, 0, false);
+                    window.LayoutSubviews();
+                    window.Redraw(window.Bounds);
+                    if (!PaintedWithForeground("current issues reported", Color.BrightRed))
+                        throw new Exception("The Main Menu health alert must be rendered in red.");
+                    table.SetSelection(0, 1, false);
+                    table.SetNeedsDisplay();
+                    window.Redraw(window.Bounds);
+                    if (!PaintedWithForeground("current issues reported", Color.BrightRed))
+                        throw new Exception("The Main Menu health alert must remain red when its option is selected.");
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("The health-alert menu must retain normal menu navigation.");
 
                 foreach (var theme in new[] { "Transylvania (Default)", "Old-School", "Solarized Light" })
                 {
@@ -950,6 +976,38 @@ namespace Intuner.TerminalGui.Tests
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
                 if (result != "PC") throw new Exception("Native text input must support editing and confirmation.");
+
+                var filterScreen = Activator.CreateInstance(selection.GetType());
+                foreach (var field in selection.GetType().GetFields()) field.SetValue(filterScreen, field.GetValue(selection));
+                var filterGridsField = selection.GetType().GetField("Grids");
+                var sourceGrids = (Array)filterGridsField.GetValue(selection);
+                var copiedGrids = Array.CreateInstance(sourceGrids.GetType().GetElementType(), sourceGrids.Length);
+                for (int i = 0; i < sourceGrids.Length; i++)
+                {
+                    var sourceGrid = sourceGrids.GetValue(i);
+                    var copiedGrid = Activator.CreateInstance(sourceGrid.GetType());
+                    foreach (var field in sourceGrid.GetType().GetFields()) field.SetValue(copiedGrid, field.GetValue(sourceGrid));
+                    var data = (System.Data.DataTable)sourceGrid.GetType().GetField("Data").GetValue(sourceGrid);
+                    sourceGrid.GetType().GetField("Data").SetValue(copiedGrid, data.Copy());
+                    copiedGrids.SetValue(copiedGrid, i);
+                }
+                filterGridsField.SetValue(filterScreen, copiedGrids);
+                filterScreen.GetType().GetField("LiveFilter").SetValue(filterScreen, true);
+                filterScreen.GetType().GetField("InitialInputText").SetValue(filterScreen, "Test device 200");
+                result = Read(filterScreen, () =>
+                {
+                    var input = (TextField)Field("input");
+                    var table = ((TabView)Field("tabs")).Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    if (table.Table.Rows.Count != 1 || Convert.ToString(table.Table.Rows[0]["Name"]) != "Test device 200")
+                        throw new Exception("The initial filter must immediately narrow the full loaded table.");
+                    input.Text = "";
+                    if (table.Table.Rows.Count != 200) throw new Exception("Clearing the filter must restore every loaded row.");
+                    input.Text = "Test device 200";
+                    if (table.Table.Rows.Count != 1 || Convert.ToString(table.Table.Rows[0]["Name"]) != "Test device 200")
+                        throw new Exception("Editing the filter must narrow rows immediately.");
+                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                });
+                if (result != "Test device 200") throw new Exception("Live-filter input must return its confirmed text.");
 
                 result = Read(selection, () =>
                 {

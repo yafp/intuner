@@ -28,7 +28,7 @@ try {
 		Write-IntunerTable -Rows @([pscustomobject]@{ Activity = 'Sync'; Result = 'Success' }, [pscustomobject]@{ Activity = 'Wipe'; Result = 'failure' }, [pscustomobject]@{ Activity = 'Other'; Result = 'unknown' }) -Property @('Activity', 'Result') -ColorResult
 		if (@($irProbe.Colors | Where-Object { $_.Text.Trim() -eq 'Success' -and $_.Color -eq 'Green' }).Count -ne 1 -or @($irProbe.Colors | Where-Object { $_.Text.Trim() -eq 'failure' -and $_.Color -eq 'Red' }).Count -ne 1 -or @($irProbe.Colors | Where-Object { $_.Text.Trim() -eq 'unknown' -and $_.Color -eq 'Yellow' }).Count -ne 1 -or @($irProbe.Colors | Where-Object { $_.Text -match 'Wipe' -and $_.Color -ne 'White' }).Count -ne 0) { throw 'Audit Result must distinguish success, failures and unknown states without coloring other columns.' }
 		$irProbe.Colors.Clear(); $irProbe.Lines.Clear()
-		Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'A'; Management = 'Intune'; Compliance = 'compliant' }, [pscustomobject]@{ Name = 'B'; Management = 'Entra association only'; Compliance = 'noncompliant' }) -Property @('Name', 'Management', 'Compliance') -ColorCompliance -ColorManagement
+		Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'A'; Management = 'Intune'; COMPLIANCE = 'compliant' }, [pscustomobject]@{ Name = 'B'; Management = 'Entra association only'; COMPLIANCE = 'noncompliant' }) -Property @('Name', 'Management', 'COMPLIANCE') -ColorCompliance -ColorManagement
 		if (@($irProbe.Colors | Where-Object { $_.Text.Trim() -eq 'Intune' -and $_.Color -eq 'White' }).Count -ne 1 -or @($irProbe.Colors | Where-Object { $_.Text -match 'Entra' -and $_.Color -eq 'Yellow' }).Count -ne 1 -or @($irProbe.Colors | Where-Object { $_.Text.Trim() -eq 'compliant' -and $_.Color -eq 'Green' }).Count -ne 1 -or @($irProbe.Colors | Where-Object { $_.Text.Trim() -eq 'noncompliant' -and $_.Color -eq 'Red' }).Count -ne 1) { throw 'Management warnings and compliance colors must coexist in the same table.' }
 		$irProbe.Width = 52; $irProbe.Colors.Clear(); $irProbe.Lines.Clear()
 		Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'A'; OS = 'Windows'; Relationship = 'owned'; Management = 'Entra association only'; Compliance = 'unknown'; LastSync = '' }) -Property @('Name', 'OS', 'Relationship', 'Management', 'Compliance', 'LastSync') -ColorCompliance -ColorManagement
@@ -321,19 +321,19 @@ catch { $failures.Add(('User device inventory reuse core regression: {0}' -f $_.
 try {
 	& {
 		foreach ($irName in @('Show-IntunerAppReport', 'Show-WindowsPrimaryUserReport', 'Show-DuplicatedDevicesReport', 'Get-IntunerReportSyncSortTime', 'Get-IntunerAppPlatforms')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
-		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Lists = [collections.generic.list[object]]::new(); Tables = [collections.generic.list[object]]::new(); Requests = 0 }
+		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Lists = [collections.generic.list[object]]::new(); Tables = [collections.generic.list[object]]::new(); Inputs = [collections.generic.list[object]]::new(); FilterResponse = ''; Select = ''; Requests = 0 }
 		function Test-GraphAccess { param($RequiredScopes) return $true }
 		function Read-IntunerPlatformSelection { param($ReportName, $ReturnMenu) return @('Windows', 'iOS') }
 		function Show-IntunerHeader { param($View) }
 		function Invoke-WithSpinner { param($Action) & $Action }
 		function New-ManagedDeviceCollectionUri { param($Platforms, $Select) return 'managedDevices' }
-		function Get-IntunerReportDevices { param($Platforms, $Select) Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $Platforms -Select $Select) }
+		function Get-IntunerReportDevices { param($Platforms, $Select) $irState.Select = $Select; Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $Platforms -Select $Select) }
 		function Get-GraphCollection { param($Uri) $irState.Requests++; return @(
-			@{ id = '1'; deviceName = 'zeta'; operatingSystem = 'Windows'; serialNumber = ' ABC '; lastSyncDateTime = '2026-01-01T00:00:00Z' },
+			@{ id = '1'; deviceName = 'zeta'; operatingSystem = 'Windows'; serialNumber = ' ABC '; lastSyncDateTime = '2026-01-01T00:00:00Z'; complianceState = 'compliant' },
 			@{ id = '2'; deviceName = 'Alpha'; operatingSystem = 'Windows'; serialNumber = 'abc'; lastSyncDateTime = '2026-02-01T00:00:00Z'; userPrincipalName = 'person@example.com' },
 			@{ id = '3'; deviceName = 'No date'; operatingSystem = 'Windows'; serialNumber = 'ABC'; lastSyncDateTime = 'invalid' },
-			@{ id = '4'; deviceName = 'Latest'; operatingSystem = 'Windows'; serialNumber = 'unique'; lastSyncDateTime = '2026-03-01T00:00:00Z' },
-			@{ id = '5'; deviceName = 'No serial'; operatingSystem = 'Windows'; serialNumber = '' },
+			@{ id = '4'; deviceName = 'Latest'; operatingSystem = 'Windows'; serialNumber = 'unique'; lastSyncDateTime = '2026-03-01T00:00:00Z'; complianceState = 'noncompliant' },
+			@{ id = '5'; deviceName = 'No serial'; operatingSystem = 'Windows'; serialNumber = ''; complianceState = 'compliant' },
 			@{ id = '6'; deviceName = 'Other 1'; operatingSystem = 'Windows'; serialNumber = 'XYZ'; lastSyncDateTime = '2026-03-01T01:00:00+02:00'; userId = 'user' },
 			@{ id = '7'; deviceName = 'Other 2'; operatingSystem = 'Windows'; serialNumber = 'xyz'; lastSyncDateTime = '2026-03-01T00:00:00Z'; userDisplayName = 'Person' }
 		) }
@@ -342,18 +342,37 @@ try {
 		function Write-IntunerCountHeader { param($ItemName) }
 		function Write-IntunerBold { param($Text, $ForegroundColor) }
 		function Write-Host { param($Object, $ForegroundColor) }
-		function Write-IntunerTable { param($Rows, $Property, $TabTitle) $irState.Tables.Add([pscustomobject]@{ Rows = @($Rows); Title = $TabTitle; Property = $Property }) }
-		function Wait-IntunerReport { param($ReturnMenu) }
+		function Write-IntunerTable { param([AllowEmptyCollection()][object[]]$Rows, $Property, $TabTitle, [switch]$ColorCompliance) $irState.Tables.Add([pscustomobject]@{ Rows = @($Rows); Title = $TabTitle; Property = $Property; ColorCompliance = $ColorCompliance }) }
+		function Wait-IntunerReport { param($ReturnMenu, $AdditionalActionKey, $AdditionalActionText, [ref]$NavigationChoice) }
 		function Write-IntunerReportWarnings { param($Warnings) }
-		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) return $irState.Answers.Dequeue() }
+		function Read-IntunerInput {
+			param($Prompt, [switch]$SingleKey, [switch]$LiveFilter, $InitialInputText)
+			if ($Prompt -like 'Filter loaded devices*') {
+				$irState.Inputs.Add([pscustomobject]@{ Prompt = $Prompt; LiveFilter = $LiveFilter; InitialInputText = $InitialInputText })
+				$answer = $irState.FilterResponse
+				$irState.FilterResponse = ''
+				return $answer
+			}
+			return $irState.Answers.Dequeue()
+		}
 		function Show-IntunerReportList { param($View, $Rows, $Property) $irState.Lists.Add(@($Rows)) }
 		foreach ($irAnswer in @('1', '2', '3', 'ESC')) { $irState.Answers.Enqueue($irAnswer) }
 		Show-IntunerAppReport -Kind Overview
-		if ($irState.Requests -ne 1 -or (($irState.Lists | ForEach-Object Count) -join ',') -ne '2,1,1' -or $irState.Lists[1][0].Application -ne 'Linked' -or $irState.Lists[2][0].Application -ne 'Unlinked') { throw 'App drill-downs must use the fetched multi-platform overall, linked and unlinked records.' }
+		if ($irState.Requests -ne 1 -or (($irState.Lists | ForEach-Object Count) -join ',') -ne '2,1,1' -or $irState.Lists[1][0].Application -ne 'Linked' -or $irState.Lists[2][0].Application -ne 'Unlinked') { throw ('App drill-downs returned requests={0}, counts={1}.' -f $irState.Requests, (($irState.Lists | ForEach-Object Count) -join ',')) }
 		$irState.Lists.Clear(); $irState.Tables.Clear(); $irState.Requests = 0
+		$irState.FilterResponse = 'Latest'
 		Show-WindowsPrimaryUserReport
-		if ($irState.Requests -ne 1 -or $irState.Tables.Count -ne 1 -or $irState.Tables[0].Title -ne 'Devices without primary user' -or
-			($irState.Tables[0].Rows.Hostname -join ',') -ne 'Latest,zeta,No date,No serial') { throw 'Primary-user report must list only Windows devices without a user, sorted by sync with unknown timestamps last.' }
+		if ($irState.Requests -ne 1 -or $irState.Tables.Count -ne 2 -or $irState.Tables[0].Title -ne 'Devices without primary user' -or
+			($irState.Tables[0].Rows.Hostname -join ',') -ne 'Latest,zeta,No date,No serial' -or
+			$irState.Tables[1].Rows.Count -ne 1 -or $irState.Tables[1].Rows[0].Hostname -ne 'Latest' -or
+			($irState.Tables[1].Property -join ',') -ne 'Hostname,Last sync,COMPLIANCE,Id' -or
+			$irState.Tables[1].Rows[0].COMPLIANCE -ne 'noncompliant' -or -not $irState.Tables[1].ColorCompliance -or
+			$irState.Select -notmatch '(^|,)complianceState($|,)' -or
+			-not $irState.Inputs[0].LiveFilter -or $irState.Inputs[0].Prompt -notmatch 'Filter loaded devices') {
+			throw 'Primary-user report must sort and live-filter loaded rows, show compliance, and retain the full loaded table for export.'
+		}
+		if ($script:irReportTables.Count -ne 1 -or $script:irReportTables[0].Rows.Count -ne 4 -or
+			$script:irReportTables[0].Rows[0].COMPLIANCE -ne 'noncompliant') { throw 'Filtering must not limit the primary-user CSV export data.' }
 		$irState.Tables.Clear(); $irState.Requests = 0
 		Show-DuplicatedDevicesReport
 		if ($irState.Requests -ne 1 -or $irState.Tables.Count -ne 1 -or $irState.Tables[0].Title -ne 'Duplicated devices (based on serial)' -or
@@ -362,7 +381,7 @@ try {
 		$irState.Tables.Clear()
 		Show-WindowsPrimaryUserReport
 		Show-DuplicatedDevicesReport
-		if ($irState.Tables.Count -ne 2 -or $irState.Tables[0].Rows.Count -ne 0 -or $irState.Tables[1].Rows.Count -ne 0) { throw 'Empty reports must not invent matching devices.' }
+		if ($irState.Tables.Count -ne 3 -or $irState.Tables[0].Rows.Count -ne 0 -or $irState.Tables[1].Rows.Count -ne 0 -or $irState.Tables[2].Rows.Count -ne 0) { throw ('Empty report tables were [{0}].' -f (($irState.Tables | ForEach-Object { $_.Title + ':' + $_.Rows.Count }) -join ', ')) }
 	}
 }
 catch { $failures.Add(('App and primary-user drill-down core regression: {0}' -f $_.Exception.Message)) }
@@ -387,6 +406,7 @@ try {
 			$script:irUiPageIndex = if ($View -like '*-> Assignment audit*') { 0 } else { 3 }
 		}
 		function Invoke-WithSpinner { param($Action) & $Action }
+		function Import-IntunerFeatureModules { param($Group) }
 		function New-ManagedDeviceCollectionUri { param($Platforms, $Select) if (($Platforms -join ',') -ne 'Windows') { throw 'Device query ignored the platform selection.' }; return 'devices' }
 		function Get-IntunerReportDevices { param($Platforms, $Select) Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $Platforms -Select $Select) }
 		function Get-GraphCollection {
@@ -572,11 +592,14 @@ catch { $failures.Add(('Drill-down navigation core regression: {0}' -f $_.Except
 try {
 	& {
 		foreach ($irName in @('Start-Intuner', 'Get-IntunerServiceHealthColor')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
-		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Requests = 0; Alerts = [collections.generic.list[string]]::new(); Timeouts = [collections.generic.list[int]]::new(); Messages = [collections.generic.list[string]]::new(); Mode = '' }
+		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Requests = 0; Alerts = [collections.generic.list[string]]::new(); Timeouts = [collections.generic.list[int]]::new(); Messages = [collections.generic.list[string]]::new(); Mode = ''; Context = [pscustomobject]@{ AuthType = 'Delegated' } }
 		function Clear-Host { }
 		function Start-IntunerTerminalGui { }
-		function Connect-IntunerGraph { return $true }
+		function Connect-IntunerGraph { $script:irGraphConnectionAttempted = $true; return $irState.Mode -ne 'Unloaded' }
 		function Set-IntunerTenantHeader { }
+		function Get-Module { param($Name) if ($Name -eq 'Microsoft.Graph.Authentication' -and $irState.Mode -ne 'Unloaded') { return [pscustomobject]@{ Name = $Name } } }
+		function Get-MgContext { param($ErrorAction) if ($irState.Mode -eq 'Unloaded') { throw 'Idle health must not load Graph.' }; return $irState.Context }
+		function Import-IntunerFeatureModules { param($Group) }
 		function Show-IntunerHeader { param($View) }
 		function Write-IntunerMenuOption { param($Key, $Text, $Alert) if ($Key -eq 'H') { $irState.Alerts.Add([string]$Alert) } }
 		function Write-IntunerMenuSpacer { }
@@ -594,11 +617,11 @@ try {
 		}
 		function Show-DeviceLookupMenu { }
 		function Exit-Intuner { }
-		foreach ($irMode in @('Active', 'Healthy', 'NoScope', 'Failure')) {
+		foreach ($irMode in @('Active', 'Healthy', 'NoScope', 'Failure', 'Unloaded')) {
 			$irState.Mode = $irMode; $irState.Requests = 0; $irState.Alerts.Clear(); $irState.Timeouts.Clear(); $irState.Messages.Clear(); $irState.Answers.Clear()
-			foreach ($irAnswer in @('IDLE', '2', 'E')) { $irState.Answers.Enqueue($irAnswer) }
+			foreach ($irAnswer in @('IDLE', 'IDLE', '2', 'E')) { $irState.Answers.Enqueue($irAnswer) }
 			Start-Intuner
-			if (($irState.Timeouts -join ',') -ne '30,0,0' -or $irState.Requests -ne $(if ($irMode -eq 'NoScope') { 0 } elseif ($irMode -eq 'Failure') { 1 } else { 2 }) -or [bool]$irState.Alerts[1] -ne ($irMode -eq 'Active')) { throw "Idle health check failed for $irMode." }
+			if (($irState.Timeouts -join ',') -ne '3,30,0,0' -or $irState.Requests -ne $(if ($irMode -in @('NoScope', 'Unloaded')) { 0 } elseif ($irMode -eq 'Failure') { 1 } else { 2 }) -or $irState.Alerts.Contains('(current issues reported)') -ne ($irMode -eq 'Active')) { throw ('Idle health check failed for {0}: timeouts={1}, requests={2}, alerts={3}' -f $irMode, ($irState.Timeouts -join ','), $irState.Requests, ($irState.Alerts -join ',')) }
 			if ($irMode -eq 'NoScope' -and ($irState.Messages -join ' ') -notmatch 'ServiceHealth.Read.All') { throw 'Missing health permissions must be visible.' }
 			if ($irMode -eq 'Failure' -and ($irState.Messages -join ' ') -notmatch 'health check failed') { throw 'Health query failures must be visible.' }
 		}

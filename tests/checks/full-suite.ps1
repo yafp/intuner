@@ -175,10 +175,11 @@ if ($headerText -match 'intunerVersion|\(v\{0\}\)') {
 if ($headerText -match '\$script:intunerDescription') {
 	$failures.Add('The shared header must not display the app description.')
 }
-$clearIndex = $mainMenuText.IndexOf('Start-IntunerTerminalGui')
-$connectIndex = $mainMenuText.IndexOf('Connect-IntunerGraph')
-if ($clearIndex -lt 0 -or $connectIndex -lt 0 -or $clearIndex -gt $connectIndex) {
-	$failures.Add('Start-Intuner must start the native session before checking the Graph connection.')
+$menuLoopIndex = $mainMenuText.IndexOf('while ($true)')
+$connectionActionIndex = $mainMenuText.IndexOf('& $ensureGraphConnection')
+if ($menuLoopIndex -lt 0 -or $connectionActionIndex -lt $menuLoopIndex -or
+	$mainMenuText -notmatch '\$ensureGraphConnection\s*=\s*\{\s*if \(-not \(Connect-IntunerGraph\)\)') {
+	$failures.Add('Start-Intuner must show the Main Menu before connecting to Microsoft Graph.')
 }
 if ($source -notmatch 'DeviceManagementManagedDevices\.PrivilegedOperations\.All' -or $aboutText -notmatch '\$script:deviceSyncScopes') {
 	$failures.Add('ABOUT must list the permission required for managed-device sync.')

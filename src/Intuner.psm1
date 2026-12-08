@@ -30,6 +30,85 @@ function Format-IntunerVersion {
 	return '{0}.{1}.{2}' -f $moduleVersion.Major, $moduleVersion.Minor, $timestamp
 }
 
+function Get-IntunerThemePreference {
+	<#
+	.SYNOPSIS
+	    Loads the saved theme preference.
+	.DESCRIPTION
+	    Returns the saved theme when it is still supported; otherwise uses the default theme and records a visible warning.
+	.EXAMPLE
+	    Get-IntunerThemePreference
+	.EXAMPLE
+	    $theme = Get-IntunerThemePreference
+
+	    Loads a valid saved theme or returns the default.
+	.NOTES
+	    Internal helper for application settings.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+	#>
+	if ([string]::IsNullOrWhiteSpace($script:irThemePreferencePath)) {
+		$script:irThemePreferenceWarning = 'User settings path is unavailable; using the default theme.'
+		return 'Transylvania (Default)'
+	}
+	if (-not [System.IO.File]::Exists($script:irThemePreferencePath)) { return 'Transylvania (Default)' }
+
+	try {
+		$settings = Get-Content -LiteralPath $script:irThemePreferencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+		$savedTheme = [string]$settings.Theme
+		if ($savedTheme -in $script:irThemeOptions) { return $savedTheme }
+		$script:irThemePreferenceWarning = 'Saved theme is unavailable; using the default theme.'
+	}
+	catch {
+		$script:irThemePreferenceWarning = 'Saved theme could not be loaded; using the default theme. {0}' -f $_.Exception.Message
+	}
+	return 'Transylvania (Default)'
+}
+
+function Save-IntunerThemePreference {
+	<#
+	.SYNOPSIS
+	    Saves the selected theme preference.
+	.DESCRIPTION
+	    Atomically writes a validated theme name to the current user's INTUNER settings file.
+	.PARAMETER Theme
+	    Theme name to persist.
+	.EXAMPLE
+	    Save-IntunerThemePreference -Theme 'Old-School'
+	.EXAMPLE
+	    Save-IntunerThemePreference -Theme 'Solarized Light'
+
+	    Persists the selected theme for the current user.
+	.NOTES
+	    Internal helper for application settings.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+	#>
+	param([Parameter(Mandatory)][string]$Theme)
+
+	if ($Theme -notin $script:irThemeOptions) { throw ('Unsupported theme: {0}' -f $Theme) }
+	if ([string]::IsNullOrWhiteSpace($script:irThemePreferencePath)) { throw 'User settings path is unavailable.' }
+
+	$directory = Split-Path -Parent $script:irThemePreferencePath
+	[void][System.IO.Directory]::CreateDirectory($directory)
+	$tempPath = '{0}.{1}.tmp' -f $script:irThemePreferencePath, [guid]::NewGuid().ToString('N')
+	$backupPath = $tempPath + '.bak'
+	try {
+		$json = ConvertTo-Json -InputObject @{ Theme = $Theme } -Compress
+		[System.IO.File]::WriteAllText($tempPath, $json, [System.Text.UTF8Encoding]::new($false))
+		if ([System.IO.File]::Exists($script:irThemePreferencePath)) {
+			[System.IO.File]::Replace($tempPath, $script:irThemePreferencePath, $backupPath)
+		}
+		else {
+			[System.IO.File]::Move($tempPath, $script:irThemePreferencePath)
+		}
+	}
+	finally {
+		if ([System.IO.File]::Exists($tempPath)) { [System.IO.File]::Delete($tempPath) }
+		if ([System.IO.File]::Exists($backupPath)) { [System.IO.File]::Delete($backupPath) }
+	}
+}
+
 # INTUNER application entry point. Feature sources share this module's state.
 $irConfiguration = Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot 'Intuner.psd1')
 $script:intunerName = [string]$irConfiguration.PrivateData.Intuner.Name
@@ -37,27 +116,70 @@ $script:intunerDescription = [string]$irConfiguration.PrivateData.Intuner.Descri
 $script:intunerVersion = Format-IntunerVersion -ModuleVersion $irConfiguration.ModuleVersion
 $script:irAppUpdateMappingPath = Join-Path $PSScriptRoot 'AppUpdateMappings.psd1'
 $script:irTerminalGuiSourcePath = $PSScriptRoot
-$script:irTheme = 'Transylvania (Default)'
+$script:irThemeOptions = @('Transylvania (Default)', 'Old-School', 'Solarized Light')
+$irAppDataPath = [Environment]::GetFolderPath('ApplicationData')
+$script:irThemePreferencePath = if ([string]::IsNullOrWhiteSpace($irAppDataPath)) { '' } else { Join-Path $irAppDataPath 'INTUNER\settings.json' }
+$script:irThemePreferenceWarning = ''
+$script:irTheme = Get-IntunerThemePreference
 Import-Module -Name (Join-Path $PSScriptRoot 'Modules\Intuner.AppUpdateData.psm1') -Scope Local -ErrorAction Stop
 
-$featureFiles = @(
-	'Modules/Intuner.UI.psm1'
-	'Modules/Intuner.Core.psm1'
-	'Modules/Intuner.TerminalGui.psm1'
-	'Modules/Intuner.DeviceLookup.psm1'
-	'Modules/Intuner.Reports.psm1'
-	'Modules/Intuner.AppUpdates.psm1'
-        'Modules/Intuner.Search.psm1'
-        'Modules/Intuner.UserLookup.psm1'
-        'Modules/Intuner.Audit.psm1'
-        'Modules/Intuner.Hygiene.psm1'
-)
-foreach ($featureFile in $featureFiles) {
-	$featureSource = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot $featureFile))
-	$featureSource = $featureSource -replace '(?m)^#requires[^\r\n]*(?:\r?\n|$)', ''
-	$featureScript = [scriptblock]::Create($featureSource)
-	. $featureScript
+$script:irFeatureGroups = @{
+	Core = @('Modules\Intuner.UI.psm1', 'Modules\Intuner.Core.psm1', 'Modules\Intuner.TerminalGui.psm1')
+	Reports = @('Modules\Intuner.Reports.psm1')
+	Shared = @('Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1')
+	UserLookup = @('Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.UserLookup.psm1')
+	Audit = @('Modules\Intuner.Audit.psm1')
+	Hygiene = @('Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.Hygiene.psm1')
+	AppUpdates = @('Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.AppUpdates.psm1')
+	ServiceHealth = @('Modules\Intuner.Reports.psm1')
 }
+$script:irLoadedFeatureFiles = @{}
+
+function Import-IntunerFeatureModules {
+	<#
+	.SYNOPSIS
+	    Loads a feature group when the user opens it.
+	.DESCRIPTION
+	    Dot-sources the requested feature files once and registers their functions in the root module scope.
+	.PARAMETER Group
+	    Feature group to load.
+	.EXAMPLE
+	    Import-IntunerFeatureModules -Group Shared
+	.EXAMPLE
+	    Import-IntunerFeatureModules -Group @('Shared', 'UserLookup')
+	.NOTES
+	    Shared search, reporting, and device-lookup helpers have cross-feature dependencies and load together.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_functions
+	#>
+	param([Parameter(Mandatory)][string[]]$Group)
+
+	foreach ($featureGroup in $Group) {
+		if (-not $script:irFeatureGroups.ContainsKey($featureGroup)) {
+			throw ('Unknown INTUNER feature group: {0}' -f $featureGroup)
+		}
+		foreach ($featureFile in $script:irFeatureGroups[$featureGroup]) {
+			if ($script:irLoadedFeatureFiles.ContainsKey($featureFile)) { continue }
+			$featurePath = Join-Path $PSScriptRoot $featureFile
+			$featureSource = [System.IO.File]::ReadAllText($featurePath)
+			$featureSource = $featureSource -replace '(?m)^#requires[^\r\n]*(?:\r?\n|$)', ''
+			$tokens = $null
+			$parseErrors = $null
+			$featureAst = [System.Management.Automation.Language.Parser]::ParseInput($featureSource, [ref]$tokens, [ref]$parseErrors)
+			if ($parseErrors.Count) {
+				throw ('Feature module {0} has a syntax error at line {1}: {2}' -f $featureFile, $parseErrors[0].Extent.StartLineNumber, $parseErrors[0].Message)
+			}
+			. ([scriptblock]::Create($featureSource))
+			foreach ($definition in $featureAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+				$localFunction = Get-Item -LiteralPath ('Function:\' + $definition.Name) -ErrorAction Stop
+				Set-Item -LiteralPath ('Function:\script:' + $definition.Name) -Value $localFunction.ScriptBlock
+			}
+			$script:irLoadedFeatureFiles[$featureFile] = $true
+		}
+	}
+}
+
+Import-IntunerFeatureModules -Group Core
 
 function Start-Intuner {
 	<#
@@ -67,10 +189,12 @@ function Start-Intuner {
 	    Opens Intuner's Terminal.Gui menu for Microsoft Intune searches, device and
 	    user lookup, reports, audit history, configuration hygiene, and a Themes settings view.
 
-	    If no Microsoft Graph connection exists, Intuner asks before signing in.
-	    Delegated sessions are refreshed using the application's already-consented
-	    permissions; existing app-only sessions are retained. Individual features
-	    check their required permissions without silently requesting additional consent.
+	    The Main Menu opens before Microsoft Graph is loaded or connected. After
+	    three seconds of inactivity, or immediately on a Graph-backed action,
+	    Graph Authentication loads and asks before signing in when needed.
+	    Delegated sessions use the application's already-consented permissions;
+	    existing app-only sessions are retained. Individual features check their
+	    required permissions without silently requesting additional consent.
 
 	    Press E in the main menu to exit. Intuner offers to disconnect Microsoft Graph
 	    when exiting.
@@ -84,26 +208,35 @@ function Start-Intuner {
 
 	    Displays the full help for the exported command.
 	.NOTES
-	    Requires PowerShell 5.1 or newer, Microsoft.Graph.Authentication and the
-	    explicitly restored Terminal.Gui dependencies.
+	    Requires PowerShell 5.1 or newer, Microsoft.Graph.Authentication for Graph
+	    features, and the explicitly restored Terminal.Gui dependencies.
 	    Graph queries require an active connection and appropriate permissions.
 	.LINK
 	    https://github.com/yafp/intuner
 	#>
 	Start-IntunerTerminalGui
 	try {
-	if (-not (Connect-IntunerGraph)) {
-		[void](Read-IntunerInput -Prompt 'Press ENTER or ESC to close INTUNER: ' -SingleKey)
-		return
-	}
-	Set-IntunerTenantHeader
-
+	$script:irGraphConnectionAttempted = $false
 	$irHealthChecked = $false
+	$irHealthConnectionInitialized = $false
+	$irStartupGraphPromptPending = $true
+	$irStartupGraphPromptAt = [DateTime]::UtcNow.AddSeconds(3)
 	$irHealthAlert = ''
 	$irHealthError = ''
+	$ensureGraphConnection = {
+		if (-not (Connect-IntunerGraph)) { return $false }
+		if (-not $irHealthConnectionInitialized) {
+			$irHealthChecked = $false
+			$irHealthConnectionInitialized = $true
+		}
+		Set-IntunerTenantHeader
+		return $true
+	}
 	while ($true) {
+		if ($script:irGraphConnectionAttempted) { $irStartupGraphPromptPending = $false }
 		Show-IntunerHeader -View 'Main Menu'
 		if ($script:irTenantHeaderWarning) { Write-Host $script:irTenantHeaderWarning -ForegroundColor Yellow }
+		if ($script:irThemePreferenceWarning) { Write-Host $script:irThemePreferenceWarning -ForegroundColor Yellow }
 		Write-IntunerMenuOption -Key '1' -Text 'Global Search'
 		Write-IntunerMenuOption -Key '2' -Text 'Device Lookup'
 		Write-IntunerMenuOption -Key '3' -Text 'User Lookup'
@@ -119,11 +252,28 @@ function Start-Intuner {
 		Write-IntunerMenuOption -Key 'D' -Text 'Whats new in Microsoft Intune Development'
 		Write-IntunerMenuSpacer
 		Write-IntunerMenuOption -Key 'E' -Text 'Exit Intuner'
-		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey -IdleTimeoutSeconds $(if ($irHealthChecked) { 0 } else { 30 })
+		$idleTimeoutSeconds = if ($irStartupGraphPromptPending) {
+			[Math]::Max(1, [Math]::Ceiling(($irStartupGraphPromptAt - [DateTime]::UtcNow).TotalSeconds))
+		}
+		else { if ($irHealthChecked) { 0 } else { 30 } }
+		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey -IdleTimeoutSeconds $idleTimeoutSeconds
 
 		switch ($choice) {
 			'IDLE' {
+				if ($irStartupGraphPromptPending) {
+					$irStartupGraphPromptPending = $false
+					if (Connect-IntunerGraph) {
+						$irHealthConnectionInitialized = $true
+						Set-IntunerTenantHeader
+					}
+					continue
+				}
 				$irHealthChecked = $true
+				if (-not (Get-Module -Name 'Microsoft.Graph.Authentication') -or $null -eq (Get-MgContext -ErrorAction SilentlyContinue)) {
+					continue
+				}
+				$irHealthConnectionInitialized = $true
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group ServiceHealth })
 				if (-not (Test-GraphAccess -RequiredScopes $script:serviceHealthScopes -NoWaitOnMissingScopes)) {
 					$irHealthError = 'Intune health check unavailable: verify Graph connection and ServiceHealth.Read.All scope.'
 					continue
@@ -138,13 +288,40 @@ function Start-Intuner {
 				}
 				catch { $irHealthError = 'Intune health check failed; open Intune Service Health for details.' }
 			}
-			'1' { Invoke-IntunerReport -Action { Show-IntunerGlobalSearch } }
-			'2' { Show-DeviceLookupMenu }
-			'3' { Show-UserLookupMenu }
-			'4' { Show-ReportCategoriesMenu }
-			'5' { Show-IntunerAuditMenu }
-			'6' { Show-IntunerHygieneMenu }
-			'A' { Show-AboutIntuner }
+			'1' {
+				if (-not (& $ensureGraphConnection)) { continue }
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Shared })
+				Invoke-IntunerReport -Action { Show-IntunerGlobalSearch }
+			}
+			'2' {
+				if (-not (& $ensureGraphConnection)) { continue }
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Shared })
+				Show-DeviceLookupMenu
+			}
+			'3' {
+				if (-not (& $ensureGraphConnection)) { continue }
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group UserLookup })
+				Show-UserLookupMenu
+			}
+			'4' {
+				if (-not (& $ensureGraphConnection)) { continue }
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Shared })
+				Show-ReportCategoriesMenu
+			}
+			'5' {
+				if (-not (& $ensureGraphConnection)) { continue }
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Audit })
+				Show-IntunerAuditMenu
+			}
+			'6' {
+				if (-not (& $ensureGraphConnection)) { continue }
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Hygiene })
+				Show-IntunerHygieneMenu
+			}
+			'A' {
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Reports })
+				Show-AboutIntuner
+			}
 			'P' {
 				try { Start-Process -FilePath 'https://learn.microsoft.com/en-us/intune/whats-new/' -ErrorAction Stop }
 				catch {
@@ -159,8 +336,15 @@ function Start-Intuner {
 					[void](Read-IntunerInput -Prompt 'Press ENTER to return: ' -SingleKey)
 				}
 			}
-			'H' { Invoke-IntunerReport -Action { Show-IntuneServiceHealthReport } }
-			'S' { Show-IntunerSettings }
+			'H' {
+				if (-not (& $ensureGraphConnection)) { continue }
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group ServiceHealth })
+				Invoke-IntunerReport -Action { Show-IntuneServiceHealthReport }
+			}
+			'S' {
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Reports })
+				Show-IntunerSettings
+			}
 			'E' {
 				Exit-Intuner
 				return
@@ -194,9 +378,10 @@ function Show-IntunerSettings {
 	.LINK
 	    https://gui-cs.github.io/Terminal.GuiV1Docs/
 	#>
-	$themes = @('Transylvania (Default)', 'Old-School', 'Solarized Light')
+	$themes = $script:irThemeOptions
 	while ($true) {
 		Show-IntunerHeader -View 'Settings'
+		if ($script:irThemePreferenceWarning) { Write-Host $script:irThemePreferenceWarning -ForegroundColor Yellow }
 		$rows = @(for ($index = 0; $index -lt $themes.Count; $index++) {
 			[pscustomobject]@{ Number = $index + 1; Theme = $themes[$index]; Active = if ($themes[$index] -eq $script:irTheme) { 'Yes' } else { '' } }
 		})
@@ -206,6 +391,13 @@ function Show-IntunerSettings {
 		$selected = 0
 		if ([int]::TryParse($choice, [ref]$selected) -and $selected -ge 1 -and $selected -le $themes.Count) {
 			$script:irTheme = $themes[$selected - 1]
+			try {
+				Save-IntunerThemePreference -Theme $script:irTheme
+				$script:irThemePreferenceWarning = ''
+			}
+			catch {
+				$script:irThemePreferenceWarning = 'Theme applies for this session, but could not be saved: {0}' -f $_.Exception.Message
+			}
 		}
 	}
 }

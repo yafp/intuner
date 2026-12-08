@@ -185,6 +185,7 @@ if ($LookupAuditPageBenchmark -and $failures.Count -eq 0) {
 	$irBenchmarkModule = $null
 	try {
 		$irBenchmarkModule = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
+		& $irBenchmarkModule { Import-IntunerFeatureModules -Group @('Shared', 'Audit') }
 		foreach ($row in @(& $irBenchmarkModule.NewBoundScriptBlock($irLookupAuditBenchmark))) {
 			Write-Output ('{0} | top={1} | requests={2} pages={3} retries={4} throttles={5} items={6} elapsedMs={7}' -f $row.Endpoint, $row.PageSize, $row.Requests, $row.Pages, $row.Retries, $row.Throttles, $row.Items, $row.ElapsedMs)
 			if ($row.Error) {
@@ -201,6 +202,7 @@ if ($DeviceLookupPageBenchmark -and $failures.Count -eq 0) {
 	$irBenchmarkModule = $null
 	try {
 		$irBenchmarkModule = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
+		& $irBenchmarkModule { Import-IntunerFeatureModules -Group Shared }
 		foreach ($row in @(& $irBenchmarkModule.NewBoundScriptBlock($irDeviceLookupBenchmark) $BenchmarkDeviceId $BenchmarkAppId $BenchmarkEntraDeviceId $BenchmarkUserId)) {
 			Write-Output ('{0} | top={1} | requests={2} pages={3} retries={4} throttles={5} items={6} elapsedMs={7}' -f $row.Endpoint, $row.PageSize, $row.Requests, $row.Pages, $row.Retries, $row.Throttles, $row.Items, $row.ElapsedMs)
 			if ($row.Error) {
@@ -217,6 +219,7 @@ if ($SearchPageBenchmark -and $failures.Count -eq 0) {
 	$irBenchmarkModule = $null
 	try {
 		$irBenchmarkModule = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
+		& $irBenchmarkModule { Import-IntunerFeatureModules -Group Shared }
 		foreach ($row in @(& $irBenchmarkModule.NewBoundScriptBlock($irSearchBenchmark))) {
 			Write-Output ('{0} | {1} | top={2} | requests={3} pages={4} retries={5} throttles={6} items={7} elapsedMs={8}' -f $row.Category, $row.Endpoint, $row.PageSize, $row.Requests, $row.Pages, $row.Retries, $row.Throttles, $row.Items, $row.ElapsedMs)
 			if ($row.Error) {

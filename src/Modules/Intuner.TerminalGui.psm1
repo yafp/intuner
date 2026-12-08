@@ -150,6 +150,10 @@ function Get-IntunerTerminalGuiScreen {
 		Use immediate contextual shortcuts instead of editable text.
 	.PARAMETER idleTimeoutSeconds
 		Return IDLE after this many seconds without input; zero disables the timeout.
+		.PARAMETER liveFilter
+		Filter the first displayed table as the input changes.
+		.PARAMETER initialInputText
+		Prefill the editable input field.
 	.EXAMPLE
 		Get-IntunerTerminalGuiScreen -Prompt 'Enter hostname: '
 
@@ -163,7 +167,7 @@ function Get-IntunerTerminalGuiScreen {
 	.LINK
 		https://gui-cs.github.io/Terminal.GuiV1Docs/
 	#>
-	param([string]$prompt = '', [switch]$singleKey, [int]$idleTimeoutSeconds = 0)
+	param([string]$prompt = '', [switch]$singleKey, [int]$idleTimeoutSeconds = 0, [switch]$liveFilter, [string]$initialInputText = '')
 	$screen = $script:irTerminalGuiScreenType::new()
 	$screen.Header = 'Version: {0} | Tenant: {1}' -f $script:intunerVersion, $script:irTenantDisplayName
 	$screen.View = $script:irUiView
@@ -174,6 +178,8 @@ function Get-IntunerTerminalGuiScreen {
 	$screen.Prompt = if ($prompt -and $script:irUiPromptSegments.Count) { @($script:irUiPromptSegments | ForEach-Object { $_.Text }) -join '' } else { $prompt }
 	$screen.SingleKey = $singleKey.IsPresent
 	$screen.IdleTimeoutSeconds = $idleTimeoutSeconds
+	$screen.LiveFilter = $liveFilter.IsPresent
+	$screen.InitialInputText = $initialInputText
 	$screen.Timing = 'Last data operation: {0:N1} ms' -f ($script:irUiLastLoadDurationSeconds * 1000)
 	$text = [System.Collections.Generic.List[string]]::new()
 	$styledLines = [System.Collections.Generic.List[object]]::new()
@@ -199,7 +205,12 @@ function Get-IntunerTerminalGuiScreen {
 		if ($counts.Count -eq 0) { return }
 		$grid = $script:irTerminalGuiGridType::new()
 		$caption = if ($countCaption) { $countCaption.Trim() } else { 'Counts' }
-		$grid.Title = if ($reportTitle) { if ($caption -ne 'Counts') { '{0} - {1}' -f $reportTitle, $caption } else { $reportTitle } } else { '{0}: {1}' -f ($grids.Count + 1), $caption }
+		if ($script:irUiView -like 'Reports -> Device Reports -> Enrollment-Age -> *' -and $caption -match '^(?<platform>.+) devices$') {
+			$grid.Title = '{0} ({1})' -f $Matches.platform, $counts[0].Count
+		}
+		else {
+			$grid.Title = if ($reportTitle) { if ($caption -ne 'Counts') { '{0} - {1}' -f $reportTitle, $caption } else { $reportTitle } } else { '{0}: {1}' -f ($grids.Count + 1), $caption }
+		}
 		$grid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $counts.ToArray() -Property @('Result', 'Count', 'Percent')
 		$grids.Add($grid)
 		$counts.Clear()
@@ -218,9 +229,13 @@ function Get-IntunerTerminalGuiScreen {
 		if ($block -is [pscustomobject] -and $block.Kind -eq 'Table') {
 			if ($block.Writer -ne 'Write-IntunerReportCount') { & $appendCounts }
 			switch ($block.Writer) {
-				'Write-IntunerCountHeader' { }
+				'Write-IntunerCountHeader' {
+					if ($script:irUiView -like 'Reports -> Device Reports -> Enrollment-Age -> *') {
+						$countCaption = [string]$block.Parameters.itemName
+					}
+				}
 				'Write-IntunerReportCount' {
-					if ($counts.Count -eq 0) { $countCaption = $tableCaption }
+					if ($counts.Count -eq 0 -and -not $countCaption) { $countCaption = $tableCaption }
 					$parameters = $block.Parameters
 					$percent = if ($parameters.total -gt 0) { 100.0 * $parameters.count / $parameters.total } else { 0.0 }
 					$counts.Add([pscustomobject]@{ Result = $parameters.label; Count = $parameters.count; Percent = ('{0:N2}%' -f $percent) })
@@ -292,7 +307,7 @@ function Get-IntunerTerminalGuiScreen {
 	}
 	elseif ($noticeCount) { '{0} warning/error line(s) - review {1}' -f $noticeCount, $diagnosticTab }
 	else { '' }
-	if ($reportTitle) {
+	if ($reportTitle -and $script:irUiView -notlike 'Reports -> Device Reports -> Enrollment-Age -> *') {
 		foreach ($grid in $grids) {
 			$grid.Title = '{0} ({1})' -f $reportTitle, $grid.Data.Rows.Count
 		}
@@ -309,20 +324,21 @@ function Get-IntunerTerminalGuiScreen {
 		$screen.Grids = @($menuGrid) + @($screen.Grids)
 	}
 	if ($script:irUiView -eq 'Main Menu' -and $script:irUiMenuOptions.Count -gt 0) {
+		$hasAlerts = @($script:irUiMenuOptions | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.Alert) }).Count -gt 0
 		$menuRows = @($script:irUiMenuOptions | ForEach-Object {
 			if ($_.Spacer) {
-				[pscustomobject]@{ Key = ''; Option = '' }
+				[pscustomobject]@{ Key = ''; Option = ''; Alert = '' }
 			}
 			else {
-				$label = [string]$_.Text
-				if (-not [string]::IsNullOrWhiteSpace([string]$_.Alert)) { $label += ' ' + [string]$_.Alert }
-				[pscustomobject]@{ Key = '[{0}]' -f $_.Key; Option = $label }
+				[pscustomobject]@{ Key = '[{0}]' -f $_.Key; Option = [string]$_.Text; Alert = [string]$_.Alert }
 			}
 		})
 		$menuGrid = $script:irTerminalGuiGridType::new()
 		$menuGrid.Title = 'Menu'
-		$menuGrid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $menuRows -Property @('Key', 'Option')
+		$menuProperties = if ($hasAlerts) { @('Key', 'Option', 'Alert') } else { @('Key', 'Option') }
+		$menuGrid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $menuRows -Property $menuProperties
 		$menuGrid.ActivateMenu = $true
+		if ($hasAlerts) { $menuGrid.AlertColumn = 'Alert' }
 		$menuGrid.MenuKeys = @($script:irUiMenuOptions | ForEach-Object { if ($_.Spacer) { '' } else { [string]$_.Key } })
 		$screen.Grids = @($menuGrid) + @($screen.Grids)
 	}

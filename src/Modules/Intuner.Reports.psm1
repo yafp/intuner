@@ -420,7 +420,7 @@ function Write-IntunerTable {
 	$width = if ($script:irUiRenderingTable) { $script:irUiTableWidth } else { [math]::Max(20, $layout.ContentWidth - 2) }
 	# Explicit widths prevent Format-Table from dropping the last columns in narrow consoles.
 	$irComplianceSettingLayout = ($property -join '|') -eq 'Setting|Devices|Platform'
-	$minimumWidths = @($property | ForEach-Object { if ($irComplianceSettingLayout -and $_ -eq 'Platform') { 17 } elseif ($colorCompliance -and $_ -eq 'Compliance') { 13 } elseif ($colorResult -and $_ -eq 'Result') { 10 } elseif ($_ -eq 'Last Sync') { 16 } else { [math]::Max(6, $_.Length) } })
+	$minimumWidths = @($property | ForEach-Object { if ($irComplianceSettingLayout -and $_ -eq 'Platform') { 17 } elseif ($colorCompliance -and $_ -ieq 'Compliance') { 13 } elseif ($colorResult -and $_ -eq 'Result') { 10 } elseif ($_ -eq 'Last Sync') { 16 } else { [math]::Max(6, $_.Length) } })
 	$irPolicyLayout = $property -contains 'Policy' -and $property -contains 'NonCompliantDevices' -and $property -contains 'PercentOfPlatform'
 	$weights = @($property | ForEach-Object { if ($irComplianceSettingLayout) { if ($_ -eq 'Setting') { 1 } else { 0 } } elseif ($irPolicyLayout) { if ($_ -eq 'Policy') { 1 } else { 0 } } elseif ($_ -eq 'Number') { 0 } elseif ($_ -in @('Name', 'Application', 'Target', 'Filter', 'Errors')) { 3 } else { 1 } })
 	while ($property.Count -gt 2 -and (($minimumWidths | Measure-Object -Sum).Sum + 2 * ($property.Count - 1)) -gt $width) {
@@ -465,8 +465,11 @@ function Write-IntunerTable {
 	if ($tableLines.Count -gt 1) {
 		Write-Host $tableLines[1] -ForegroundColor Cyan
 	}
-	$complianceIndex = [array]::IndexOf($property, 'Compliance')
-	$complianceStart = if ($colorCompliance -and $complianceIndex -ge 0) { $tableLines[0].IndexOf('Compliance') } else { -1 }
+	$complianceIndex = -1
+	for ($index = 0; $index -lt $property.Count; $index++) {
+		if ($property[$index] -ieq 'Compliance') { $complianceIndex = $index; break }
+	}
+	$complianceStart = if ($colorCompliance -and $complianceIndex -ge 0) { $tableLines[0].IndexOf('Compliance', [StringComparison]::OrdinalIgnoreCase) } else { -1 }
 	$resultIndex = [array]::IndexOf($property, 'Result')
 	$resultStart = if ($colorResult -and $resultIndex -ge 0) { $tableLines[0].IndexOf('Result') } else { -1 }
 	$managementIndex = [array]::IndexOf($property, 'Management')
@@ -887,7 +890,10 @@ function Show-AppReportsMenu {
 		switch ($choice) {
 			'1' { Invoke-IntunerReport -Action { Show-IntunerAppReport -Kind Deployment } }
 			'2' { Invoke-IntunerReport -Action { Show-IntunerAppReport -Kind Overview } }
-			'3' { Invoke-IntunerReport -Action { Show-IntunerAppUpdateReport } }
+			'3' {
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group AppUpdates })
+				Invoke-IntunerReport -Action { Show-IntunerAppUpdateReport }
+			}
 			{ $_ -in @('', '0', 'ESC') } { return }
 			default { Write-Host 'Invalid menu selection.' -ForegroundColor Yellow }
 		}
@@ -1905,7 +1911,7 @@ function Show-WindowsPrimaryUserReport {
 	.SYNOPSIS
 	    Lists Windows devices without a populated primary-user identity.
 	.DESCRIPTION
-	    Sorts Windows devices without a primary user by most recent Intune sync. Checks Graph access and offers reload or return.
+	    Sorts Windows devices without a primary user by most recent Intune sync. Shows compliance status and lets the user filter loaded rows before exporting or returning.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-WindowsPrimaryUserReport }
 	.EXAMPLE
@@ -1922,7 +1928,7 @@ function Show-WindowsPrimaryUserReport {
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,deviceName,operatingSystem,userId,userPrincipalName,userDisplayName,lastSyncDateTime'
+			Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,deviceName,operatingSystem,userId,userPrincipalName,userDisplayName,lastSyncDateTime,complianceState'
 		})
 	}
 	catch {
@@ -1938,9 +1944,40 @@ function Show-WindowsPrimaryUserReport {
 		[string]::IsNullOrWhiteSpace([string]$_.userPrincipalName) -and
 		[string]::IsNullOrWhiteSpace([string]$_.userDisplayName)
 	} | Sort-Object @{ Expression = { Get-IntunerReportSyncSortTime -Value $_.lastSyncDateTime }; Descending = $true }, @{ Expression = { [string]$_.deviceName } } |
-		ForEach-Object { [pscustomobject]@{ Hostname = $_.deviceName; 'Last sync' = $_.lastSyncDateTime; Id = $_.id } })
-	Write-IntunerTable -Rows $irDeviceRowsWithoutUser -Property @('Hostname', 'Last sync', 'Id') -TabTitle 'Devices without primary user'
-	Wait-IntunerReport -ReturnMenu 'Device Reports'
+		ForEach-Object { [pscustomobject]@{ Hostname = $_.deviceName; 'Last sync' = $_.lastSyncDateTime; COMPLIANCE = if ($_.complianceState) { $_.complianceState } else { 'unknown' }; Id = $_.id } })
+	$properties = @('Hostname', 'Last sync', 'COMPLIANCE', 'Id')
+	if ($null -eq $script:irReportTables) { $script:irReportTables = [System.Collections.Generic.List[object]]::new() }
+	$filterText = ''
+	$editFilter = $true
+	while ($true) {
+		if ($editFilter) {
+			Show-IntunerHeader -View 'Reports -> Device Reports -> Devices without primary user -> Windows'
+			Write-IntunerTable -Rows $irDeviceRowsWithoutUser -Property $properties -ColorCompliance -TabTitle 'Devices without primary user'
+			$enteredFilter = Read-IntunerInput -Prompt 'Filter loaded devices (type to filter; ENTER to confirm): ' -LiveFilter -InitialInputText $filterText
+			if ($enteredFilter -ne 'ESC') { $filterText = $enteredFilter }
+		}
+		$visibleRows = @()
+		if ([string]::IsNullOrWhiteSpace($filterText)) {
+			$visibleRows = $irDeviceRowsWithoutUser
+		}
+		else {
+			$visibleRows = @($irDeviceRowsWithoutUser | Where-Object {
+				$row = $_
+				@($properties | Where-Object { ([string]$row.$_).IndexOf($filterText, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -gt 0
+			})
+		}
+		Show-IntunerHeader -View 'Reports -> Device Reports -> Devices without primary user -> Windows'
+		Write-IntunerTable -Rows $visibleRows -Property $properties -ColorCompliance -TabTitle 'Devices without primary user'
+		$script:irReportTables.Clear()
+		$script:irReportTables.Add([pscustomobject]@{
+			Rows = @($irDeviceRowsWithoutUser | Select-Object -Property $properties)
+			Property = $properties
+		})
+		$navigationChoice = ''
+		Wait-IntunerReport -ReturnMenu 'Device Reports' -AdditionalActionKey '1' -AdditionalActionText 'filter devices' -NavigationChoice ([ref]$navigationChoice)
+		if ($navigationChoice -ne '1') { return }
+		$editFilter = $true
+	}
 }
 
 function Show-PrimaryUserNotEqualLastLoggedInReport {
