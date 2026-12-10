@@ -19,7 +19,6 @@ namespace Intuner.TerminalGui
         {
             get
             {
-                if (Current == "Solarized Light") return Color.Gray;
                 if (Current == "Old-School") return Color.Blue;
                 return Color.Black;
             }
@@ -29,7 +28,7 @@ namespace Intuner.TerminalGui
         {
             get
             {
-                return Current == "Solarized Light"
+                return Current == "Dracula"
                     ? Application.Driver.MakeAttribute(Color.White, Color.DarkGray)
                     : Application.Driver.MakeAttribute(Color.Black, Color.White);
             }
@@ -37,14 +36,16 @@ namespace Intuner.TerminalGui
 
         public static Color Foreground(Color color)
         {
-            if (Current == "Solarized Light")
+            if (Current == "Dracula")
             {
-                if (color == Color.White || color == Color.Gray) return Color.Black;
+                if (color == Color.White) return Color.Gray;
+                if (color == Color.Gray) return Color.DarkGray;
+                if (color == Color.BrightBlue) return Color.Blue;
                 if (color == Color.BrightCyan) return Color.Cyan;
-                if (color == Color.BrightMagenta) return Color.Magenta;
                 if (color == Color.BrightGreen) return Color.Green;
-                if (color == Color.BrightYellow) return Color.Brown;
+                if (color == Color.BrightMagenta) return Color.Magenta;
                 if (color == Color.BrightRed) return Color.Red;
+                if (color == Color.BrightYellow) return Color.Brown;
             }
             if (Current == "Old-School" && color == Color.White) return Color.Gray;
             return color;
@@ -815,7 +816,7 @@ namespace Intuner.TerminalGui
                                 : healthStatus ? ServiceHealthColors(cellValue) : CellColors(cellValue);
                         if (menuAlert && cell.RowIndex == table.SelectedRow)
                         {
-                            var selectedBackground = ThemePalette.Current == "Solarized Light" ? Color.DarkGray : Color.White;
+                            var selectedBackground = ThemePalette.Current == "Dracula" ? Color.DarkGray : Color.White;
                             colors.HotNormal = ThemePalette.Make(Color.BrightRed, selectedBackground);
                             colors.HotFocus = colors.HotNormal;
                         }
@@ -971,7 +972,7 @@ namespace Intuner.TerminalGui
             if (borderInput)
             {
                 var inputBorder = new FrameView { X = 0, Y = Pos.AnchorEnd(5), Width = Dim.Fill(), Height = 3, ColorScheme = ColorsFor(Color.BrightMagenta) };
-                inputBorder.Border.BorderBrush = Color.BrightMagenta;
+                inputBorder.Border.BorderBrush = ThemePalette.Foreground(Color.BrightMagenta);
                 inputBorder.Add(input);
                 inputContainer = inputBorder;
             }
@@ -1091,11 +1092,11 @@ namespace Intuner.TerminalGui
         {
             return new ColorScheme
             {
-                Normal = Application.Driver.MakeAttribute(Color.Black, Color.White),
-                Focus = Application.Driver.MakeAttribute(Color.Black, Color.White),
-                HotNormal = Application.Driver.MakeAttribute(Color.BrightMagenta, Color.White),
-                HotFocus = Application.Driver.MakeAttribute(Color.BrightMagenta, Color.White),
-                Disabled = Application.Driver.MakeAttribute(Color.Gray, Color.White)
+                Normal = ThemePalette.Make(Color.Black, Color.White),
+                Focus = ThemePalette.Make(Color.Black, Color.White),
+                HotNormal = ThemePalette.Make(Color.BrightMagenta, Color.White),
+                HotFocus = ThemePalette.Make(Color.BrightMagenta, Color.White),
+                Disabled = ThemePalette.Make(Color.Gray, Color.White)
             };
         }
 

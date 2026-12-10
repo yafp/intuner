@@ -322,7 +322,7 @@ namespace Intuner.TerminalGui.Tests
                 });
                 if (result != "ESC") throw new Exception("The health-alert menu must retain normal menu navigation.");
 
-                foreach (var theme in new[] { "Transylvania (Default)", "Old-School", "Solarized Light" })
+                foreach (var theme in new[] { "Transylvania (Default)", "Old-School", "Dracula" })
                 {
                     settings.GetType().GetField("Theme").SetValue(settings, theme);
                     result = Read(settings, () =>
@@ -332,18 +332,19 @@ namespace Intuner.TerminalGui.Tests
                         var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
                         window.LayoutSubviews();
                         window.Redraw(window.Bounds);
-                        var background = theme == "Solarized Light" ? Color.Gray :
-                            theme == "Old-School" ? Color.Blue : Color.Black;
-                        if (window.ColorScheme.Normal.Background != background || !table.HasFocus)
+                        var background = theme == "Old-School" ? Color.Blue : Color.Black;
+                        var foreground = theme == "Dracula" ? Color.DarkGray : Color.Gray;
+                        if (window.ColorScheme.Normal.Background != background ||
+                            window.ColorScheme.Normal.Foreground != foreground || !table.HasFocus)
                             throw new Exception("The selected theme must change the live screen palette and focus the theme table.");
                         table.SetSelection(0, 0, false);
                         table.SetNeedsDisplay();
                         table.Redraw(table.Bounds);
                         window.Redraw(window.Bounds);
-                        var selected = theme == "Solarized Light"
+                        var selected = theme == "Dracula"
                             ? driver.MakeAttribute(Color.White, Color.DarkGray).Value
                             : driver.MakeAttribute(Color.Black, Color.White).Value;
-                        if (theme == "Solarized Light" && !Painted("Default", selected))
+                        if (theme == "Dracula" && !Painted("Default", selected))
                         {
                             var cell = table.CellToScreen(1, 0).Value;
                             var origin = ScreenOrigin(table);
@@ -357,7 +358,7 @@ namespace Intuner.TerminalGui.Tests
                     });
                     if (result != "2") throw new Exception("Selecting a theme row must return its number.");
                 }
-                menu.GetType().GetField("Theme").SetValue(menu, "Solarized Light");
+                menu.GetType().GetField("Theme").SetValue(menu, "Dracula");
                 result = Read(menu, () =>
                 {
                     var window = (Window)Field("window");
@@ -370,12 +371,12 @@ namespace Intuner.TerminalGui.Tests
                     window.Redraw(window.Bounds);
                     int selected = driver.MakeAttribute(Color.White, Color.DarkGray).Value;
                     if (!Painted("[1]", selected) || !Painted("Global Search", selected))
-                        throw new Exception("Solarized Light must highlight the entire selected menu row with a dark background.");
+                        throw new Exception("Dracula must highlight the entire selected menu row with a dark background.");
                     var cell = table.CellToScreen(0, table.SelectedRow).Value;
                     var origin = ScreenOrigin(table);
                     for (int x = 1; x < table.Bounds.Width - 1; x++)
                         if (driver.Contents[origin.Y + cell.Y, origin.X + x, 1] != selected)
-                            throw new Exception("Solarized Light must extend the dark selection across the full menu row.");
+                            throw new Exception("Dracula must extend the dark selection across the full menu row.");
                     driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
                 });
                 if (result != "ESC") throw new Exception("The light-themed menu must retain navigation.");

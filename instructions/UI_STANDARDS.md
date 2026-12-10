@@ -53,8 +53,8 @@ The following elements are global and must always be controlled by the UI layer:
 
 - The Header must always be visible when the terminal meets the minimum supported dimensions.
 - Display the script name:
-  - Script name in bold cyan.
-  - Final character in bold magenta.
+  - Use the theme's emphasized application-identity style.
+  - Give the final character the theme's distinct accent style.
 - Global status information may be displayed in the Header where appropriate.
 - The Header is owned by the global UI layer.
 - Individual views must not independently modify or recreate the Header.
@@ -65,9 +65,9 @@ The following elements are global and must always be controlled by the UI layer:
 - Breadcrumbs must represent the complete navigation path from the Main Menu entry to the current view.
 - Keep the complete path in view state and prevent it from overwriting the frame.
 - Format:
-  - `VIEW:` in white.
-  - Breadcrumb path in cyan.
-  - Separate navigation levels with a white ` > `.
+  - Render `VIEW:` in the theme's neutral label style.
+  - Render the breadcrumb path in the theme's navigation/structure style.
+  - Separate navigation levels with a neutral ` > `.
 - Keep breadcrumb labels concise and consistent with their corresponding menu or feature names.
 - Breadcrumbs must represent the actual navigation hierarchy and current view.
 - Individual views provide breadcrumb values but must not independently render the breadcrumb UI.
@@ -89,18 +89,18 @@ Examples:
 - Individual views must not assume a fixed terminal width or height.
 - Content must never overwrite borders, breadcrumbs, Sidebar, navigation information, or other global UI areas.
 - Present structured tables in native tabs and retain all loaded rows and configured columns.
-- Pad tab names with one space on each side. Show each tab's outline in white, with the active tab's outline in cyan.
+- Pad tab names with one space on each side. Use the standard tab style for inactive tabs and the theme's active/focus style for the active tab.
 - Use the Default View tab for primary details and diagnostics; when it contains a structured profile, show warnings and errors in a separate Diagnostics tab. Do not create an empty Diagnostics tab. Show a notice when warnings or errors are present.
-- Give editable input fields a white background and magenta border. Do not show an empty input border for single-key or busy views.
+- Give editable input fields a high-contrast background and a clearly visible focus border using the theme's input style. Do not show an empty input border for single-key or busy views.
 - Use native scrolling and table selection rather than the old record pagination.
 
 ### MAIN MENU
 
 - Separate the Hygiene Scanner from About Intuner with a blank row.
 - Separate the final menu action from the `[E] Exit Intuner` option with a blank row.
-- Highlight the entire selected menu row with a white background, or dark gray in Solarized Light.
+- Highlight the entire selected menu row using the theme's high-contrast selection style.
 - Wrap Up from the first menu action to the last and Down from the last to the first, skipping non-actionable headings and spacers at the boundaries.
-- Hide the actions sidebar entirely on Main Menu and use the available width for content. Settings selects Transylvania (Default), Old-School or Solarized Light for the current session; colors use the 16-color terminal palette.
+- Hide the actions sidebar entirely on Main Menu and use the available width for content. Settings selects Transylvania (Default), Old-School or Dracula for the current session. See [THEMES.md](THEMES.md) for theme names and their semantic color mappings.
 
 ### SIDEBAR
 
@@ -121,7 +121,7 @@ Example:
 [1] View-specific action
 ```
 
-- Highlight actionable keys in bold magenta.
+- Highlight actionable keys in bold using the theme's action/key emphasis style.
 - Group sidebar actions in this order: universal actions, a blank line, shared Graph-view actions, a blank line, and view-specific actions.
 - Except on Main Menu, show `[ESC] Return` as the universal action.
 - Keep shared character shortcuts consistent across Graph views: `[R]` Reload, `[C]` CSV export, and `[S]` Search when available. Native tables and text support `[PgUp]` and `[PgDn]` scrolling.
@@ -174,7 +174,7 @@ When terminal dimensions change:
 
 ### CONTENT NAVIGATION
 
-- Highlight the entire selected row with a white background, or dark gray in Solarized Light, in report categories and report-selection menus, Audit & Change History, and Hygiene Scanner. Keep section headings non-actionable.
+- Highlight the entire selected row using the theme's high-contrast selection style in report categories and report-selection menus, Audit & Change History, and Hygiene Scanner. Keep section headings non-actionable.
 - Use arrows and `PAGE UP` / `PAGE DOWN` to navigate native tables and text.
 - Preserve the selected table row and tab when returning from another view where possible.
 - Open links by left-clicking their text or selecting their cell and pressing `ENTER`; other clicks must not open a link, and right-click must not activate or close a view.
@@ -188,7 +188,7 @@ When terminal dimensions change:
 - Tables must adapt to the available Content width.
 - Keep all configured columns in the native table; horizontal navigation exposes columns outside the viewport.
 - Pad table headers and cell values horizontally so text does not touch the vertical rules.
-- Draw a gray horizontal rule immediately after the final row, or at the viewport edge when more rows are below it.
+- Draw a neutral horizontal rule immediately after the final row, or at the viewport edge when more rows are below it.
 - Do not allow table content to overwrite the Sidebar or other UI areas.
 - Use the available Content width efficiently.
 
@@ -200,7 +200,7 @@ When terminal dimensions change:
 
 ### TABLES
 - Tables should use Terminal.GUI where possible.
-- In the footer of the GUI - above the data operation time measurements area - we should display a full line search field - which allows live-filtering the loaded data locally while typing. The search field should be eye-catching with a contrast background (white) and a focus-catching border (magenta).
+- In the footer of the GUI - above the data operation time measurements area - we should display a full line search field - which allows live-filtering the loaded data locally while typing. The search field should be eye-catching with a high-contrast background and clearly visible focus border, following the theme's input style.
 
 
 ### SEARCH INTERFACES
@@ -247,10 +247,10 @@ Reports are specialized views and must follow all general `UI-STANDARDS`.
 #### REPORT LAYOUT
 
 - Use column-based layouts where appropriate to ensure alignment and readability.
-- Display column headers in bold cyan.
-- Use the native table's gray rules and cyan column headings.
-- Display report data primarily in white.
-- Use color only to emphasize relevant numeric, percentage, health, warning, or status values.
+- Display column headers in bold using the theme's table-heading style.
+- Use the native table's neutral rules and themed column-heading style.
+- Display report data primarily in the theme's standard readable text style.
+- Use semantic styles only to emphasize relevant numeric, percentage, health, warning, or status values.
 - Highlight the selected table row so keyboard selection remains visible.
 - Keep column widths and alignment consistent within the available Content width.
 - Keep all configured columns accessible and use native scrolling for long tables.
@@ -315,26 +315,28 @@ Present report categories in the following order:
 
 Do not change the category order unless explicitly requested.
 
-### COLOR-USAGE
+### VISUAL SEMANTICS
 
-Use colors consistently throughout the application:
+Use visual styles consistently to communicate meaning. Apply the semantic role through the active theme; do not prescribe literal colors in view or feature guidance. See [THEMES.md](THEMES.md) for supported themes and their color mappings.
 
-- White - Default text.
-- Yellow - Warnings.
-- Red - Errors and alerts.
-- Green - Success, healthy/good states, and exact search matches.
-- Cyan - Script/header elements, breadcrumbs, and table/report headers.
-- Magenta - Navigation/input keys and activity indicators.
+- Default text: readable, neutral content and labels.
+- Warning: caution, incomplete coverage, or conditions needing attention.
+- Error/alert: failed operations or urgent conditions.
+- Success/healthy/exact match: positive states and exact search matches.
+- Application identity/structure: application branding, breadcrumbs, and table/report headings.
+- Action/input: actionable keys, editable input, and focused controls.
+- Activity: ongoing operations.
+- Selection/focus: clearly distinguish the current row, tab, or control from surrounding content with sufficient contrast.
 
-- Avoid excessive color usage.
-- Use color primarily to communicate structure, state, or interactive options.
+- Avoid excessive emphasis.
+- Use visual styling primarily to communicate structure, state, or interactive options.
 
 ### NAVIGATION & INPUT
 
 - Every interactive view must clearly expose its available actions.
 - Prefer the Sidebar for contextual actions when the Sidebar is visible.
 - Use the navigation footer for native focus and scrolling guidance.
-- Highlight each available key in bold magenta.
+- Highlight each available key in bold using the theme's action/key emphasis style.
 - Keep surrounding instruction text non-bold.
 - Keep key assignments consistent throughout the application.
 
@@ -345,7 +347,7 @@ Preferred global conventions:
 - `ESC` - Cancel or return to the previous view where appropriate.
 - `PAGE UP` / `PAGE DOWN` - Navigate within the focused table or text.
 - `ENTER` - Confirm text input or selected actions where confirmation is required.
-- For Y/N confirmations, highlight both response keys in bold magenta, including lowercase variants used to indicate defaults.
+- For Y/N confirmations, highlight both response keys in bold using the theme's action/key emphasis style, including lowercase variants used to indicate defaults.
 
 #### SINGLE-KEY INPUT
 
@@ -372,7 +374,7 @@ Preferred global conventions:
 - Do not display a percentage or progress bar unless actual progress can be determined.
 - Use the following project-wide format:
   - `... fetching data ... <INDICATOR-ANIMATION>`
-- Display the activity message in magenta.
+- Display the activity message using the theme's activity style.
 - Keep activity output contained within the appropriate UI region.
 - Remove or replace the activity indicator immediately when the operation completes or fails.
 - Activity rendering must not corrupt borders, Sidebar content, Breadcrumbs, or navigation information.

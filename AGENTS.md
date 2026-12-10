@@ -24,13 +24,13 @@ Check `README.md` for a general description of Intuner and its user-facing funct
 For details on SOURCE OF TRUTH please check `instructions\SOURCE_OF_TRUTH.md`
 
 ## VERSIONING
-For details on ARCHITECTURE please check `instructions\VERSIONING.md`
+For details on VERSIONING please check `instructions\VERSIONING.md`
 
 ## DEVELOPER ENVIRONMENT
 For details on DEVELOPER ENVIRONMENT please check `instructions\DEVELOPER_ENVIRONMENT.md`
 
 ## AI BEHAVIOR
-For details on ARCHITECTURE please check `instructions\AI_BEHAVIOR.md`
+For details on AI BEHAVIOUR please check `instructions\AI_BEHAVIOR.md`
 
 ## ARCHITECTURE
 For details on ARCHITECTURE please check `instructions\ARCHITECTURE.md`
@@ -39,7 +39,7 @@ For details on ARCHITECTURE please check `instructions\ARCHITECTURE.md`
 - In menus, Up from the first action wraps to the last and Down from the last wraps to the first; skip non-actionable headings and spacers when wrapping.
 
 ## POWERSHELL COMPATIBILITY
-For details on MICROSOFT GRAPH please check `instructions\POWERSHELL_COMPATIBILITY.md`
+For details on POWERSHELL COMPATIBILITY please check `instructions\POWERSHELL_COMPATIBILITY.md`
 
 ## MICROSOFT GRAPH
 For details on MICROSOFT GRAPH please check `instructions\MICROSOFT_GRAPH.md`
@@ -53,10 +53,13 @@ For details on DEPENDENCIES please check `instructions\DEPENDENCIES.md`
 ## UI-STANDARDS
 For details on UI STANDARDS please check `instructions\UI_STANDARDS.md`
 
+## THEMES
+Use semantic visual roles in UI guidance and implementation. See [THEMES.md](instructions/THEMES.md) for supported themes and their color mappings.
+
 ## SIDEBAR SHORTCUTS
 - Every view except Main Menu shows `[ESC] Return`, then a blank line, shared Graph-view actions, another blank line, and view-specific actions.
 - Keep shared actions on consistent character shortcuts: `[R]` Reload, `[C]` CSV export, `[S]` Search. Native tables and details use arrows and `[PgUp]`/`[PgDn]` for navigation.
-- Highlight both choices in Graph confirmation prompts (including lowercase default variants) in bold magenta.
+- Highlight both choices in Graph confirmation prompts (including lowercase default variants) in bold using the theme's action/key emphasis style.
 - Use numeric shortcuts for view-specific actions. Main Menu has no sidebar actions.
 - Maintain the same grouping and key behavior in the global UI and `instructions\UI_STANDARDS.md`.
 

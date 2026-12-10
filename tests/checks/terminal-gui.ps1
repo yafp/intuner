@@ -1,4 +1,17 @@
 try {
+	$tokens = $null; $parseErrors = $null
+	$restoreAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..\Restore-IntunerTerminalGui.ps1'), [ref]$tokens, [ref]$parseErrors)
+	if ($parseErrors.Count -gt 0) { throw ('Restore script syntax error: {0}' -f $parseErrors[0].Message) }
+	$protocolOverride = $restoreAst.Find({
+		param($node)
+		($node -is [System.Management.Automation.Language.TypeExpressionAst] -and $node.TypeName.FullName -match '(^|\.)SecurityProtocolType$') -or
+		($node -is [System.Management.Automation.Language.MemberExpressionAst] -and $node.Member.Value -eq 'SecurityProtocol')
+	}, $true)
+	if ($null -ne $protocolOverride) { throw 'Terminal.Gui restoration must use the host TLS policy without changing or pinning protocols.' }
+}
+catch { $failures.Add(('Terminal.Gui restoration core regression: {0}' -f $_.Exception.Message)) }
+
+try {
 	& {
 		foreach ($name in @('ConvertTo-IntunerTerminalGuiTable', 'Read-IntunerInput', 'Invoke-WithSpinner', 'Start-Intuner', 'Show-IntunerSettings', 'Get-IntunerThemePreference', 'Save-IntunerThemePreference')) {
 			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
@@ -50,7 +63,7 @@ try {
 		$answers = [System.Collections.Generic.Queue[string]]::new()
 		foreach ($answer in @('1', '2', 'T', '3', '4', '5', '6', 'A', 'H', 'S', '2', '3', '1', 'ESC', 'E')) { $answers.Enqueue($answer) }
 		$script:irTheme = 'Transylvania (Default)'
-		$script:irThemeOptions = @('Transylvania (Default)', 'Old-School', 'Solarized Light')
+		$script:irThemeOptions = @('Transylvania (Default)', 'Old-School', 'Dracula')
 		$script:irThemePreferenceWarning = ''
 		$originalThemePreferencePath = $script:irThemePreferencePath
 		$themePreferenceRoot = Join-Path ([IO.Path]::GetTempPath()) ('intuner-theme-test-' + [guid]::NewGuid().ToString('N'))
@@ -78,7 +91,7 @@ try {
 		function Show-AboutIntuner { $events.Add('About opened') }
 		function Show-IntunerGlobalSearch { $events.Add('Search opened') }
 		function Show-IntuneServiceHealthReport { $events.Add('Health opened') }
-		function Write-IntunerTable { param($Rows, $Property, $TabTitle) if ($TabTitle -ne 'Themes' -or ($Rows.Theme -join ',') -ne 'Transylvania (Default),Old-School,Solarized Light') { throw 'Settings must show all themes.' }; $themeSelections.Add(($Rows | Where-Object Active -eq 'Yes').Theme) }
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle) if ($TabTitle -ne 'Themes' -or ($Rows.Theme -join ',') -ne 'Transylvania (Default),Old-School,Dracula') { throw 'Settings must show all themes.' }; $themeSelections.Add(($Rows | Where-Object Active -eq 'Yes').Theme) }
 		function Invoke-IntunerReport { param($Action) & $Action }
 		function Exit-Intuner { }
 		try {
@@ -97,7 +110,7 @@ try {
 			throw 'The main menu must show the requested groups and exit row, then release its native session.'
 		}
 		if (@($events | Where-Object { $_ -eq 'Native lookup opened' }).Count -ne 1 -or 'Invalid menu selection.' -notin $events) { throw 'Only the standard device lookup shortcut must open the shared native workflow.' }
-		if (($themeSelections -join ',') -ne 'Transylvania (Default),Old-School,Solarized Light,Transylvania (Default)' -or $themePrompts.Count -ne 4 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme with ENTER: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
+		if (($themeSelections -join ',') -ne 'Transylvania (Default),Old-School,Dracula,Transylvania (Default)' -or $themePrompts.Count -ne 4 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme with ENTER: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
 		foreach ($event in @('User lookup opened', 'Reports opened', 'Audit opened', 'Hygiene opened', 'About opened', 'Search opened', 'Health opened')) {
 			if (@($events | Where-Object { $_ -eq $event }).Count -ne 1) { throw ('Native main menu did not invoke {0} exactly once.' -f $event) }
 		}
@@ -185,8 +198,12 @@ if ($TerminalGuiSmokeTest) {
 				$script:irThemePreferenceWarning = ''
 				Save-IntunerThemePreference -Theme 'Old-School'
 				if ((Get-IntunerThemePreference) -ne 'Old-School') { throw 'A selected theme must persist and restore.' }
-				Save-IntunerThemePreference -Theme 'Solarized Light'
-				if ((Get-IntunerThemePreference) -ne 'Solarized Light') { throw 'Changing the saved theme must replace the prior preference.' }
+				Save-IntunerThemePreference -Theme 'Dracula'
+				if ((Get-IntunerThemePreference) -ne 'Dracula') { throw 'Changing the saved theme must replace the prior preference.' }
+				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"Theme":"Solarized Light"}')
+				if ((Get-IntunerThemePreference) -ne 'Dracula' -or $script:irThemePreferenceWarning) {
+					throw 'The replaced Solarized Light preference must migrate to Dracula without a warning.'
+				}
 				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"Theme":"Missing theme"}')
 				if ((Get-IntunerThemePreference) -ne 'Transylvania (Default)' -or -not $script:irThemePreferenceWarning) {
 					throw 'An unavailable saved theme must use the default and report a warning.'
@@ -339,10 +356,10 @@ if ($TerminalGuiSmokeTest) {
 				}
 			}
 			Show-IntunerHeader -View 'Settings'
-			$script:irTheme = 'Solarized Light'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Number = 1; Theme = 'Transylvania (Default)'; Active = 'Yes' }, [pscustomobject]@{ Number = 2; Theme = 'Old-School'; Active = '' }, [pscustomobject]@{ Number = 3; Theme = 'Solarized Light'; Active = '' }) -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
+			$script:irTheme = 'Dracula'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Number = 1; Theme = 'Transylvania (Default)'; Active = 'Yes' }, [pscustomobject]@{ Number = 2; Theme = 'Old-School'; Active = '' }, [pscustomobject]@{ Number = 3; Theme = 'Dracula'; Active = '' }) -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
 			$settingsScreen = Get-IntunerTerminalGuiScreen -SingleKey
-				if ($settingsScreen.Theme -ne 'Solarized Light' -or $settingsScreen.Grids.Count -ne 1 -or $settingsScreen.Grids[0].Title -ne 'Themes' -or $settingsScreen.Grids[0].Data.Rows[0].Theme -ne 'Transylvania (Default)') {
+				if ($settingsScreen.Theme -ne 'Dracula' -or $settingsScreen.Grids.Count -ne 1 -or $settingsScreen.Grids[0].Title -ne 'Themes' -or $settingsScreen.Grids[0].Data.Rows[0].Theme -ne 'Transylvania (Default)') {
 				throw 'Settings must present the Transylvania (Default) theme in its Themes tab.'
 			}
 			$script:irTheme = 'Default'
