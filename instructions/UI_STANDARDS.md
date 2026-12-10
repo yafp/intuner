@@ -100,7 +100,7 @@ Examples:
 - Separate the final menu action from the `[E] Exit Intuner` option with a blank row.
 - Highlight the entire selected menu row using the theme's high-contrast selection style.
 - Wrap Up from the first menu action to the last and Down from the last to the first, skipping non-actionable headings and spacers at the boundaries.
-- Hide the actions sidebar entirely on Main Menu and use the available width for content. Settings selects Transylvania (Default), Old-School or Dracula for the current session. See [THEMES.md](THEMES.md) for theme names and their semantic color mappings.
+- Hide the actions sidebar entirely on Main Menu and use the available width for content. Settings selects Transylvania (Default), Old-School, Dracula, Monokai or Catppuccin for the current session. See [THEMES.md](THEMES.md) for theme names and their semantic color mappings.
 
 ### SIDEBAR
 

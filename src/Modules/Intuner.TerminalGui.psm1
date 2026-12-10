@@ -262,6 +262,11 @@ function Get-IntunerTerminalGuiScreen {
 					}
 					$grid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $block.Parameters.rows -Property $properties
 					$grid.ActivateNumber = $selection -or $script:irUiView -eq 'Settings'
+					if ($block.Writer -eq 'Write-IntunerCatalogSearchResults') {
+						$grid.DetailLinkUrls = @($block.Parameters.rows | ForEach-Object {
+							'https://learn.microsoft.com/graph/api/resources/intune-deviceconfig-devicemanagementconfigurationsettingdefinition?view=graph-rest-beta'
+						})
+					}
 					if ($block.Parameters.ContainsKey('linkColumn')) { $grid.LinkColumn = [string]$block.Parameters.linkColumn }
 					if ($block.Parameters.ContainsKey('linkUrls')) { $grid.LinkUrls = @($block.Parameters.linkUrls) }
 					$grids.Add($grid)

@@ -152,7 +152,7 @@ namespace Intuner.TerminalGui.Tests
                 throw new Exception("Single-key and busy views must not show an input border.");
         }
 
-        public static void Run(Type sessionType, object selection, object actions, object menu, object healthAlertMenu, object health, object userActions, object userClean, object about, object[] navigationScreens, object hygieneEdit, object settings, object report)
+        public static void Run(Type sessionType, object selection, object actions, object menu, object healthAlertMenu, object health, object userActions, object userClean, object about, object[] navigationScreens, object hygieneEdit, object settings, object report, object catalog)
         {
             type = sessionType;
             driver = new FakeDriver();
@@ -322,7 +322,7 @@ namespace Intuner.TerminalGui.Tests
                 });
                 if (result != "ESC") throw new Exception("The health-alert menu must retain normal menu navigation.");
 
-                foreach (var theme in new[] { "Transylvania (Default)", "Old-School", "Dracula" })
+                foreach (var theme in new[] { "Transylvania (Default)", "Old-School", "Dracula", "Monokai", "Catppuccin" })
                 {
                     settings.GetType().GetField("Theme").SetValue(settings, theme);
                     result = Read(settings, () =>
@@ -333,7 +333,8 @@ namespace Intuner.TerminalGui.Tests
                         window.LayoutSubviews();
                         window.Redraw(window.Bounds);
                         var background = theme == "Old-School" ? Color.Blue : Color.Black;
-                        var foreground = theme == "Dracula" ? Color.DarkGray : Color.Gray;
+                        var darkTheme = theme == "Dracula" || theme == "Monokai" || theme == "Catppuccin";
+                        var foreground = darkTheme ? Color.DarkGray : Color.Gray;
                         if (window.ColorScheme.Normal.Background != background ||
                             window.ColorScheme.Normal.Foreground != foreground || !table.HasFocus)
                             throw new Exception("The selected theme must change the live screen palette and focus the theme table.");
@@ -341,16 +342,26 @@ namespace Intuner.TerminalGui.Tests
                         table.SetNeedsDisplay();
                         table.Redraw(table.Bounds);
                         window.Redraw(window.Bounds);
-                        var selected = theme == "Dracula"
+                        var selected = darkTheme
                             ? driver.MakeAttribute(Color.White, Color.DarkGray).Value
                             : driver.MakeAttribute(Color.Black, Color.White).Value;
-                        if (theme == "Dracula" && !Painted("Default", selected))
+                        if (darkTheme && !Painted("Default", selected))
                         {
                             var cell = table.CellToScreen(1, 0).Value;
                             var origin = ScreenOrigin(table);
                             var observed = driver.Contents[origin.Y + cell.Y, origin.X + cell.X + 1, 1];
                             throw new Exception(String.Format("The selected theme row must remain legible: {0}, row {1}, focus {2}, expected {3}, hot {4}, observed {5}.", theme, table.SelectedRow, table.HasFocus, selected, table.ColorScheme.HotFocus.Value, observed));
                         }
+                        var paletteType = sessionType.Assembly.GetType(sessionType.Namespace + ".ThemePalette", true);
+                        var foregroundMethod = paletteType.GetMethod("Foreground", BindingFlags.Public | BindingFlags.Static);
+                        if (theme == "Monokai" &&
+                            ((Color)foregroundMethod.Invoke(null, new object[] { Color.BrightMagenta }) != Color.Blue ||
+                                (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightBlue }) != Color.Magenta))
+                            throw new Exception("Monokai action and purple accents must use its orange and purple ANSI slots.");
+                        if (theme == "Catppuccin" &&
+                            ((Color)foregroundMethod.Invoke(null, new object[] { Color.BrightMagenta }) != Color.BrightMagenta ||
+                                (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightBlue }) != Color.Magenta))
+                            throw new Exception("Catppuccin action and purple accents must use its pink and mauve ANSI slots.");
                         if (theme == "Old-School" && !Painted("Old-School", driver.MakeAttribute(Color.Gray, Color.Blue).Value))
                             throw new Exception("Old-School must visibly render table text on its distinct dark background.");
                         driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
@@ -392,6 +403,41 @@ namespace Intuner.TerminalGui.Tests
                     driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
                 });
                 if (result != "ESC") throw new Exception("Inline report details must retain navigation.");
+
+                result = Read(catalog, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    var window = (Window)Field("window");
+                    var tab = tabs.Tabs.Last();
+                    tabs.SelectedTab = tab;
+                    var table = tab.View.Subviews.OfType<TableView>().Single();
+                    table.SetFocus();
+                    table.SetSelection(0, 0, false);
+                    driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
+                    var popup = (FrameView)Field("catalogDetailsPopup");
+                    if (popup == null || !Descendants(window).Contains(popup))
+                        throw new Exception("SPACE must open catalog details as an overlay within the current terminal window.");
+                    window.LayoutSubviews();
+                    window.Redraw(window.Bounds);
+                    var parent = popup.SuperView;
+                    if (popup.Frame.Width < parent.Bounds.Width * 0.8 ||
+                        popup.Frame.Height < parent.Bounds.Height * 0.8 ||
+                        Math.Abs(popup.Frame.X - (parent.Bounds.Width - popup.Frame.Width) / 2) > 1 ||
+                        Math.Abs(popup.Frame.Y - (parent.Bounds.Height - popup.Frame.Height) / 2) > 1)
+                        throw new Exception("Catalog details must use most of the terminal and remain centered.");
+                    var details = Descendants(popup).OfType<TextView>().Single().Text.ToString()
+                        .Replace("\r\n", "\n").Replace("\r", "\n");
+                    int documentationActions = Descendants(popup).OfType<Button>().Count();
+                    if (!details.Contains("Name: Setting") || !details.Contains("Type: Policy") ||
+                        !details.Contains("Description:\nDetails") || !details.Contains("ID: setting-id") ||
+                        !details.Contains("https://learn.microsoft.com/") || documentationActions == 0)
+                        throw new Exception("Catalog details must display all fields and a clickable documentation action.");
+                    driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
+                    if (Field("catalogDetailsPopup") != null || !table.HasFocus)
+                        throw new Exception("SPACE must close catalog details and restore table focus.");
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("Catalog details must preserve normal view navigation.");
 
                 foreach (var navigation in navigationScreens)
                 {

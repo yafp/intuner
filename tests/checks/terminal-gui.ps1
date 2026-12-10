@@ -2,10 +2,17 @@ try {
 	$tokens = $null; $parseErrors = $null
 	$restoreAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..\Restore-IntunerTerminalGui.ps1'), [ref]$tokens, [ref]$parseErrors)
 	if ($parseErrors.Count -gt 0) { throw ('Restore script syntax error: {0}' -f $parseErrors[0].Message) }
+	$servicePointManagerTypeName = [System.Net.ServicePointManager].FullName
+	$protocolPropertyNames = @([System.Net.ServicePointManager].GetProperties() |
+		Where-Object { $_.CanWrite -and $_.PropertyType.IsEnum } |
+		Select-Object -ExpandProperty Name)
 	$protocolOverride = $restoreAst.Find({
 		param($node)
-		($node -is [System.Management.Automation.Language.TypeExpressionAst] -and $node.TypeName.FullName -match '(^|\.)SecurityProtocolType$') -or
-		($node -is [System.Management.Automation.Language.MemberExpressionAst] -and $node.Member.Value -eq 'SecurityProtocol')
+		$node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+			$node.Left -is [System.Management.Automation.Language.MemberExpressionAst] -and
+			$node.Left.Expression -is [System.Management.Automation.Language.TypeExpressionAst] -and
+			$node.Left.Expression.TypeName.FullName -eq $servicePointManagerTypeName -and
+			$node.Left.Member.Value -in $protocolPropertyNames
 	}, $true)
 	if ($null -ne $protocolOverride) { throw 'Terminal.Gui restoration must use the host TLS policy without changing or pinning protocols.' }
 }
@@ -61,9 +68,9 @@ try {
 		function Write-Host { param($Object, $ForegroundColor) $events.Add([string]$Object) }
 		$menu = [System.Collections.Generic.List[string]]::new()
 		$answers = [System.Collections.Generic.Queue[string]]::new()
-		foreach ($answer in @('1', '2', 'T', '3', '4', '5', '6', 'A', 'H', 'S', '2', '3', '1', 'ESC', 'E')) { $answers.Enqueue($answer) }
+		foreach ($answer in @('1', '2', 'T', '3', '4', '5', '6', 'A', 'H', 'S', '2', '3', '4', '5', '1', 'ESC', 'E')) { $answers.Enqueue($answer) }
 		$script:irTheme = 'Transylvania (Default)'
-		$script:irThemeOptions = @('Transylvania (Default)', 'Old-School', 'Dracula')
+		$script:irThemeOptions = @('Transylvania (Default)', 'Old-School', 'Dracula', 'Monokai', 'Catppuccin')
 		$script:irThemePreferenceWarning = ''
 		$originalThemePreferencePath = $script:irThemePreferencePath
 		$themePreferenceRoot = Join-Path ([IO.Path]::GetTempPath()) ('intuner-theme-test-' + [guid]::NewGuid().ToString('N'))
@@ -91,7 +98,7 @@ try {
 		function Show-AboutIntuner { $events.Add('About opened') }
 		function Show-IntunerGlobalSearch { $events.Add('Search opened') }
 		function Show-IntuneServiceHealthReport { $events.Add('Health opened') }
-		function Write-IntunerTable { param($Rows, $Property, $TabTitle) if ($TabTitle -ne 'Themes' -or ($Rows.Theme -join ',') -ne 'Transylvania (Default),Old-School,Dracula') { throw 'Settings must show all themes.' }; $themeSelections.Add(($Rows | Where-Object Active -eq 'Yes').Theme) }
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle) if ($TabTitle -ne 'Themes' -or ($Rows.Theme -join ',') -ne 'Transylvania (Default),Old-School,Dracula,Monokai,Catppuccin') { throw 'Settings must show all themes.' }; $themeSelections.Add(($Rows | Where-Object Active -eq 'Yes').Theme) }
 		function Invoke-IntunerReport { param($Action) & $Action }
 		function Exit-Intuner { }
 		try {
@@ -110,7 +117,7 @@ try {
 			throw 'The main menu must show the requested groups and exit row, then release its native session.'
 		}
 		if (@($events | Where-Object { $_ -eq 'Native lookup opened' }).Count -ne 1 -or 'Invalid menu selection.' -notin $events) { throw 'Only the standard device lookup shortcut must open the shared native workflow.' }
-		if (($themeSelections -join ',') -ne 'Transylvania (Default),Old-School,Dracula,Transylvania (Default)' -or $themePrompts.Count -ne 4 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme with ENTER: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
+		if (($themeSelections -join ',') -ne 'Transylvania (Default),Old-School,Dracula,Monokai,Catppuccin,Transylvania (Default)' -or $themePrompts.Count -ne 6 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme with ENTER: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
 		foreach ($event in @('User lookup opened', 'Reports opened', 'Audit opened', 'Hygiene opened', 'About opened', 'Search opened', 'Health opened')) {
 			if (@($events | Where-Object { $_ -eq $event }).Count -ne 1) { throw ('Native main menu did not invoke {0} exactly once.' -f $event) }
 		}
@@ -190,6 +197,7 @@ if ($TerminalGuiSmokeTest) {
 	try {
 		$irNativeModule = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
 		& $irNativeModule {
+			$script:irTheme = 'Transylvania (Default)'
 			$originalThemePreferencePath = $script:irThemePreferencePath
 			$originalThemePreferenceWarning = $script:irThemePreferenceWarning
 			$themePreferenceRoot = Join-Path ([IO.Path]::GetTempPath()) ('intuner-theme-test-' + [guid]::NewGuid().ToString('N'))
@@ -200,6 +208,10 @@ if ($TerminalGuiSmokeTest) {
 				if ((Get-IntunerThemePreference) -ne 'Old-School') { throw 'A selected theme must persist and restore.' }
 				Save-IntunerThemePreference -Theme 'Dracula'
 				if ((Get-IntunerThemePreference) -ne 'Dracula') { throw 'Changing the saved theme must replace the prior preference.' }
+				foreach ($theme in @('Monokai', 'Catppuccin')) {
+					Save-IntunerThemePreference -Theme $theme
+					if ((Get-IntunerThemePreference) -ne $theme) { throw ('The {0} theme must persist and restore.' -f $theme) }
+				}
 				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"Theme":"Solarized Light"}')
 				if ((Get-IntunerThemePreference) -ne 'Dracula' -or $script:irThemePreferenceWarning) {
 					throw 'The replaced Solarized Light preference must migrate to Dracula without a warning.'
@@ -308,7 +320,9 @@ if ($TerminalGuiSmokeTest) {
 			Write-IntunerCatalogSearchResults -Rows @([pscustomobject]@{ Rank = 1; Name = 'Setting'; Type = 'Policy'; Description = 'Details'; Id = 'setting-id' }) -QueryTerms @([pscustomobject]@{ Text = 'Setting' })
 			$reportScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER to return: ' -SingleKey
 			if ($reportScreen.Grids.Count -ne 3 -or $reportScreen.Grids[0].Data.Rows[0].Result -ne 'First' -or
-				$reportScreen.Grids[1].Data.Rows[0].Result -ne 'Second' -or $reportScreen.Grids[2].Data.Rows[0].Id -ne 'setting-id') {
+				$reportScreen.Grids[1].Data.Rows[0].Result -ne 'Second' -or $reportScreen.Grids[2].Data.Rows[0].Id -ne 'setting-id' -or
+				$reportScreen.Grids[2].DetailLinkUrls.Count -ne 1 -or
+				$reportScreen.Grids[2].DetailLinkUrls[0] -ne 'https://learn.microsoft.com/graph/api/resources/intune-deviceconfig-devicemanagementconfigurationsettingdefinition?view=graph-rest-beta') {
 				throw 'Native reports must retain distinct count groups and catalog setting details.'
 			}
 			Show-IntunerHeader -View 'Reports -> Device Reports -> Example report -> Windows'
@@ -357,7 +371,13 @@ if ($TerminalGuiSmokeTest) {
 			}
 			Show-IntunerHeader -View 'Settings'
 			$script:irTheme = 'Dracula'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Number = 1; Theme = 'Transylvania (Default)'; Active = 'Yes' }, [pscustomobject]@{ Number = 2; Theme = 'Old-School'; Active = '' }, [pscustomobject]@{ Number = 3; Theme = 'Dracula'; Active = '' }) -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
+			Write-IntunerTable -Rows @(
+				[pscustomobject]@{ Number = 1; Theme = 'Transylvania (Default)'; Active = 'Yes' }
+				[pscustomobject]@{ Number = 2; Theme = 'Old-School'; Active = '' }
+				[pscustomobject]@{ Number = 3; Theme = 'Dracula'; Active = '' }
+				[pscustomobject]@{ Number = 4; Theme = 'Monokai'; Active = '' }
+				[pscustomobject]@{ Number = 5; Theme = 'Catppuccin'; Active = '' }
+			) -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
 			$settingsScreen = Get-IntunerTerminalGuiScreen -SingleKey
 				if ($settingsScreen.Theme -ne 'Dracula' -or $settingsScreen.Grids.Count -ne 1 -or $settingsScreen.Grids[0].Title -ne 'Themes' -or $settingsScreen.Grids[0].Data.Rows[0].Theme -ne 'Transylvania (Default)') {
 				throw 'Settings must present the Transylvania (Default) theme in its Themes tab.'
@@ -514,10 +534,10 @@ if ($TerminalGuiSmokeTest) {
 			if ($PSVersionTable.PSVersion.Major -gt 5) { $parameters.CompilerOptions = @('/nowarn:1701') }
 			$references = @($references | Where-Object { $_ })
 			Add-Type -TypeDefinition $testCode -ReferencedAssemblies $references @parameters -ErrorAction Stop
-			[Intuner.TerminalGui.Tests.NativeSmoke]::Run($script:irTerminalGuiSessionType, $screen, $actions, $mainMenuScreen, $healthAlertMenuScreen, $healthScreen, $userActionsScreen, $userCleanScreen, $aboutScreen, $navigationScreens, $hygieneEditScreen, $settingsScreen, $namedReport)
+			[Intuner.TerminalGui.Tests.NativeSmoke]::Run($script:irTerminalGuiSessionType, $screen, $actions, $mainMenuScreen, $healthAlertMenuScreen, $healthScreen, $userActionsScreen, $userCleanScreen, $aboutScreen, $navigationScreens, $hygieneEditScreen, $settingsScreen, $namedReport, $reportScreen)
 			$script:irUiActive = $false
 		}
-		Write-Output 'Terminal.Gui native smoke checks passed: real fake-driver controls, editing, row selection, shortcuts, resize, activity, errors and teardown.'
+		Write-Output 'Terminal.Gui native smoke checks passed: controls, editing, row selection, catalog details overlay, themes, shortcuts, resize, activity, errors and teardown.'
 	}
 	catch { $failures.Add(('Terminal.Gui native smoke regression: {0}' -f $_.Exception.GetBaseException().Message)) }
 	finally { if ($null -ne $irNativeModule) { Remove-Module -ModuleInfo $irNativeModule -Force } }

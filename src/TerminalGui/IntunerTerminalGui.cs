@@ -15,6 +15,10 @@ namespace Intuner.TerminalGui
     internal static class ThemePalette
     {
         public static string Current = "Transylvania (Default)";
+        public static bool UsesDarkSelection
+        {
+            get { return Current == "Dracula" || Current == "Monokai" || Current == "Catppuccin"; }
+        }
         public static Color Background
         {
             get
@@ -28,7 +32,7 @@ namespace Intuner.TerminalGui
         {
             get
             {
-                return Current == "Dracula"
+                return UsesDarkSelection
                     ? Application.Driver.MakeAttribute(Color.White, Color.DarkGray)
                     : Application.Driver.MakeAttribute(Color.Black, Color.White);
             }
@@ -36,7 +40,17 @@ namespace Intuner.TerminalGui
 
         public static Color Foreground(Color color)
         {
-            if (Current == "Dracula")
+            if (Current == "Monokai")
+            {
+                if (color == Color.BrightMagenta) return Color.Blue;
+                if (color == Color.BrightBlue) return Color.Magenta;
+            }
+            if (Current == "Catppuccin")
+            {
+                if (color == Color.BrightMagenta) return Color.BrightMagenta;
+                if (color == Color.BrightBlue) return Color.Magenta;
+            }
+            if (UsesDarkSelection)
             {
                 if (color == Color.White) return Color.Gray;
                 if (color == Color.Gray) return Color.DarkGray;
@@ -69,6 +83,7 @@ namespace Intuner.TerminalGui
         public string AlertColumn;
         public string LinkColumn;
         public string[] LinkUrls;
+        public string[] DetailLinkUrls;
     }
 
     public sealed class Shortcut
@@ -471,6 +486,8 @@ namespace Intuner.TerminalGui
         private View body;
         private Label sizeWarning;
         private Label notice;
+        private FrameView catalogDetailsPopup;
+        private StyledTableView catalogDetailsTable;
         private Screen screen;
         private bool waiting;
         private bool loading;
@@ -666,6 +683,70 @@ namespace Intuner.TerminalGui
             }
         }
 
+        private static bool IsSpaceKey(Key key)
+        {
+            return (char)(key & Key.CharMask) == ' ';
+        }
+
+        private void ShowCatalogDetails(StyledTableView table, Grid grid)
+        {
+            int rowIndex = table.SelectedRow;
+            if (rowIndex < 0 || rowIndex >= grid.Data.Rows.Count ||
+                grid.DetailLinkUrls == null || rowIndex >= grid.DetailLinkUrls.Length)
+                return;
+
+            var row = grid.Data.Rows[rowIndex];
+            string documentationUrl = grid.DetailLinkUrls[rowIndex];
+            var details = new TextView
+            {
+                X = 1, Y = 1, Width = Dim.Fill(2), Height = Dim.Fill(4),
+                ReadOnly = true, WordWrap = true, ColorScheme = ColorsFor(Color.White),
+                Text = String.Format(
+                    "Name: {0}\nType: {1}\nDescription:\n{2}\n\nID: {3}\nMicrosoft documentation:\n{4}",
+                    Convert.ToString(row["Name"]) ?? "",
+                    Convert.ToString(row["Type"]) ?? "",
+                    Convert.ToString(row["Description"]) ?? "",
+                    Convert.ToString(row["Id"]) ?? "",
+                    documentationUrl)
+            };
+            details.KeyPress += HandleCatalogDetailsKey;
+            catalogDetailsPopup = new FrameView("Catalog setting details | SPACE / ESC to close")
+            {
+                X = Pos.Center(), Y = Pos.Center(), Width = Dim.Percent(90), Height = Dim.Percent(90),
+                ColorScheme = ColorsFor(Color.White)
+            };
+            var openDocumentation = new Button("Open Microsoft documentation in browser")
+            {
+                X = 1, Y = Pos.AnchorEnd(2), Width = Dim.Fill(2), Height = 1,
+                ColorScheme = ColorsFor(Color.BrightCyan)
+            };
+            openDocumentation.KeyPress += HandleCatalogDetailsKey;
+            openDocumentation.Clicked += () => OpenLink(documentationUrl);
+            catalogDetailsPopup.Add(details, openDocumentation);
+            catalogDetailsTable = table;
+            window.Add(catalogDetailsPopup);
+            catalogDetailsPopup.SetFocus();
+            window.SetNeedsDisplay();
+        }
+
+        private void HandleCatalogDetailsKey(View.KeyEventEventArgs args)
+        {
+            if (args.KeyEvent.Key != Key.Esc && !IsSpaceKey(args.KeyEvent.Key)) return;
+            CloseCatalogDetails();
+            args.Handled = true;
+        }
+
+        private void CloseCatalogDetails()
+        {
+            if (catalogDetailsPopup == null) return;
+            window.Remove(catalogDetailsPopup);
+            catalogDetailsPopup.Dispose();
+            catalogDetailsPopup = null;
+            if (catalogDetailsTable != null) catalogDetailsTable.SetFocus();
+            catalogDetailsTable = null;
+            window.SetNeedsDisplay();
+        }
+
         private void SavePosition()
         {
             if (screen == null || busyView || tabs == null) return;
@@ -682,6 +763,8 @@ namespace Intuner.TerminalGui
             SavePosition();
             var timer = Stopwatch.StartNew();
             foreach (var old in new List<View>(window.Subviews)) { window.Remove(old); old.Dispose(); }
+            catalogDetailsPopup = null;
+            catalogDetailsTable = null;
             screen = value;
             liveFilterRows = value.LiveFilter && value.Grids != null && value.Grids.Length > 0
                 ? value.Grids[0].Data.Rows.Cast<DataRow>().Select(row => row.ItemArray.ToArray()).ToArray()
@@ -757,6 +840,12 @@ namespace Intuner.TerminalGui
                 table.KeyPress += HandleKey;
                 table.KeyPress += args =>
                 {
+                    if (grid.DetailLinkUrls != null && IsSpaceKey(args.KeyEvent.Key))
+                    {
+                        ShowCatalogDetails(table, grid);
+                        args.Handled = true;
+                        return;
+                    }
                     if (value.View == "About Intuner" && grid.LinkColumn != null &&
                         (args.KeyEvent.Key == Key.CursorLeft || args.KeyEvent.Key == Key.CursorRight))
                     {
@@ -816,7 +905,7 @@ namespace Intuner.TerminalGui
                                 : healthStatus ? ServiceHealthColors(cellValue) : CellColors(cellValue);
                         if (menuAlert && cell.RowIndex == table.SelectedRow)
                         {
-                            var selectedBackground = ThemePalette.Current == "Dracula" ? Color.DarkGray : Color.White;
+                            var selectedBackground = ThemePalette.UsesDarkSelection ? Color.DarkGray : Color.White;
                             colors.HotNormal = ThemePalette.Make(Color.BrightRed, selectedBackground);
                             colors.HotFocus = colors.HotNormal;
                         }
@@ -977,9 +1066,12 @@ namespace Intuner.TerminalGui
                 inputContainer = inputBorder;
             }
             activity = new Label(busy ? "... fetching data ... |" : "") { X = 0, Y = Pos.AnchorEnd(2), Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(busy ? Color.BrightMagenta : Color.Gray) };
-            var footer = CreateKeyLegend(value.View == "Main Menu"
+            string footerText = value.View == "Main Menu"
                 ? "E to exit | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll"
-                : "Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | Enter: select | ESC: return");
+                : value.Grids.Any(grid => grid.DetailLinkUrls != null)
+                    ? "Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | SPACE: details | ESC: return"
+                    : "Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | Enter: select | ESC: return";
+            var footer = CreateKeyLegend(footerText);
             footer.Y = Pos.AnchorEnd(1);
             sizeWarning = new Label("Terminal too small. Resize to at least 56 columns x 12 rows.")
                 { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), Visible = false, ColorScheme = CellColors("unavailable") };
@@ -1018,7 +1110,7 @@ namespace Intuner.TerminalGui
             var view = new View { X = 0, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White) };
             text = text ?? "";
             int offset = 0;
-            var pattern = IsHostnamePrompt(text) ? @"\*" : @"\b(ENTER|ESC|E|Tab|Arrows|PgUp|PgDn|[YyNn])\b";
+            var pattern = IsHostnamePrompt(text) ? @"\*" : @"\b(ENTER|ESC|SPACE|E|Tab|Arrows|PgUp|PgDn|[YyNn])\b";
             foreach (Match match in Regex.Matches(text, pattern, RegexOptions.IgnoreCase))
             {
                 if (match.Index > offset)

@@ -117,7 +117,7 @@ $script:intunerDescription = [string]$irConfiguration.PrivateData.Intuner.Descri
 $script:intunerVersion = Format-IntunerVersion -ModuleVersion $irConfiguration.ModuleVersion
 $script:irAppUpdateMappingPath = Join-Path $PSScriptRoot 'AppUpdateMappings.psd1'
 $script:irTerminalGuiSourcePath = $PSScriptRoot
-$script:irThemeOptions = @('Transylvania (Default)', 'Old-School', 'Dracula')
+$script:irThemeOptions = @('Transylvania (Default)', 'Old-School', 'Dracula', 'Monokai', 'Catppuccin')
 $irAppDataPath = [Environment]::GetFolderPath('ApplicationData')
 $script:irThemePreferencePath = if ([string]::IsNullOrWhiteSpace($irAppDataPath)) { '' } else { Join-Path $irAppDataPath 'INTUNER\settings.json' }
 $script:irThemePreferenceWarning = ''
@@ -375,7 +375,7 @@ function Show-IntunerSettings {
 	.EXAMPLE
 	    Get-Help Show-IntunerSettings -Full
 	.NOTES
-	    Old-School and Dracula map to the terminal's 16-color ANSI palette.
+	    Old-School, Dracula, Monokai, and Catppuccin map to the terminal's 16-color ANSI palette.
 	.LINK
 	    https://gui-cs.github.io/Terminal.GuiV1Docs/
 	#>
