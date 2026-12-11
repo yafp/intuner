@@ -69,8 +69,8 @@ try {
 		$menu = [System.Collections.Generic.List[string]]::new()
 		$answers = [System.Collections.Generic.Queue[string]]::new()
 		foreach ($answer in @('1', '2', 'T', '3', '4', '5', '6', 'A', 'H', 'S', '2', '3', '4', '5', '1', 'ESC', 'E')) { $answers.Enqueue($answer) }
-		$script:irTheme = 'Transylvania (Default)'
-		$script:irThemeOptions = @('Transylvania (Default)', 'Old-School', 'Dracula', 'Monokai', 'Catppuccin')
+		$script:irTheme = 'Transylvania'
+		$script:irThemeOptions = @('Transylvania', 'Old-School', 'Dracula', 'Monokai', 'Redmondish')
 		$script:irThemePreferenceWarning = ''
 		$originalThemePreferencePath = $script:irThemePreferencePath
 		$themePreferenceRoot = Join-Path ([IO.Path]::GetTempPath()) ('intuner-theme-test-' + [guid]::NewGuid().ToString('N'))
@@ -98,7 +98,7 @@ try {
 		function Show-AboutIntuner { $events.Add('About opened') }
 		function Show-IntunerGlobalSearch { $events.Add('Search opened') }
 		function Show-IntuneServiceHealthReport { $events.Add('Health opened') }
-		function Write-IntunerTable { param($Rows, $Property, $TabTitle) if ($TabTitle -ne 'Themes' -or ($Rows.Theme -join ',') -ne 'Transylvania (Default),Old-School,Dracula,Monokai,Catppuccin') { throw 'Settings must show all themes.' }; $themeSelections.Add(($Rows | Where-Object Active -eq 'Yes').Theme) }
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle) if ($TabTitle -ne 'Themes' -or ($Rows.Theme -join ',') -ne 'Transylvania,Old-School,Dracula,Monokai,Redmondish') { throw 'Settings must show all themes.' }; $themeSelections.Add(($Rows | Where-Object Active -eq 'Yes').Theme) }
 		function Invoke-IntunerReport { param($Action) & $Action }
 		function Exit-Intuner { }
 		try {
@@ -117,7 +117,7 @@ try {
 			throw 'The main menu must show the requested groups and exit row, then release its native session.'
 		}
 		if (@($events | Where-Object { $_ -eq 'Native lookup opened' }).Count -ne 1 -or 'Invalid menu selection.' -notin $events) { throw 'Only the standard device lookup shortcut must open the shared native workflow.' }
-		if (($themeSelections -join ',') -ne 'Transylvania (Default),Old-School,Dracula,Monokai,Catppuccin,Transylvania (Default)' -or $themePrompts.Count -ne 6 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme with ENTER: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
+		if (($themeSelections -join ',') -ne 'Transylvania,Old-School,Dracula,Monokai,Redmondish,Transylvania' -or $themePrompts.Count -ne 6 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme with ENTER: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
 		foreach ($event in @('User lookup opened', 'Reports opened', 'Audit opened', 'Hygiene opened', 'About opened', 'Search opened', 'Health opened')) {
 			if (@($events | Where-Object { $_ -eq $event }).Count -ne 1) { throw ('Native main menu did not invoke {0} exactly once.' -f $event) }
 		}
@@ -197,31 +197,42 @@ if ($TerminalGuiSmokeTest) {
 	try {
 		$irNativeModule = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
 		& $irNativeModule {
-			$script:irTheme = 'Transylvania (Default)'
+			$script:irTheme = 'Dracula'
 			$originalThemePreferencePath = $script:irThemePreferencePath
 			$originalThemePreferenceWarning = $script:irThemePreferenceWarning
 			$themePreferenceRoot = Join-Path ([IO.Path]::GetTempPath()) ('intuner-theme-test-' + [guid]::NewGuid().ToString('N'))
 			try {
 				$script:irThemePreferencePath = Join-Path $themePreferenceRoot 'settings.json'
 				$script:irThemePreferenceWarning = ''
+				if ((Get-IntunerThemePreference) -ne 'Dracula' -or $script:irThemePreferenceWarning) {
+					throw 'A user without a saved theme must receive Dracula as the default.'
+				}
 				Save-IntunerThemePreference -Theme 'Old-School'
 				if ((Get-IntunerThemePreference) -ne 'Old-School') { throw 'A selected theme must persist and restore.' }
 				Save-IntunerThemePreference -Theme 'Dracula'
 				if ((Get-IntunerThemePreference) -ne 'Dracula') { throw 'Changing the saved theme must replace the prior preference.' }
-				foreach ($theme in @('Monokai', 'Catppuccin')) {
+				foreach ($theme in @('Monokai', 'Redmondish')) {
 					Save-IntunerThemePreference -Theme $theme
 					if ((Get-IntunerThemePreference) -ne $theme) { throw ('The {0} theme must persist and restore.' -f $theme) }
+				}
+				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"Theme":"Catppuccin"}')
+				if ((Get-IntunerThemePreference) -ne 'Redmondish' -or $script:irThemePreferenceWarning) {
+					throw 'The replaced Catppuccin preference must migrate to Redmondish without a warning.'
+				}
+				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"Theme":"Transylvania (Default)"}')
+				if ((Get-IntunerThemePreference) -ne 'Transylvania' -or $script:irThemePreferenceWarning) {
+					throw 'A saved Transylvania selection must survive its display-name update.'
 				}
 				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"Theme":"Solarized Light"}')
 				if ((Get-IntunerThemePreference) -ne 'Dracula' -or $script:irThemePreferenceWarning) {
 					throw 'The replaced Solarized Light preference must migrate to Dracula without a warning.'
 				}
 				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"Theme":"Missing theme"}')
-				if ((Get-IntunerThemePreference) -ne 'Transylvania (Default)' -or -not $script:irThemePreferenceWarning) {
+				if ((Get-IntunerThemePreference) -ne 'Dracula' -or -not $script:irThemePreferenceWarning) {
 					throw 'An unavailable saved theme must use the default and report a warning.'
 				}
 				[IO.File]::WriteAllText($script:irThemePreferencePath, '{invalid')
-				if ((Get-IntunerThemePreference) -ne 'Transylvania (Default)' -or -not $script:irThemePreferenceWarning) {
+				if ((Get-IntunerThemePreference) -ne 'Dracula' -or -not $script:irThemePreferenceWarning) {
 					throw 'Malformed saved settings must use the default and report a warning.'
 				}
 			}
@@ -280,6 +291,7 @@ if ($TerminalGuiSmokeTest) {
 			}
 			Initialize-IntunerTerminalGui
 			if ($script:irTerminalGuiSessionType -ne $originalBridge) { throw 'Returning to an already loaded bridge version must reuse it.' }
+			$script:irTheme = 'Transylvania'
 			$script:irTenantDisplayName = 'Example Tenant'
 			Show-IntunerHeader -View 'Device Lookup -> Native test'
 			$rows = @(1..200 | ForEach-Object {
@@ -372,15 +384,16 @@ if ($TerminalGuiSmokeTest) {
 			Show-IntunerHeader -View 'Settings'
 			$script:irTheme = 'Dracula'
 			Write-IntunerTable -Rows @(
-				[pscustomobject]@{ Number = 1; Theme = 'Transylvania (Default)'; Active = 'Yes' }
+				[pscustomobject]@{ Number = 1; Theme = 'Transylvania'; Active = '' }
 				[pscustomobject]@{ Number = 2; Theme = 'Old-School'; Active = '' }
-				[pscustomobject]@{ Number = 3; Theme = 'Dracula'; Active = '' }
+				[pscustomobject]@{ Number = 3; Theme = 'Dracula'; Active = 'Yes' }
 				[pscustomobject]@{ Number = 4; Theme = 'Monokai'; Active = '' }
-				[pscustomobject]@{ Number = 5; Theme = 'Catppuccin'; Active = '' }
+				[pscustomobject]@{ Number = 5; Theme = 'Redmondish'; Active = '' }
 			) -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
 			$settingsScreen = Get-IntunerTerminalGuiScreen -SingleKey
-				if ($settingsScreen.Theme -ne 'Dracula' -or $settingsScreen.Grids.Count -ne 1 -or $settingsScreen.Grids[0].Title -ne 'Themes' -or $settingsScreen.Grids[0].Data.Rows[0].Theme -ne 'Transylvania (Default)') {
-				throw 'Settings must present the Transylvania (Default) theme in its Themes tab.'
+				if ($settingsScreen.Theme -ne 'Dracula' -or $settingsScreen.Grids.Count -ne 1 -or $settingsScreen.Grids[0].Title -ne 'Themes' -or
+					$settingsScreen.Grids[0].Data.Rows[0].Theme -ne 'Transylvania' -or $settingsScreen.Grids[0].Data.Rows[2].Active -ne 'Yes') {
+					throw 'Settings must present Dracula as the active default theme and retain the Transylvania option.'
 			}
 			$script:irTheme = 'Default'
 			Show-IntunerHeader -View 'Reports -> Native test'

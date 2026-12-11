@@ -139,7 +139,10 @@ namespace Intuner.TerminalGui.Tests
             window.LayoutSubviews();
             window.Redraw(window.Bounds);
             var border = ScreenOrigin(frame);
-            int magenta = driver.MakeAttribute(Color.BrightMagenta, Color.Black).Value;
+            var paletteType = session.GetType().Assembly.GetType(session.GetType().Namespace + ".ThemePalette", true);
+            var foregroundMethod = paletteType.GetMethod("Foreground", BindingFlags.Public | BindingFlags.Static);
+            var actionForeground = (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightMagenta });
+            int magenta = driver.MakeAttribute(actionForeground, Color.Black).Value;
             if (driver.Contents[border.Y, border.X, 1] != magenta ||
                 driver.Contents[border.Y + frame.Frame.Height - 1, border.X, 1] != magenta)
                 throw new Exception("Editable input must have a magenta border.");
@@ -344,7 +347,7 @@ namespace Intuner.TerminalGui.Tests
                 });
                 if (result != "ESC") throw new Exception("The health-alert menu must retain normal menu navigation.");
 
-                foreach (var theme in new[] { "Transylvania (Default)", "Old-School", "Dracula", "Monokai", "Catppuccin" })
+                foreach (var theme in new[] { "Transylvania", "Old-School", "Dracula", "Monokai", "Redmondish" })
                 {
                     settings.GetType().GetField("Theme").SetValue(settings, theme);
                     result = Read(settings, () =>
@@ -354,9 +357,10 @@ namespace Intuner.TerminalGui.Tests
                         var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
                         window.LayoutSubviews();
                         window.Redraw(window.Bounds);
-                        var background = theme == "Old-School" ? Color.Blue : Color.Black;
-                        var darkTheme = theme == "Dracula" || theme == "Monokai" || theme == "Catppuccin";
-                        var foreground = darkTheme ? Color.DarkGray : Color.Gray;
+                        var background = theme == "Old-School" ? Color.Blue : theme == "Redmondish" ? Color.White : Color.Black;
+                        var darkTheme = theme == "Dracula" || theme == "Monokai";
+                        var redmondish = theme == "Redmondish";
+                        var foreground = darkTheme || redmondish ? Color.DarkGray : Color.Gray;
                         if (window.ColorScheme.Normal.Background != background ||
                             window.ColorScheme.Normal.Foreground != foreground || !table.HasFocus)
                             throw new Exception("The selected theme must change the live screen palette and focus the theme table.");
@@ -366,8 +370,10 @@ namespace Intuner.TerminalGui.Tests
                         window.Redraw(window.Bounds);
                         var selected = darkTheme
                             ? driver.MakeAttribute(Color.White, Color.DarkGray).Value
-                            : driver.MakeAttribute(Color.Black, Color.White).Value;
-                        if (darkTheme && !Painted("Default", selected))
+                            : redmondish
+                                ? driver.MakeAttribute(Color.Black, Color.BrightBlue).Value
+                                : driver.MakeAttribute(Color.Black, Color.White).Value;
+                        if ((darkTheme || redmondish) && !Painted("Transylvania", selected))
                         {
                             var cell = table.CellToScreen(1, 0).Value;
                             var origin = ScreenOrigin(table);
@@ -380,10 +386,11 @@ namespace Intuner.TerminalGui.Tests
                             ((Color)foregroundMethod.Invoke(null, new object[] { Color.BrightMagenta }) != Color.Blue ||
                                 (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightBlue }) != Color.Magenta))
                             throw new Exception("Monokai action and purple accents must use its orange and purple ANSI slots.");
-                        if (theme == "Catppuccin" &&
-                            ((Color)foregroundMethod.Invoke(null, new object[] { Color.BrightMagenta }) != Color.BrightMagenta ||
-                                (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightBlue }) != Color.Magenta))
-                            throw new Exception("Catppuccin action and purple accents must use its pink and mauve ANSI slots.");
+                        if (redmondish &&
+                            ((Color)foregroundMethod.Invoke(null, new object[] { Color.White }) != Color.Black ||
+                                (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightCyan }) != Color.BrightBlue ||
+                                (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightMagenta }) != Color.Blue))
+                            throw new Exception("Redmondish must use black text and blue variants for UI highlights.");
                         if (theme == "Old-School" && !Painted("Old-School", driver.MakeAttribute(Color.Gray, Color.Blue).Value))
                             throw new Exception("Old-School must visibly render table text on its distinct dark background.");
                         driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);

@@ -14,16 +14,17 @@ namespace Intuner.TerminalGui
 {
     internal static class ThemePalette
     {
-        public static string Current = "Transylvania (Default)";
+        public static string Current = "Dracula";
         public static bool UsesDarkSelection
         {
-            get { return Current == "Dracula" || Current == "Monokai" || Current == "Catppuccin"; }
+            get { return Current == "Dracula" || Current == "Monokai"; }
         }
         public static Color Background
         {
             get
             {
                 if (Current == "Old-School") return Color.Blue;
+                if (Current == "Redmondish") return Color.White;
                 return Color.Black;
             }
         }
@@ -32,6 +33,8 @@ namespace Intuner.TerminalGui
         {
             get
             {
+                if (Current == "Redmondish")
+                    return Application.Driver.MakeAttribute(Color.Black, Color.BrightBlue);
                 return UsesDarkSelection
                     ? Application.Driver.MakeAttribute(Color.White, Color.DarkGray)
                     : Application.Driver.MakeAttribute(Color.Black, Color.White);
@@ -45,10 +48,12 @@ namespace Intuner.TerminalGui
                 if (color == Color.BrightMagenta) return Color.Blue;
                 if (color == Color.BrightBlue) return Color.Magenta;
             }
-            if (Current == "Catppuccin")
+            if (Current == "Redmondish")
             {
-                if (color == Color.BrightMagenta) return Color.BrightMagenta;
-                if (color == Color.BrightBlue) return Color.Magenta;
+                if (color == Color.White) return Color.Black;
+                if (color == Color.Gray) return Color.DarkGray;
+                if (color == Color.BrightCyan) return Color.BrightBlue;
+                if (color == Color.BrightMagenta) return Color.Blue;
             }
             if (UsesDarkSelection)
             {
@@ -816,7 +821,7 @@ namespace Intuner.TerminalGui
             liveFilterRows = value.LiveFilter && value.Grids != null && value.Grids.Length > 0
                 ? value.Grids[0].Data.Rows.Cast<DataRow>().Select(row => row.ItemArray.ToArray()).ToArray()
                 : null;
-            ThemePalette.Current = value.Theme ?? "Transylvania (Default)";
+            ThemePalette.Current = value.Theme ?? "Dracula";
             window.ColorScheme = GrayColors();
             ViewPosition saved;
             positions.TryGetValue(value.View, out saved);
@@ -827,7 +832,7 @@ namespace Intuner.TerminalGui
 
             var breadcrumb = new View { X = 0, Y = 0, Width = Dim.Fill(), Height = 1 };
             var crumbWhite = ColorsFor(Color.White);
-            crumbWhite.Normal = Application.Driver.MakeAttribute(Color.White, ThemePalette.Background);
+            crumbWhite.Normal = ThemePalette.Make(Color.White, Color.Black);
             breadcrumb.Add(new Label("VIEW: ") { X = 0, Y = 0, Width = 6, Height = 1, ColorScheme = crumbWhite });
             int crumbOffset = 6;
             var crumbs = value.View.Split(new[] { " -> " }, StringSplitOptions.None);

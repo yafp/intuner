@@ -35,7 +35,7 @@ function Get-IntunerThemePreference {
 	.SYNOPSIS
 	    Loads the saved theme preference.
 	.DESCRIPTION
-	    Returns a supported saved theme, maps the replaced Solarized Light value to Dracula, and otherwise uses the default theme with a visible warning.
+	    Returns a supported saved theme, migrates replaced theme names, and otherwise uses the default theme with a visible warning.
 	.EXAMPLE
 	    Get-IntunerThemePreference
 	.EXAMPLE
@@ -49,13 +49,15 @@ function Get-IntunerThemePreference {
 	#>
 	if ([string]::IsNullOrWhiteSpace($script:irThemePreferencePath)) {
 		$script:irThemePreferenceWarning = 'User settings path is unavailable; using the default theme.'
-		return 'Transylvania (Default)'
+		return 'Dracula'
 	}
-	if (-not [System.IO.File]::Exists($script:irThemePreferencePath)) { return 'Transylvania (Default)' }
+	if (-not [System.IO.File]::Exists($script:irThemePreferencePath)) { return 'Dracula' }
 
 	try {
 		$settings = Get-Content -LiteralPath $script:irThemePreferencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
 		$savedTheme = [string]$settings.Theme
+	if ($savedTheme -eq 'Transylvania (Default)') { return 'Transylvania' }
+		if ($savedTheme -eq 'Catppuccin') { return 'Redmondish' }
 		if ($savedTheme -eq 'Solarized Light') { return 'Dracula' }
 		if ($savedTheme -in $script:irThemeOptions) { return $savedTheme }
 		$script:irThemePreferenceWarning = 'Saved theme is unavailable; using the default theme.'
@@ -63,7 +65,7 @@ function Get-IntunerThemePreference {
 	catch {
 		$script:irThemePreferenceWarning = 'Saved theme could not be loaded; using the default theme. {0}' -f $_.Exception.Message
 	}
-	return 'Transylvania (Default)'
+	return 'Dracula'
 }
 
 function Save-IntunerThemePreference {
@@ -117,7 +119,7 @@ $script:intunerDescription = [string]$irConfiguration.PrivateData.Intuner.Descri
 $script:intunerVersion = Format-IntunerVersion -ModuleVersion $irConfiguration.ModuleVersion
 $script:irAppUpdateMappingPath = Join-Path $PSScriptRoot 'AppUpdateMappings.psd1'
 $script:irTerminalGuiSourcePath = $PSScriptRoot
-$script:irThemeOptions = @('Transylvania (Default)', 'Old-School', 'Dracula', 'Monokai', 'Catppuccin')
+$script:irThemeOptions = @('Transylvania', 'Old-School', 'Dracula', 'Monokai', 'Redmondish')
 $irAppDataPath = [Environment]::GetFolderPath('ApplicationData')
 $script:irThemePreferencePath = if ([string]::IsNullOrWhiteSpace($irAppDataPath)) { '' } else { Join-Path $irAppDataPath 'INTUNER\settings.json' }
 $script:irThemePreferenceWarning = ''
@@ -375,7 +377,7 @@ function Show-IntunerSettings {
 	.EXAMPLE
 	    Get-Help Show-IntunerSettings -Full
 	.NOTES
-	    Old-School, Dracula, Monokai, and Catppuccin map to the terminal's 16-color ANSI palette.
+	    Old-School, Dracula, Monokai, and Redmondish map to the terminal's 16-color ANSI palette.
 	.LINK
 	    https://gui-cs.github.io/Terminal.GuiV1Docs/
 	#>
