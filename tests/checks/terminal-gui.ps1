@@ -537,7 +537,7 @@ if ($TerminalGuiSmokeTest) {
 			[Intuner.TerminalGui.Tests.NativeSmoke]::Run($script:irTerminalGuiSessionType, $screen, $actions, $mainMenuScreen, $healthAlertMenuScreen, $healthScreen, $userActionsScreen, $userCleanScreen, $aboutScreen, $navigationScreens, $hygieneEditScreen, $settingsScreen, $namedReport, $reportScreen)
 			$script:irUiActive = $false
 		}
-		Write-Output 'Terminal.Gui native smoke checks passed: controls, editing, row selection, catalog details overlay, themes, shortcuts, resize, activity, errors and teardown.'
+		Write-Output 'Terminal.Gui native smoke checks passed: controls, editing, row selection, record details and browsing, themes, shortcuts, resize, activity, errors and teardown.'
 	}
 	catch { $failures.Add(('Terminal.Gui native smoke regression: {0}' -f $_.Exception.GetBaseException().Message)) }
 	finally { if ($null -ne $irNativeModule) { Remove-Module -ModuleInfo $irNativeModule -Force } }

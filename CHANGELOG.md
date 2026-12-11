@@ -13,6 +13,7 @@
   - [#18](https://github.com/yafp/intuner/issues/18) - Improving menu for Global Search
   - [#49](https://github.com/yafp/intuner/issues/18) - Improving search for Catalog settings
 
+
 - **Device Lookup:** Minor improvements to the following actions
   - [#32](https://github.com/yafp/intuner/issues/32) - Adding new action: Timeline
   - Show 'Compliance policies' 		-> removing duplicates
@@ -57,6 +58,7 @@
   - [#40](https://github.com/yafp/intuner/issues/40) - Show info URL for each scope
 
 - **General/Misc:**
+  - [#56](https://github.com/yafp/intuner/issues/56) - Introduce in-app popups via SCACE in all tables
   - [#52](https://github.com/yafp/intuner/issues/52) - Themes - Introducing storing user-selected themes
   - [#39](https://github.com/yafp/intuner/issues/39) - Introducing basic support for themes within "Settings"
   - [#38](https://github.com/yafp/intuner/issues/38) - Introducing Terminal.GUI (https://github.com/tui-cs/Terminal.Gui)

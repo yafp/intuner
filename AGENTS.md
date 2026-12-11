@@ -59,6 +59,7 @@ Use semantic visual roles in UI guidance and implementation. See [THEMES.md](ins
 ## SIDEBAR SHORTCUTS
 - Every view except Main Menu shows `[ESC] Return`, then a blank line, shared Graph-view actions, another blank line, and view-specific actions.
 - Keep shared actions on consistent character shortcuts: `[R]` Reload, `[C]` CSV export, `[S]` Search. Native tables and details use arrows and `[PgUp]`/`[PgDn]` for navigation.
+- In native data tables, `[SPACE]` opens or closes details for the selected record; `[PgUp]` and `[PgDn]` browse adjacent records while details are open. Action menus are not record-detail tables.
 - Highlight both choices in Graph confirmation prompts (including lowercase default variants) in bold using the theme's action/key emphasis style.
 - Use numeric shortcuts for view-specific actions. Main Menu has no sidebar actions.
 - Maintain the same grouping and key behavior in the global UI and `instructions\UI_STANDARDS.md`.

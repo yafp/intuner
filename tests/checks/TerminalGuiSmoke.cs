@@ -195,6 +195,28 @@ namespace Intuner.TerminalGui.Tests
                         throw new Exception("Table status colors must remain consistent when a row is no longer selected.");
                     driver.SendKeys('\0', ConsoleKey.UpArrow, false, false, false);
                     driver.SendKeys('\0', ConsoleKey.UpArrow, false, false, false);
+                    driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
+                    var popup = (FrameView)Field("recordDetailsPopup");
+                    if (popup == null)
+                        throw new Exception("SPACE must open details for a selected record in any native data table.");
+                    var detailsView = Descendants(popup).OfType<TextView>().Single();
+                    var details = detailsView.Text.ToString().Replace("\r\n", "\n").Replace("\r", "\n");
+                    if (!details.Contains("Number:\n2") || !details.Contains("Name:\nTest device 2") ||
+                        !details.Contains("State:\ncompliant") ||
+                        !Descendants((Window)Field("window")).OfType<Label>().Any(label => label.Text.ToString().Contains("SPACE")))
+                        throw new Exception("Record details must include all selected-row fields and SPACE must be shown in the footer tips.");
+                    driver.SendKeys('\0', ConsoleKey.PageDown, false, false, false);
+                    details = detailsView.Text.ToString().Replace("\r\n", "\n").Replace("\r", "\n");
+                    if (table.SelectedRow != 2 || !details.Contains("Name:\nTest device 3") ||
+                        !details.Contains("State:\npending"))
+                        throw new Exception("Page Down must browse to the next record without closing the details overlay.");
+                    driver.SendKeys('\0', ConsoleKey.PageUp, false, false, false);
+                    details = detailsView.Text.ToString().Replace("\r\n", "\n").Replace("\r", "\n");
+                    if (table.SelectedRow != 1 || !details.Contains("Name:\nTest device 2"))
+                        throw new Exception("Page Up must browse to the previous record without closing the details overlay.");
+                    driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
+                    if (Field("recordDetailsPopup") != null || !table.HasFocus)
+                        throw new Exception("SPACE must close record details and restore table focus.");
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
                 if (result != "2") throw new Exception("Native table Enter must select the highlighted source row.");
@@ -414,9 +436,9 @@ namespace Intuner.TerminalGui.Tests
                     table.SetFocus();
                     table.SetSelection(0, 0, false);
                     driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
-                    var popup = (FrameView)Field("catalogDetailsPopup");
+                    var popup = (FrameView)Field("recordDetailsPopup");
                     if (popup == null || !Descendants(window).Contains(popup))
-                        throw new Exception("SPACE must open catalog details as an overlay within the current terminal window.");
+                        throw new Exception("SPACE must open catalog row details as an overlay within the current terminal window.");
                     window.LayoutSubviews();
                     window.Redraw(window.Bounds);
                     var parent = popup.SuperView;
@@ -428,16 +450,16 @@ namespace Intuner.TerminalGui.Tests
                     var details = Descendants(popup).OfType<TextView>().Single().Text.ToString()
                         .Replace("\r\n", "\n").Replace("\r", "\n");
                     int documentationActions = Descendants(popup).OfType<Button>().Count();
-                    if (!details.Contains("Name: Setting") || !details.Contains("Type: Policy") ||
-                        !details.Contains("Description:\nDetails") || !details.Contains("ID: setting-id") ||
+                    if (!details.Contains("Name:\nSetting") || !details.Contains("Type:\nPolicy") ||
+                        !details.Contains("Description:\nDetails") || !details.Contains("Id:\nsetting-id") ||
                         !details.Contains("https://learn.microsoft.com/") || documentationActions == 0)
-                        throw new Exception("Catalog details must display all fields and a clickable documentation action.");
+                        throw new Exception("Catalog row details must display all fields and a clickable documentation action.");
                     driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
-                    if (Field("catalogDetailsPopup") != null || !table.HasFocus)
-                        throw new Exception("SPACE must close catalog details and restore table focus.");
+                    if (Field("recordDetailsPopup") != null || !table.HasFocus)
+                        throw new Exception("SPACE must close catalog row details and restore table focus.");
                     driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
                 });
-                if (result != "ESC") throw new Exception("Catalog details must preserve normal view navigation.");
+                if (result != "ESC") throw new Exception("Catalog row details must preserve normal view navigation.");
 
                 foreach (var navigation in navigationScreens)
                 {

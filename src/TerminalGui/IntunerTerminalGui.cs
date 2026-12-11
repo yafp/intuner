@@ -486,8 +486,10 @@ namespace Intuner.TerminalGui
         private View body;
         private Label sizeWarning;
         private Label notice;
-        private FrameView catalogDetailsPopup;
-        private StyledTableView catalogDetailsTable;
+        private FrameView recordDetailsPopup;
+        private StyledTableView recordDetailsTable;
+        private Grid recordDetailsGrid;
+        private TextView recordDetailsText;
         private Screen screen;
         private bool waiting;
         private bool loading;
@@ -688,62 +690,105 @@ namespace Intuner.TerminalGui
             return (char)(key & Key.CharMask) == ' ';
         }
 
-        private void ShowCatalogDetails(StyledTableView table, Grid grid)
+        private static string GetRecordDocumentationUrl(Grid grid, int rowIndex)
+        {
+            return grid.DetailLinkUrls != null && rowIndex >= 0 && rowIndex < grid.DetailLinkUrls.Length
+                ? grid.DetailLinkUrls[rowIndex] : null;
+        }
+
+        private static string FormatRecordDetails(Grid grid, int rowIndex)
+        {
+            var row = grid.Data.Rows[rowIndex];
+            var details = new StringBuilder();
+            foreach (DataColumn column in grid.Data.Columns)
+            {
+                if (details.Length > 0) details.AppendLine().AppendLine();
+                details.Append(column.ColumnName).AppendLine(":");
+                details.Append(Convert.ToString(row[column]) ?? "");
+            }
+
+            var documentationUrl = GetRecordDocumentationUrl(grid, rowIndex);
+            if (!String.IsNullOrWhiteSpace(documentationUrl))
+                details.AppendLine().AppendLine().Append("Microsoft documentation:").AppendLine().Append(documentationUrl);
+            return details.ToString();
+        }
+
+        private void ShowRecordDetails(StyledTableView table, Grid grid)
         {
             int rowIndex = table.SelectedRow;
-            if (rowIndex < 0 || rowIndex >= grid.Data.Rows.Count ||
-                grid.DetailLinkUrls == null || rowIndex >= grid.DetailLinkUrls.Length)
-                return;
+            if (rowIndex < 0 || rowIndex >= grid.Data.Rows.Count) return;
 
-            var row = grid.Data.Rows[rowIndex];
-            string documentationUrl = grid.DetailLinkUrls[rowIndex];
-            var details = new TextView
+            string documentationUrl = GetRecordDocumentationUrl(grid, rowIndex);
+            recordDetailsText = new TextView
             {
-                X = 1, Y = 1, Width = Dim.Fill(2), Height = Dim.Fill(4),
+                X = 1, Y = 1, Width = Dim.Fill(2), Height = Dim.Fill(String.IsNullOrWhiteSpace(documentationUrl) ? 2 : 4),
                 ReadOnly = true, WordWrap = true, ColorScheme = ColorsFor(Color.White),
-                Text = String.Format(
-                    "Name: {0}\nType: {1}\nDescription:\n{2}\n\nID: {3}\nMicrosoft documentation:\n{4}",
-                    Convert.ToString(row["Name"]) ?? "",
-                    Convert.ToString(row["Type"]) ?? "",
-                    Convert.ToString(row["Description"]) ?? "",
-                    Convert.ToString(row["Id"]) ?? "",
-                    documentationUrl)
+                Text = FormatRecordDetails(grid, rowIndex)
             };
-            details.KeyPress += HandleCatalogDetailsKey;
-            catalogDetailsPopup = new FrameView("Catalog setting details | SPACE / ESC to close")
+            recordDetailsText.KeyPress += HandleRecordDetailsKey;
+            recordDetailsPopup = new FrameView(RecordDetailsTitle(rowIndex, grid.Data.Rows.Count))
             {
                 X = Pos.Center(), Y = Pos.Center(), Width = Dim.Percent(90), Height = Dim.Percent(90),
                 ColorScheme = ColorsFor(Color.White)
             };
-            var openDocumentation = new Button("Open Microsoft documentation in browser")
+            if (!String.IsNullOrWhiteSpace(documentationUrl))
             {
-                X = 1, Y = Pos.AnchorEnd(2), Width = Dim.Fill(2), Height = 1,
-                ColorScheme = ColorsFor(Color.BrightCyan)
-            };
-            openDocumentation.KeyPress += HandleCatalogDetailsKey;
-            openDocumentation.Clicked += () => OpenLink(documentationUrl);
-            catalogDetailsPopup.Add(details, openDocumentation);
-            catalogDetailsTable = table;
-            window.Add(catalogDetailsPopup);
-            catalogDetailsPopup.SetFocus();
+                var openDocumentation = new Button("Open Microsoft documentation in browser")
+                {
+                    X = 1, Y = Pos.AnchorEnd(2), Width = Dim.Fill(2), Height = 1,
+                    ColorScheme = ColorsFor(Color.BrightCyan)
+                };
+                openDocumentation.KeyPress += HandleRecordDetailsKey;
+                openDocumentation.Clicked += () => OpenLink(documentationUrl);
+                recordDetailsPopup.Add(recordDetailsText, openDocumentation);
+            }
+            else recordDetailsPopup.Add(recordDetailsText);
+            recordDetailsTable = table;
+            recordDetailsGrid = grid;
+            window.Add(recordDetailsPopup);
+            recordDetailsPopup.SetFocus();
             window.SetNeedsDisplay();
         }
 
-        private void HandleCatalogDetailsKey(View.KeyEventEventArgs args)
+        private static string RecordDetailsTitle(int rowIndex, int rowCount)
         {
-            if (args.KeyEvent.Key != Key.Esc && !IsSpaceKey(args.KeyEvent.Key)) return;
-            CloseCatalogDetails();
+            return String.Format("Details {0}/{1} | SPACE/ESC close | PgUp/PgDn", rowIndex + 1, rowCount);
+        }
+
+        private void HandleRecordDetailsKey(View.KeyEventEventArgs args)
+        {
+            var key = args.KeyEvent.Key;
+            if (key == Key.Esc || IsSpaceKey(key))
+            {
+                CloseRecordDetails();
+                args.Handled = true;
+                return;
+            }
+            if (key != Key.PageUp && key != Key.PageDown) return;
+
+            int direction = key == Key.PageDown ? 1 : -1;
+            int nextRow = Math.Max(0, Math.Min(recordDetailsTable.SelectedRow + direction, recordDetailsGrid.Data.Rows.Count - 1));
+            if (nextRow != recordDetailsTable.SelectedRow)
+            {
+                recordDetailsTable.SetSelection(recordDetailsTable.SelectedColumn, nextRow, false);
+                recordDetailsTable.EnsureSelectedCellIsVisible();
+                recordDetailsText.Text = FormatRecordDetails(recordDetailsGrid, nextRow);
+                recordDetailsPopup.Title = RecordDetailsTitle(nextRow, recordDetailsGrid.Data.Rows.Count);
+                window.SetNeedsDisplay();
+            }
             args.Handled = true;
         }
 
-        private void CloseCatalogDetails()
+        private void CloseRecordDetails()
         {
-            if (catalogDetailsPopup == null) return;
-            window.Remove(catalogDetailsPopup);
-            catalogDetailsPopup.Dispose();
-            catalogDetailsPopup = null;
-            if (catalogDetailsTable != null) catalogDetailsTable.SetFocus();
-            catalogDetailsTable = null;
+            if (recordDetailsPopup == null) return;
+            window.Remove(recordDetailsPopup);
+            recordDetailsPopup.Dispose();
+            recordDetailsPopup = null;
+            recordDetailsText = null;
+            recordDetailsGrid = null;
+            if (recordDetailsTable != null) recordDetailsTable.SetFocus();
+            recordDetailsTable = null;
             window.SetNeedsDisplay();
         }
 
@@ -763,8 +808,10 @@ namespace Intuner.TerminalGui
             SavePosition();
             var timer = Stopwatch.StartNew();
             foreach (var old in new List<View>(window.Subviews)) { window.Remove(old); old.Dispose(); }
-            catalogDetailsPopup = null;
-            catalogDetailsTable = null;
+            recordDetailsPopup = null;
+            recordDetailsTable = null;
+            recordDetailsGrid = null;
+            recordDetailsText = null;
             screen = value;
             liveFilterRows = value.LiveFilter && value.Grids != null && value.Grids.Length > 0
                 ? value.Grids[0].Data.Rows.Cast<DataRow>().Select(row => row.ItemArray.ToArray()).ToArray()
@@ -840,9 +887,9 @@ namespace Intuner.TerminalGui
                 table.KeyPress += HandleKey;
                 table.KeyPress += args =>
                 {
-                    if (grid.DetailLinkUrls != null && IsSpaceKey(args.KeyEvent.Key))
+                    if (!grid.ActivateMenu && IsSpaceKey(args.KeyEvent.Key))
                     {
-                        ShowCatalogDetails(table, grid);
+                        ShowRecordDetails(table, grid);
                         args.Handled = true;
                         return;
                     }
@@ -1068,7 +1115,7 @@ namespace Intuner.TerminalGui
             activity = new Label(busy ? "... fetching data ... |" : "") { X = 0, Y = Pos.AnchorEnd(2), Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(busy ? Color.BrightMagenta : Color.Gray) };
             string footerText = value.View == "Main Menu"
                 ? "E to exit | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll"
-                : value.Grids.Any(grid => grid.DetailLinkUrls != null)
+                : value.Grids.Any(grid => !grid.ActivateMenu)
                     ? "Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | SPACE: details | ESC: return"
                     : "Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | Enter: select | ESC: return";
             var footer = CreateKeyLegend(footerText);

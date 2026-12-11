@@ -16,7 +16,9 @@ The Terminal.Gui adapter projects shared view buffers and structured rows throug
 `Intuner.TerminalGui.psm1` and its C# bridge for all interactive views. The UI
 thread never runs PowerShell or Graph calls. Release terminal ownership around
 interactive Graph authentication and restore the session afterwards. Preserve
-existing Graph and feature workflows when extending the native adapter.
+existing Graph and feature workflows when extending the native adapter. Shared
+table interactions, including selected-record details and record browsing, belong
+in the adapter rather than individual feature modules.
 
 ### SEPARATION OF RESPONSIBILITIES
 
