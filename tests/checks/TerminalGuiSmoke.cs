@@ -10,6 +10,27 @@ namespace Intuner.TerminalGui.Tests
 {
     public static class NativeSmoke
     {
+        private sealed class MemoryClipboard : IClipboard
+        {
+            public bool IsSupported { get; set; } = true;
+            public string Value;
+            public string GetClipboardData() { return Value; }
+            public bool TryGetClipboardData(out string text) { text = Value; return IsSupported; }
+            public void SetClipboardData(string text) { Value = text; }
+            public bool TrySetClipboardData(string text)
+            {
+                if (!IsSupported) return false;
+                Value = text;
+                return true;
+            }
+        }
+
+        private sealed class SmokeDriver : FakeDriver
+        {
+            private readonly IClipboard clipboard = new MemoryClipboard();
+            public override IClipboard Clipboard { get { return clipboard; } }
+        }
+
         private static Type type;
         private static object session;
         private static FakeDriver driver;
@@ -158,7 +179,7 @@ namespace Intuner.TerminalGui.Tests
         public static void Run(Type sessionType, object selection, object actions, object menu, object healthAlertMenu, object health, object userActions, object userClean, object about, object[] navigationScreens, object hygieneEdit, object settings, object report, object catalog)
         {
             type = sessionType;
-            driver = new FakeDriver();
+            driver = new SmokeDriver();
             var loopType = typeof(Application).Assembly.GetType("Terminal.Gui.FakeMainLoop", true);
             var loop = (IMainLoopDriver)Activator.CreateInstance(loopType, new object[] { driver });
             session = Activator.CreateInstance(type, new object[] { driver, loop });
@@ -208,10 +229,48 @@ namespace Intuner.TerminalGui.Tests
                         !details.Contains("State:\ncompliant") ||
                         !Descendants((Window)Field("window")).OfType<Label>().Any(label => label.Text.ToString().Contains("SPACE")))
                         throw new Exception("Record details must include all selected-row fields and SPACE must be shown in the footer tips.");
+                    window.LayoutSubviews();
+                    window.Redraw(window.Bounds);
+                    var copy = detailsView.ContextMenu.MenuItems.Children[0];
+                    if (copy.CanExecute()) throw new Exception("Copy must be disabled when no popup text is selected.");
+                    var textOrigin = ScreenOrigin(detailsView);
+                    var processMouse = typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = textOrigin.X, Y = textOrigin.Y, Flags = MouseFlags.Button1Pressed } });
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = textOrigin.X + 6, Y = textOrigin.Y, Flags = MouseFlags.Button1Pressed | MouseFlags.ReportMousePosition } });
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = textOrigin.X + 6, Y = textOrigin.Y, Flags = MouseFlags.Button1Released } });
+                    if (detailsView.SelectedText.ToString() != "Number")
+                        throw new Exception("Mouse drag must select popup text; selected: " + detailsView.SelectedText.ToString());
+                    window.Redraw(window.Bounds);
+                    if (driver.Contents[textOrigin.Y, textOrigin.X, 1] == detailsView.ColorScheme.Normal.Value)
+                        throw new Exception("Selected popup text must be visibly highlighted.");
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = textOrigin.X + 6, Y = textOrigin.Y, Flags = MouseFlags.Button3Clicked } });
+                    if (!ContextMenu.IsShow) throw new Exception("Right-click must open the text context menu.");
+                    if (!copy.CanExecute()) throw new Exception("Copy must be enabled for selected popup text.");
+                    var clipboard = (MemoryClipboard)driver.Clipboard;
+                    var menu = Descendants(Application.Top).Single(view => view.GetType().Name == "Menu");
+                    var menuOrigin = ScreenOrigin(menu);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = menuOrigin.X + 2, Y = menuOrigin.Y + 1, Flags = MouseFlags.Button1Pressed } });
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = menuOrigin.X + 2, Y = menuOrigin.Y + 1, Flags = MouseFlags.Button1Clicked } });
+                    Application.MainLoop.MainIteration();
+                    if (clipboard.Value != "Number" ||
+                        ContextMenu.IsShow || !Descendants(popup).OfType<Label>().Any(label => label.Text.ToString() == "Copied selection."))
+                        throw new Exception(String.Format("Copy must put the selected popup text on the clipboard and report success: value={0}, menu={1}, hint={2}.",
+                            clipboard.Value, ContextMenu.IsShow, ((Label)Field("recordDetailsCopyHint")).Text));
+                    clipboard.IsSupported = false;
+                    copy.Action();
+                    if (clipboard.Value != "Number" ||
+                        !Descendants(popup).OfType<Label>().Any(label => label.Text.ToString() == "Copy failed: clipboard unavailable."))
+                        throw new Exception("Clipboard failures must be reported without claiming success.");
+                    clipboard.IsSupported = true;
+                    detailsView.ContextMenu.MenuItems.Children[1].Action();
+                    if (detailsView.SelectedText.ToString().Replace("\r\n", "\n") != details)
+                        throw new Exception("Select all must select the complete popup text.");
                     driver.SendKeys('\0', ConsoleKey.PageDown, false, false, false);
                     details = detailsView.Text.ToString().Replace("\r\n", "\n").Replace("\r", "\n");
                     if (table.SelectedRow != 2 || !details.Contains("Name:\nTest device 3") ||
-                        !details.Contains("State:\npending"))
+                        !details.Contains("State:\npending") ||
+                        copy.CanExecute() ||
+                        !Descendants(popup).OfType<Label>().Any(label => label.Text.ToString() == "Drag to select | Right-click: copy"))
                         throw new Exception("Page Down must browse to the next record without closing the details overlay.");
                     driver.SendKeys('\0', ConsoleKey.PageUp, false, false, false);
                     details = detailsView.Text.ToString().Replace("\r\n", "\n").Replace("\r", "\n");
@@ -223,6 +282,68 @@ namespace Intuner.TerminalGui.Tests
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
                 if (result != "2") throw new Exception("Native table Enter must select the highlighted source row.");
+
+                var originalSelectionTheme = selection.GetType().GetField("Theme").GetValue(selection);
+                foreach (var theme in new[] { "Transylvania", "Old-School", "Dracula", "Monokai", "Redmondish" })
+                {
+                    selection.GetType().GetField("Theme").SetValue(selection, theme);
+                    result = Read(selection, () =>
+                    {
+                        var window = (Window)Field("window");
+                        var tabs = (TabView)Field("tabs");
+                        var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                        table.SetFocus();
+                        window.LayoutSubviews();
+                        window.Redraw(window.Bounds);
+                        var before = (int[,,])driver.Contents.Clone();
+
+                        driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
+                        var popup = (FrameView)Field("recordDetailsPopup");
+                        var backdrop = (View)Field("recordDetailsBackdrop");
+                        if (popup == null || backdrop == null) throw new Exception("Record details must have a dimmed backdrop.");
+                        window.LayoutSubviews();
+                        window.Redraw(window.Bounds);
+                        var popupOrigin = ScreenOrigin(popup);
+                        var backdropOrigin = ScreenOrigin(backdrop);
+                        var background = theme == "Old-School" ? Color.Blue : theme == "Redmondish" ? Color.White : Color.Black;
+                        int dim = driver.MakeAttribute(Color.DarkGray, background).Value;
+                        int sampleX = -1, sampleY = -1;
+                        for (int y = backdropOrigin.Y; y < backdropOrigin.Y + backdrop.Bounds.Height && sampleX < 0; y++)
+                            for (int x = backdropOrigin.X; x < backdropOrigin.X + backdrop.Bounds.Width; x++)
+                            {
+                                bool covered = x >= popupOrigin.X && x < popupOrigin.X + popup.Frame.Width &&
+                                    y >= popupOrigin.Y && y < popupOrigin.Y + popup.Frame.Height;
+                                if (!covered && y >= 0 && y < before.GetLength(0) && x >= 0 && x < before.GetLength(1) &&
+                                    before[y, x, 0] > ' ' && before[y, x, 1] != dim &&
+                                    driver.Contents[y, x, 0] == before[y, x, 0] && driver.Contents[y, x, 1] == dim)
+                                {
+                                    sampleX = x;
+                                    sampleY = y;
+                                    break;
+                                }
+                            }
+                        if (sampleX < 0) throw new Exception("The visible background must be dimmed without hiding its text in " + theme + ".");
+                        var text = Descendants(popup).OfType<TextView>().Single();
+                        if (text.ColorScheme.Normal.Foreground == Color.DarkGray ||
+                            !Painted("Name:", text.ColorScheme.Normal.Value))
+                            throw new Exception("The details popup must retain its normal foreground in " + theme + ".");
+                        driver.SendKeys('\0', ConsoleKey.PageDown, false, false, false);
+                        window.Redraw(window.Bounds);
+                        if (driver.Contents[sampleY, sampleX, 1] != dim)
+                            throw new Exception("The background must remain dimmed while browsing details in " + theme + ".");
+                        if (theme == "Redmondish") driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                        else driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
+                        window.Redraw(window.Bounds);
+                        if (Field("recordDetailsBackdrop") != null || !table.HasFocus ||
+                            driver.Contents[sampleY, sampleX, 0] != before[sampleY, sampleX, 0] ||
+                            driver.Contents[sampleY, sampleX, 1] != before[sampleY, sampleX, 1])
+                            throw new Exception("Closing details must restore the background and table focus in " + theme + ".");
+                        table.SetSelection(table.SelectedColumn, 1, false);
+                        driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                    });
+                    if (result != "ESC") throw new Exception("Closing details must preserve normal navigation.");
+                }
+                selection.GetType().GetField("Theme").SetValue(selection, originalSelectionTheme);
 
                 foreach (int rowCount in new[] { 0, 1, 80 })
                 {

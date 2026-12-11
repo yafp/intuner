@@ -176,7 +176,7 @@ When terminal dimensions change:
 
 - Highlight the entire selected row using the theme's high-contrast selection style in report categories and report-selection menus, Audit & Change History, and Hygiene Scanner. Keep section headings non-actionable.
 - Use arrows and `PAGE UP` / `PAGE DOWN` to navigate native tables and text.
-- In native data tables, `SPACE` opens or closes a centered overlay showing every configured field for the selected record. While open, `PAGE UP` and `PAGE DOWN` move to the previous or next record without closing the overlay; `SPACE` or `ESC` closes it. Show the `SPACE` hint in the footer tips for these tables. Action-menu tables do not open record details.
+- In native data tables, `SPACE` opens or closes a centered overlay showing every configured field for the selected record. Subtly dim the background in the active theme while the overlay is open, and restore it on close. Allow text selection and right-click copying in the overlay, and report clipboard failures there. While open, `PAGE UP` and `PAGE DOWN` move to the previous or next record without closing the overlay; `SPACE` or `ESC` closes it. Show the `SPACE` hint in the footer tips for these tables. Action-menu tables do not open record details.
 - Preserve the selected table row and tab when returning from another view where possible.
 - Open links by left-clicking their text or selecting their cell and pressing `ENTER`; other clicks must not open a link, and right-click must not activate or close a view.
 - In About Intuner's Overview table, keep selection in the URL column while retaining the other columns for display.

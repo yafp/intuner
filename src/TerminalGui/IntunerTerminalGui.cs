@@ -451,6 +451,36 @@ namespace Intuner.TerminalGui
         }
     }
 
+    internal sealed class DimmedBackdrop : View
+    {
+        public override void Redraw(Rect bounds)
+        {
+            var contents = (int[,,])Driver.Contents.Clone();
+            var origin = ScreenToView(0, 0);
+            int originX = -origin.X, originY = -origin.Y;
+            var dim = Driver.MakeAttribute(Color.DarkGray, ThemePalette.Background);
+            for (int y = 0; y < bounds.Height; y++)
+                for (int x = 0; x < bounds.Width; x++)
+                {
+                    int screenX = originX + x, screenY = originY + y;
+                    if (screenX < 0 || screenY < 0 ||
+                        screenY >= contents.GetLength(0) || screenX >= contents.GetLength(1)) continue;
+                    int rune = contents[screenY, screenX, 0];
+                    if (rune == 0) continue;
+                    Move(x, y);
+                    Driver.SetAttribute(dim);
+                    var character = new System.Rune((uint)rune);
+                    Driver.AddRune(character);
+                    x += Math.Max(0, System.Rune.ColumnWidth(character) - 1);
+                }
+        }
+
+        public override bool MouseEvent(MouseEvent mouseEvent)
+        {
+            return true;
+        }
+    }
+
     public sealed class Screen
     {
         public string Header;
@@ -492,9 +522,11 @@ namespace Intuner.TerminalGui
         private Label sizeWarning;
         private Label notice;
         private FrameView recordDetailsPopup;
+        private View recordDetailsBackdrop;
         private StyledTableView recordDetailsTable;
         private Grid recordDetailsGrid;
         private TextView recordDetailsText;
+        private Label recordDetailsCopyHint;
         private Screen screen;
         private bool waiting;
         private bool loading;
@@ -730,7 +762,24 @@ namespace Intuner.TerminalGui
                 ReadOnly = true, WordWrap = true, ColorScheme = ColorsFor(Color.White),
                 Text = FormatRecordDetails(grid, rowIndex)
             };
+            recordDetailsText.ColorScheme.Disabled = recordDetailsText.ColorScheme.Normal;
             recordDetailsText.KeyPress += HandleRecordDetailsKey;
+            var detailsText = recordDetailsText;
+            var copyHint = new Label("Drag to select | Right-click: copy")
+            {
+                X = 1, Y = Pos.AnchorEnd(1), Width = Dim.Fill(2), Height = 1,
+                ColorScheme = ColorsFor(Color.Gray)
+            };
+            recordDetailsCopyHint = copyHint;
+            detailsText.ContextMenu.MenuItems = new MenuBarItem(new[]
+            {
+                new MenuItem("_Copy", "", () =>
+                {
+                    copyHint.Text = Clipboard.TrySetClipboardData(detailsText.SelectedText.ToString())
+                        ? "Copied selection." : "Copy failed: clipboard unavailable.";
+                }, () => detailsText.SelectedLength > 0),
+                new MenuItem("Select _all", "", () => detailsText.SelectAll())
+            });
             recordDetailsPopup = new FrameView(RecordDetailsTitle(rowIndex, grid.Data.Rows.Count))
             {
                 X = Pos.Center(), Y = Pos.Center(), Width = Dim.Percent(90), Height = Dim.Percent(90),
@@ -748,9 +797,11 @@ namespace Intuner.TerminalGui
                 recordDetailsPopup.Add(recordDetailsText, openDocumentation);
             }
             else recordDetailsPopup.Add(recordDetailsText);
+            recordDetailsPopup.Add(copyHint);
             recordDetailsTable = table;
             recordDetailsGrid = grid;
-            window.Add(recordDetailsPopup);
+            recordDetailsBackdrop = new DimmedBackdrop { Width = Dim.Fill(), Height = Dim.Fill() };
+            window.Add(recordDetailsBackdrop, recordDetailsPopup);
             recordDetailsPopup.SetFocus();
             window.SetNeedsDisplay();
         }
@@ -778,6 +829,7 @@ namespace Intuner.TerminalGui
                 recordDetailsTable.SetSelection(recordDetailsTable.SelectedColumn, nextRow, false);
                 recordDetailsTable.EnsureSelectedCellIsVisible();
                 recordDetailsText.Text = FormatRecordDetails(recordDetailsGrid, nextRow);
+                recordDetailsCopyHint.Text = "Drag to select | Right-click: copy";
                 recordDetailsPopup.Title = RecordDetailsTitle(nextRow, recordDetailsGrid.Data.Rows.Count);
                 window.SetNeedsDisplay();
             }
@@ -790,7 +842,11 @@ namespace Intuner.TerminalGui
             window.Remove(recordDetailsPopup);
             recordDetailsPopup.Dispose();
             recordDetailsPopup = null;
+            window.Remove(recordDetailsBackdrop);
+            recordDetailsBackdrop.Dispose();
+            recordDetailsBackdrop = null;
             recordDetailsText = null;
+            recordDetailsCopyHint = null;
             recordDetailsGrid = null;
             if (recordDetailsTable != null) recordDetailsTable.SetFocus();
             recordDetailsTable = null;
@@ -814,9 +870,11 @@ namespace Intuner.TerminalGui
             var timer = Stopwatch.StartNew();
             foreach (var old in new List<View>(window.Subviews)) { window.Remove(old); old.Dispose(); }
             recordDetailsPopup = null;
+            recordDetailsBackdrop = null;
             recordDetailsTable = null;
             recordDetailsGrid = null;
             recordDetailsText = null;
+            recordDetailsCopyHint = null;
             screen = value;
             liveFilterRows = value.LiveFilter && value.Grids != null && value.Grids.Length > 0
                 ? value.Grids[0].Data.Rows.Cast<DataRow>().Select(row => row.ItemArray.ToArray()).ToArray()
