@@ -1704,7 +1704,8 @@ function Show-AboutIntuner {
 		   $irDescription = if ([string]::IsNullOrWhiteSpace($script:intunerDescriptionLong)) { $script:intunerDescription } else { $script:intunerDescriptionLong }
 		   Write-Host ('{0,-14}{1}' -f 'Description', $irDescription) -ForegroundColor White
 		   Write-Host ('{0,-14}{1}' -f 'Version', $script:intunerVersion) -ForegroundColor White
-		   Write-Host ('{0,-14}{1}' -f 'GitHub URL', 'https://github.com/yafp/intuner') -ForegroundColor White
+		   $githubUrl = 'https://github.com/yafp/intuner'
+		   Write-IntunerTable -Rows @([pscustomobject]@{ URL = $githubUrl }) -Property @('URL') -TabTitle 'Overview' -LinkColumn 'URL' -LinkUrls @($githubUrl)
 
 		   $context = if (Get-Module -Name 'Microsoft.Graph.Authentication') { Get-MgContext -ErrorAction SilentlyContinue }
 		   $grantedScopes = if ($null -ne $context) { @($context.Scopes) } else { @() }
@@ -1718,7 +1719,7 @@ function Show-AboutIntuner {
 				   URL = 'https://learn.microsoft.com/en-us/graph/permissions-reference#{0}' -f ($_ -replace '\.', '').ToLowerInvariant()
 			   }
 		   })
-		   Write-IntunerTable -Rows $irScopeRows -Property @('Scope', 'Status', 'URL') -LinkColumn 'URL' -LinkUrls @($irScopeRows | ForEach-Object { $_.URL })
+		   Write-IntunerTable -Rows $irScopeRows -Property @('Scope', 'Status', 'URL') -TabTitle 'Graph Scopes' -LinkColumn 'URL' -LinkUrls @($irScopeRows | ForEach-Object { $_.URL })
 
 		   Write-Host
 		   $action = Read-IntunerInput -Prompt 'Press ENTER to return to Main Menu, M to request missing scopes, R to reconnect after approval: ' -SingleKey

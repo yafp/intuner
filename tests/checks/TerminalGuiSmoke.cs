@@ -12,7 +12,8 @@ namespace Intuner.TerminalGui.Tests
     {
         private sealed class MemoryClipboard : IClipboard
         {
-            public bool IsSupported { get; set; } = true;
+            public bool IsSupported { get; set; }
+            public MemoryClipboard() { IsSupported = true; }
             public string Value;
             public string GetClipboardData() { return Value; }
             public bool TryGetClipboardData(out string text) { text = Value; return IsSupported; }
@@ -154,8 +155,8 @@ namespace Intuner.TerminalGui.Tests
             var frame = input.SuperView.SuperView as FrameView;
             if (!input.Visible || frame == null || !frame.Visible) throw new Exception("Editable input must have a visible frame.");
             if (input.ColorScheme.Normal.Foreground != Color.Black || input.ColorScheme.Normal.Background != Color.White ||
-                input.ColorScheme.Focus.Foreground != Color.Black || input.ColorScheme.Focus.Background != Color.White)
-                throw new Exception("Editable input must remain black-on-white while focused.");
+                input.ColorScheme.Focus.Foreground != Color.Black || input.ColorScheme.Focus.Background != Color.BrightCyan)
+                throw new Exception("Focused input must remain visibly distinct from unfocused input.");
             var window = (Window)Field("window");
             window.LayoutSubviews();
             window.Redraw(window.Bounds);
@@ -185,6 +186,11 @@ namespace Intuner.TerminalGui.Tests
             session = Activator.CreateInstance(type, new object[] { driver, loop });
             try
             {
+                var approved = type.GetMethod("IsApprovedLink", BindingFlags.NonPublic | BindingFlags.Static);
+                foreach (var url in new[] { "https://github.com/yafp/intuner", "https://github.com/yafp/intuner/", "https://learn.microsoft.com/test" })
+                    if (!(bool)approved.Invoke(null, new object[] { url })) throw new Exception("Approved links must remain usable.");
+                foreach (var url in new[] { "http://github.com/yafp/intuner", "https://github.com/yafp/intuner/issues", "https://github.com/yafp/other", "https://github.com/yafp/intuner?test=1", "https://example.com/" })
+                    if ((bool)approved.Invoke(null, new object[] { url })) throw new Exception("Unapproved links must remain blocked.");
                 string result = Read(selection, () =>
                 {
                     AssertInputBorder();
@@ -247,8 +253,8 @@ namespace Intuner.TerminalGui.Tests
                     if (!ContextMenu.IsShow) throw new Exception("Right-click must open the text context menu.");
                     if (!copy.CanExecute()) throw new Exception("Copy must be enabled for selected popup text.");
                     var clipboard = (MemoryClipboard)driver.Clipboard;
-                    var menu = Descendants(Application.Top).Single(view => view.GetType().Name == "Menu");
-                    var menuOrigin = ScreenOrigin(menu);
+                    var clipboardMenu = Descendants(Application.Top).Single(view => view.GetType().Name == "Menu");
+                    var menuOrigin = ScreenOrigin(clipboardMenu);
                     processMouse.Invoke(null, new object[] { new MouseEvent { X = menuOrigin.X + 2, Y = menuOrigin.Y + 1, Flags = MouseFlags.Button1Pressed } });
                     processMouse.Invoke(null, new object[] { new MouseEvent { X = menuOrigin.X + 2, Y = menuOrigin.Y + 1, Flags = MouseFlags.Button1Clicked } });
                     Application.MainLoop.MainIteration();
@@ -696,6 +702,7 @@ namespace Intuner.TerminalGui.Tests
                 var singleSelection = Activator.CreateInstance(selection.GetType());
                 foreach (var field in selection.GetType().GetFields()) field.SetValue(singleSelection, field.GetValue(selection));
                 singleSelection.GetType().GetField("SingleKey").SetValue(singleSelection, true);
+                singleSelection.GetType().GetField("LiveFilter").SetValue(singleSelection, false);
                 result = Read(singleSelection, () =>
                 {
                     AssertNoInputBorder();
@@ -743,8 +750,8 @@ namespace Intuner.TerminalGui.Tests
                     if (!prefix || !app || !versionLabelWhite || !versionValueCyan || !tenantLabelWhite || !tenantValueCyan || !suffix || !noDuplicate)
                         throw new Exception(String.Format("The window header styling failed (prefix={0}, app={1}, versionLabel={2}, version={3}, tenantLabel={4}, tenant={5}, suffix={6}, noDuplicate={7}, title={8}).",
                             prefix, app, versionLabelWhite, versionValueCyan, tenantLabelWhite, tenantValueCyan, suffix, noDuplicate, expectedTitle));
-                    if (!Painted("Default View", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value) ||
-                        !Painted("1: DEVICE DETAILS", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
+                    if (!Painted("Results", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value) ||
+                        !Painted("DEVICE DETAILS", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
                         throw new Exception("Selected and unselected tab names must be cyan.");
                     tabs.SelectedTab = tabs.Tabs.First();
                     tabs.SetNeedsDisplay();
@@ -755,7 +762,7 @@ namespace Intuner.TerminalGui.Tests
                     tabs.SetNeedsDisplay();
                     window.Redraw(window.Bounds);
                     AssertTabBorders(tabs);
-                    if (!Painted("1: DEVICE DETAILS", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
+                    if (!Painted("DEVICE DETAILS", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
                         throw new Exception("The selected tab must remain cyan when the tab bar has focus.");
                     if (!Painted("VIEW: ", driver.MakeAttribute(Color.White, Color.Black).Value) ||
                         !Painted("Device Lookup", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value) ||
@@ -814,7 +821,7 @@ namespace Intuner.TerminalGui.Tests
                 result = Read(actions, () =>
                 {
                     var tabs = (TabView)Field("tabs");
-                    if (tabs.SelectedTab.Text.ToString().Trim() != "Default View")
+                    if (tabs.SelectedTab.Text.ToString().Trim() != "Results")
                         throw new Exception("Returning to a view must restore the selected padded tab.");
                     driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
                 });
@@ -862,7 +869,7 @@ namespace Intuner.TerminalGui.Tests
                     var tabs = (TabView)Field("tabs");
                     var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
                     var details = tabs.Tabs.Single(t => t.Text.ToString().Trim() == "Overall Status");
-                    if (!tabs.Tabs.Any(t => t.Text.ToString().Trim() == "Recent issues"))
+                    if (!tabs.Tabs.Any(t => t.Text.ToString().Trim() == "Recent issues (4)"))
                         throw new Exception("Intune service health must name the issue tab Recent issues.");
                     tabs.SelectedTab = details;
                     details.View.SetFocus();
@@ -891,34 +898,34 @@ namespace Intuner.TerminalGui.Tests
                         X = linkCell.X + 1, Y = 1, View = table, Flags = MouseFlags.Button1Clicked
                     };
                     table.MouseEvent(mouse);
-                    if (notice.Text.ToString().Contains("only approved Microsoft links"))
+                    if (notice.Text.ToString().Contains("only approved links"))
                         throw new Exception("Clicking a header must not open the selected link.");
                     mouse.X = otherCell.X + 1; mouse.Y = otherCell.Y;
                     table.MouseEvent(mouse);
-                    if (notice.Text.ToString().Contains("only approved Microsoft links"))
+                    if (notice.Text.ToString().Contains("only approved links"))
                         throw new Exception("Clicking another column must not open the selected link.");
                     table.SelectedColumn = 0;
                     mouse.X = linkCell.X + 1; mouse.Y = linkCell.Y + 4;
                     table.MouseEvent(mouse);
-                    if (notice.Text.ToString().Contains("only approved Microsoft links"))
+                    if (notice.Text.ToString().Contains("only approved links"))
                         throw new Exception("Clicking below the rows must not open the selected link.");
                     mouse.X = linkCell.X; mouse.Y = linkCell.Y;
                     table.MouseEvent(mouse);
-                    if (notice.Text.ToString().Contains("only approved Microsoft links"))
+                    if (notice.Text.ToString().Contains("only approved links"))
                         throw new Exception("Clicking the link cell border must not open a link.");
                     mouse.X = linkCell.X + 1; mouse.Y = linkCell.Y;
                     table.MouseEvent(mouse);
-                    if (!notice.Text.ToString().Contains("only approved Microsoft links") || !(bool)Field("waiting"))
+                    if (!notice.Text.ToString().Contains("only approved links") || !(bool)Field("waiting"))
                         throw new Exception("A left-click on a link cell must attempt to open it without closing the view.");
                     notice.Text = "Reset";
                     var secondLink = table.CellToScreen(0, 1).Value;
                     mouse.X = secondLink.X + 1; mouse.Y = secondLink.Y;
                     table.MouseEvent(mouse);
-                    if (table.SelectedRow != 1 || !notice.Text.ToString().Contains("only approved Microsoft links"))
+                    if (table.SelectedRow != 1 || !notice.Text.ToString().Contains("only approved links"))
                         throw new Exception("Clicking a different link must target its row.");
                     notice.Text = "Reset";
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
-                    if (!notice.Text.ToString().Contains("only approved Microsoft links") || !(bool)Field("waiting"))
+                    if (!notice.Text.ToString().Contains("only approved links") || !(bool)Field("waiting"))
                         throw new Exception("Enter on a link cell must open it without closing the view.");
                     var rightClick = new MouseEvent
                     {
@@ -963,7 +970,7 @@ namespace Intuner.TerminalGui.Tests
                     var link = table.CellToScreen(2, 0).Value;
                     var click = new MouseEvent { X = link.X + 1, Y = link.Y, View = table, Flags = MouseFlags.Button1Clicked };
                     table.MouseEvent(click);
-                    if (!notice.Text.ToString().Contains("only approved Microsoft links"))
+                    if (!notice.Text.ToString().Contains("only approved links"))
                         throw new Exception("Clicking the visible About URL must activate its target.");
                     notice.Text = "Reset";
                     var second = table.CellToScreen(2, 1).Value;
@@ -987,12 +994,12 @@ namespace Intuner.TerminalGui.Tests
                     window.LayoutSubviews();
                     window.Redraw(window.Bounds);
                     var names = tabs.Tabs.Select(tab => tab.Text.ToString().Trim()).ToArray();
-                    if (!names.SequenceEqual(new[] { "Default View", "Devices", "Licenses" }) ||
-                        tabs.TabScrollOffset != 0 || tabs.SelectedTab.Text.ToString().Trim() != "Licenses" ||
-                        !Painted("Default View", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value) ||
+                    if (!names.SequenceEqual(new[] { "Profile", "Devices (1)", "Licenses (1)" }) ||
+                        tabs.TabScrollOffset != 0 || tabs.SelectedTab.Text.ToString().Trim() != "Licenses (1)" ||
+                        !Painted("Profile", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value) ||
                         !Painted("Devices", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value) ||
                         !Painted("Licenses", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
-                        throw new Exception("User tabs must be visible in order to the right of Default View without empty Diagnostics.");
+                        throw new Exception("User tabs must be visible in order to the right of Profile without empty Diagnostics.");
                     userWindowFrame = window.Frame;
                     window.Frame = new Rect(0, 0, 56, 12);
                     driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
@@ -1005,7 +1012,7 @@ namespace Intuner.TerminalGui.Tests
                     var window = (Window)Field("window");
                     window.LayoutSubviews();
                     window.Redraw(window.Bounds);
-                    if (tabs.SelectedTab.Text.ToString().Trim() != "Licenses" ||
+                    if (tabs.SelectedTab.Text.ToString().Trim() != "Licenses (1)" ||
                         !Painted("Licenses", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
                         throw new Exception("The selected action tab must remain visible when the tab bar overflows.");
                     tabs.SelectedTab = tabs.Tabs.First();
@@ -1022,9 +1029,9 @@ namespace Intuner.TerminalGui.Tests
                 {
                     var tabs = (TabView)Field("tabs");
                     var names = tabs.Tabs.Select(tab => tab.Text.ToString().Trim()).ToArray();
-                    if (!names.SequenceEqual(new[] { "Default View", "Devices", "Licenses", "Diagnostics" }) ||
-                        tabs.SelectedTab.Text.ToString().Trim() != "Licenses" ||
-                        !tabs.Tabs.Single(tab => tab.Text.ToString().Trim() == "Default View").View.Subviews
+                    if (!names.SequenceEqual(new[] { "Profile", "Devices (1)", "Licenses (1)", "Diagnostics" }) ||
+                        tabs.SelectedTab.Text.ToString().Trim() != "Licenses (1)" ||
+                        !tabs.Tabs.Single(tab => tab.Text.ToString().Trim() == "Profile").View.Subviews
                             .OfType<TableView>().Any(table => Convert.ToString(table.Table.Rows[0]["Value"]) == "Person"))
                         throw new Exception("User actions must keep one tab each and select the latest action.");
                     driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
@@ -1084,6 +1091,7 @@ namespace Intuner.TerminalGui.Tests
                     foreach (var field in selection.GetType().GetFields()) field.SetValue(confirmation, field.GetValue(selection));
                     selection.GetType().GetField("Prompt").SetValue(confirmation, promptText);
                     selection.GetType().GetField("SingleKey").SetValue(confirmation, true);
+                    selection.GetType().GetField("LiveFilter").SetValue(confirmation, false);
                     result = Read(confirmation, () =>
                     {
                         AssertNoInputBorder();
@@ -1105,7 +1113,7 @@ namespace Intuner.TerminalGui.Tests
                 result = Read(menuScreen, () => { });
                 if (result != "IDLE") throw new Exception("Native idle timeout must reach the workflow.");
 
-                foreach (string tabName in new[] { "Default View", "1: DEVICE DETAILS" })
+                foreach (string tabName in new[] { "Results", "DEVICE DETAILS (200)" })
                 {
                     result = Read(actions, () =>
                     {
@@ -1113,7 +1121,7 @@ namespace Intuner.TerminalGui.Tests
                         var tab = tabs.Tabs.Single(t => t.Text.ToString().Trim() == tabName);
                         tabs.SelectedTab = tab;
                         tab.View.SetFocus();
-                        if (tabName == "Default View")
+                        if (tabName == "Results")
                         {
                             var window = (Window)Field("window");
                             window.LayoutSubviews();
@@ -1190,6 +1198,7 @@ namespace Intuner.TerminalGui.Tests
                 }
                 filterGridsField.SetValue(filterScreen, copiedGrids);
                 filterScreen.GetType().GetField("LiveFilter").SetValue(filterScreen, true);
+                filterScreen.GetType().GetField("SeparateLiveFilter").SetValue(filterScreen, false);
                 filterScreen.GetType().GetField("InitialInputText").SetValue(filterScreen, "Test device 200");
                 result = Read(filterScreen, () =>
                 {
@@ -1205,6 +1214,186 @@ namespace Intuner.TerminalGui.Tests
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
                 if (result != "Test device 200") throw new Exception("Live-filter input must return its confirmed text.");
+
+                var selectionFilter = Activator.CreateInstance(selection.GetType());
+                foreach (var field in selection.GetType().GetFields()) field.SetValue(selectionFilter, field.GetValue(selection));
+                selectionFilter.GetType().GetField("View").SetValue(selectionFilter, "Device Lookup -> Filter smoke");
+                selectionFilter.GetType().GetField("Grids").SetValue(selectionFilter, copiedGrids);
+                selectionFilter.GetType().GetField("LiveFilter").SetValue(selectionFilter, true);
+                selectionFilter.GetType().GetField("SeparateLiveFilter").SetValue(selectionFilter, true);
+                selectionFilter.GetType().GetField("InitialInputText").SetValue(selectionFilter, "");
+                result = Read(selectionFilter, () =>
+                {
+                    var input = (TextField)Field("input");
+                    var filter = (TextField)Field("filterInput");
+                    var tabs = (TabView)Field("tabs");
+                    var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    filter.SetFocus();
+                    filter.Text = "not found";
+                    if (table.Table.Rows.Count != 0 || !Descendants(tabs).OfType<Label>().Any(l => l.Visible && l.Text.ToString() == "No matching rows"))
+                        throw new Exception("A filter with no matches must show the matching-empty state.");
+                    driver.SendKeys('u', ConsoleKey.U, false, false, true);
+                    if (filter.Text.ToString() != "" || table.Table.Rows.Count != 200)
+                        throw new Exception("Ctrl+U must clear the separate filter and restore all rows.");
+                    filter.Text = "Test device 19";
+                    if (table.Table.Rows.Count != 11 || !tabs.Tabs.Any(t => t.Text.ToString().Contains("11 of 200")))
+                        throw new Exception("Numbered selections must filter loaded rows and show both counts.");
+                    table.SetFocus();
+                    table.SetSelection(0, 10, false);
+                    driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
+                    if (Field("recordDetailsPopup") == null) throw new Exception("Filtered selections must retain record details.");
+                    driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
+                    if (filter.Text.ToString() != "Test device 19" || table.SelectedRow != 10)
+                        throw new Exception("Closing details must preserve the filter and selected row.");
+                    var window = (Window)Field("window");
+                    var original = window.Frame;
+                    window.Frame = new Rect(0, 0, 56, 12);
+                    window.LayoutSubviews();
+                    if (!input.Visible || !filter.Visible) throw new Exception("Both selection inputs must remain visible at minimum size.");
+                    window.Frame = original;
+                    window.LayoutSubviews();
+                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                });
+                if (result != "199") throw new Exception("Filtering must select the original displayed row number.");
+                result = Read(selectionFilter, () =>
+                {
+                    var filter = (TextField)Field("filterInput");
+                    var table = ((TabView)Field("tabs")).Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    if (filter.Text.ToString() != "Test device 19" || table.Table.Rows.Count != 11 || table.SelectedRow != 10)
+                        throw new Exception("Rebuilding a view must retain its filter and selected row without losing source rows.");
+                    filter.Text = "";
+                    if (table.Table.Rows.Count != 200) throw new Exception("Clearing a restored filter must recover the full source.");
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("Filtered selections must retain Escape navigation.");
+
+                var technicalScreen = Activator.CreateInstance(selection.GetType());
+                foreach (var field in selection.GetType().GetFields()) field.SetValue(technicalScreen, field.GetValue(selection));
+                technicalScreen.GetType().GetField("View").SetValue(technicalScreen, "Reports -> Technical field smoke");
+                technicalScreen.GetType().GetField("SingleKey").SetValue(technicalScreen, true);
+                technicalScreen.GetType().GetField("LiveFilter").SetValue(technicalScreen, true);
+                technicalScreen.GetType().GetField("SeparateLiveFilter").SetValue(technicalScreen, false);
+                var technicalGrid = Activator.CreateInstance(sourceGrids.GetType().GetElementType());
+                foreach (var field in technicalGrid.GetType().GetFields()) field.SetValue(technicalGrid, field.GetValue(sourceGrids.GetValue(0)));
+                technicalGrid.GetType().GetField("ActivateNumber").SetValue(technicalGrid, false);
+                var technicalData = ((System.Data.DataTable)technicalGrid.GetType().GetField("Data").GetValue(technicalGrid)).Copy();
+                technicalData.Columns.Add("Id", typeof(string));
+                technicalData.Rows[0]["Id"] = "technical-id";
+                technicalGrid.GetType().GetField("Data").SetValue(technicalGrid, technicalData);
+                var technicalGrids = Array.CreateInstance(technicalGrid.GetType(), 1);
+                technicalGrids.SetValue(technicalGrid, 0);
+                technicalScreen.GetType().GetField("Grids").SetValue(technicalScreen, technicalGrids);
+                result = Read(technicalScreen, () =>
+                {
+                    var table = ((TabView)Field("tabs")).Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    if (table.Style.GetOrCreateColumnStyle(table.Table.Columns["Id"]).Visible)
+                        throw new Exception("Technical IDs should be hidden in ordinary data tables.");
+                    table.SetSelection(0, 0, false);
+                    table.SetFocus();
+                    driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
+                    var popup = (FrameView)Field("recordDetailsPopup");
+                    if (popup == null || !Descendants(popup).OfType<TextView>().Single().Text.ToString().Contains("technical-id"))
+                        throw new Exception("Hidden technical IDs must remain available in record details.");
+                    driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("Technical field details must preserve navigation.");
+
+                var editableReload = Activator.CreateInstance(selection.GetType());
+                foreach (var field in selection.GetType().GetFields()) field.SetValue(editableReload, field.GetValue(selection));
+                editableReload.GetType().GetField("View").SetValue(editableReload, "User Lookup");
+                editableReload.GetType().GetField("LiveFilter").SetValue(editableReload, false);
+                editableReload.GetType().GetField("SeparateLiveFilter").SetValue(editableReload, false);
+                editableReload.GetType().GetField("EditableReload").SetValue(editableReload, true);
+                result = Read(editableReload, () =>
+                {
+                    var input = (TextField)Field("input");
+                    input.SetFocus();
+                    driver.SendKeys('r', ConsoleKey.R, false, false, false);
+                    if (input.Text.ToString() != "r" || !(bool)Field("waiting"))
+                        throw new Exception("Typing r in a user search must not reload.");
+                    driver.SendKeys('r', ConsoleKey.R, false, false, true);
+                });
+                if (result != "\u0001RELOAD") throw new Exception("Ctrl+R must invoke editable lookup reload.");
+                var shortcutsField = editableReload.GetType().GetField("Shortcuts");
+                var shortcutType = shortcutsField.FieldType.GetElementType();
+                var reloadShortcut = Activator.CreateInstance(shortcutType);
+                shortcutType.GetField("Key").SetValue(reloadShortcut, "R");
+                shortcutType.GetField("Text").SetValue(reloadShortcut, "Reload");
+                shortcutType.GetField("Action").SetValue(reloadShortcut, "R");
+                var reloadShortcuts = Array.CreateInstance(shortcutType, 1);
+                reloadShortcuts.SetValue(reloadShortcut, 0);
+                shortcutsField.SetValue(editableReload, reloadShortcuts);
+                result = Read(editableReload, () =>
+                {
+                    var reload = Descendants((View)Field("actions")).OfType<Label>().Single(label => label.Text.ToString() == "[R]");
+                    reload.MouseEvent(new MouseEvent { X = 0, Y = 0, View = reload, Flags = MouseFlags.Button1Clicked });
+                });
+                if (result != "\u0001RELOAD") throw new Exception("The editable lookup Reload sidebar action must be clickable.");
+
+                var healthFilter = Activator.CreateInstance(health.GetType());
+                foreach (var field in health.GetType().GetFields()) field.SetValue(healthFilter, field.GetValue(health));
+                var healthGrids = (Array)health.GetType().GetField("Grids").GetValue(health);
+                var healthGrid = Activator.CreateInstance(healthGrids.GetType().GetElementType());
+                foreach (var field in healthGrid.GetType().GetFields()) field.SetValue(healthGrid, field.GetValue(healthGrids.GetValue(0)));
+                var healthData = (System.Data.DataTable)healthGrid.GetType().GetField("Data").GetValue(healthGrid);
+                healthGrid.GetType().GetField("Data").SetValue(healthGrid, healthData.Copy());
+                var healthGridCopy = Array.CreateInstance(healthGrid.GetType(), 1);
+                healthGridCopy.SetValue(healthGrid, 0);
+                health.GetType().GetField("Grids").SetValue(healthFilter, healthGridCopy);
+                result = Read(healthFilter, () =>
+                {
+                    var input = (TextField)Field("input");
+                    var tabs = (TabView)Field("tabs");
+                    var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    input.SetFocus();
+                    driver.SendKeys('R', ConsoleKey.R, false, false, false);
+                    if (!(bool)Field("waiting") || input.Text.ToString() != "R")
+                        throw new Exception("Typing a shortcut into the local filter must not invoke that shortcut.");
+                    input.Text = "IT2";
+                    var links = (string[])healthGrid.GetType().GetField("LinkUrls").GetValue(healthGrid);
+                    if (table.Table.Rows.Count != 1 || Convert.ToString(table.Table.Rows[0]["ID"]) != "IT2" ||
+                        links.Length != 1 || links[0] != "https://example.com/IT2" ||
+                        !tabs.Tabs.Any(t => t.Text.ToString().Trim() == "Recent issues (1 of 4)"))
+                        throw new Exception("Filtering must update the visible count and retain the correct record link.");
+                    input.Text = "";
+                    links = (string[])healthGrid.GetType().GetField("LinkUrls").GetValue(healthGrid);
+                    if (table.Table.Rows.Count != 4 || links.Length != 4)
+                        throw new Exception("Clearing the local filter must restore all records and links.");
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("The local filter must retain Escape navigation.");
+
+                var timingScreen = Activator.CreateInstance(selection.GetType());
+                foreach (var field in selection.GetType().GetFields()) field.SetValue(timingScreen, field.GetValue(selection));
+                timingScreen.GetType().GetField("Timing").SetValue(timingScreen, "Last data operation: 12.0 ms");
+                foreach (bool enabled in new[] { false, true })
+                {
+                    timingScreen.GetType().GetField("ShowTimings").SetValue(timingScreen, enabled);
+                    result = Read(timingScreen, () =>
+                    {
+                        var timing = ((Label)Field("activity")).Text.ToString();
+                        if (enabled ? !timing.Contains("Last data operation: 12.0 ms | Native view build:") : timing != "")
+                            throw new Exception("Operation timings must be shown only when the preference is enabled.");
+                        driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                    });
+                    if (result != "ESC") throw new Exception("Timing preference must not affect navigation.");
+                }
+
+                var legendScreen = Activator.CreateInstance(selection.GetType());
+                foreach (var field in selection.GetType().GetFields()) field.SetValue(legendScreen, field.GetValue(selection));
+                legendScreen.GetType().GetField("Prompt").SetValue(legendScreen, "Press R to reload, or ENTER to return, C to export CSV");
+                legendScreen.GetType().GetField("SingleKey").SetValue(legendScreen, true);
+                legendScreen.GetType().GetField("LiveFilter").SetValue(legendScreen, false);
+                result = Read(legendScreen, () =>
+                {
+                    var labels = Descendants((Window)Field("window")).OfType<Label>().ToArray();
+                    foreach (string key in new[] { "R", "ENTER", "C" })
+                        if (!labels.Any(label => label.Text.ToString() == key && label.ColorScheme.Normal.Foreground == Color.BrightMagenta))
+                            throw new Exception("Each shortcut in the footer prompt must use action emphasis: " + key);
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("Prompt styling must not affect navigation.");
 
                 result = Read(selection, () =>
                 {

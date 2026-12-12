@@ -70,7 +70,7 @@ try {
 		$answers = [System.Collections.Generic.Queue[string]]::new()
 		foreach ($answer in @('1', '2', 'T', '3', '4', '5', '6', 'A', 'H', 'S', '2', '3', '4', '5', '1', 'ESC', 'E')) { $answers.Enqueue($answer) }
 		$script:irTheme = 'Transylvania'
-		$script:irThemeOptions = @('Transylvania', 'Old-School', 'Dracula', 'Monokai', 'Redmondish')
+		$script:irThemeOptions = @('Dracula', 'Monokai', 'Old-School', 'Redmondish', 'Transylvania')
 		$script:irThemePreferenceWarning = ''
 		$originalThemePreferencePath = $script:irThemePreferencePath
 		$themePreferenceRoot = Join-Path ([IO.Path]::GetTempPath()) ('intuner-theme-test-' + [guid]::NewGuid().ToString('N'))
@@ -98,7 +98,12 @@ try {
 		function Show-AboutIntuner { $events.Add('About opened') }
 		function Show-IntunerGlobalSearch { $events.Add('Search opened') }
 		function Show-IntuneServiceHealthReport { $events.Add('Health opened') }
-		function Write-IntunerTable { param($Rows, $Property, $TabTitle) if ($TabTitle -ne 'Themes' -or ($Rows.Theme -join ',') -ne 'Transylvania,Old-School,Dracula,Monokai,Redmondish') { throw 'Settings must show all themes.' }; $themeSelections.Add(($Rows | Where-Object Active -eq 'Yes').Theme) }
+		function Write-IntunerTable {
+			param($Rows, $Property, $TabTitle)
+			if ($TabTitle -eq 'Preferences') { if ($Rows.Preference -ne 'Show operation timings') { throw 'Settings must expose the timing preference.' }; return }
+			if ($TabTitle -ne 'Themes' -or ($Rows.Theme -join ',') -ne 'Dracula,Monokai,Old-School,Redmondish,Transylvania') { throw 'Settings must show themes alphabetically.' }
+			$themeSelections.Add(($Rows | Where-Object Active -eq 'Yes').Theme)
+		}
 		function Invoke-IntunerReport { param($Action) & $Action }
 		function Exit-Intuner { }
 		try {
@@ -111,13 +116,13 @@ try {
 		}
 		if ($menu[1] -ne '2|Device Lookup' -or $menu[2] -ne '3|User Lookup' -or @($menu | Where-Object { $_ -like 'T|*' }).Count -ne 0 -or
 			$menu[-8] -ne 'Spacer' -or $menu[-7] -ne 'A|About Intuner' -or $menu[-6] -ne 'S|Settings' -or $menu[-5] -ne 'H|Intune Service Health' -or
-			$menu[-4] -ne 'P|Whats new in Microsoft Intune Prod' -or $menu[-3] -ne 'D|Whats new in Microsoft Intune Development' -or
+			$menu[-4] -ne "P|What's new: Production" -or $menu[-3] -ne "D|What's new: Development" -or
 			$menu[-2] -ne 'Spacer' -or $menu[-1] -ne 'E|Exit Intuner' -or
 			$script:irTerminalGuiActive -or $null -ne $script:irTerminalGuiSession -or $events[-1] -ne 'Disposed') {
 			throw 'The main menu must show the requested groups and exit row, then release its native session.'
 		}
 		if (@($events | Where-Object { $_ -eq 'Native lookup opened' }).Count -ne 1 -or 'Invalid menu selection.' -notin $events) { throw 'Only the standard device lookup shortcut must open the shared native workflow.' }
-		if (($themeSelections -join ',') -ne 'Transylvania,Old-School,Dracula,Monokai,Redmondish,Transylvania' -or $themePrompts.Count -ne 6 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme with ENTER: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
+		if (($themeSelections -join ',') -ne 'Transylvania,Monokai,Old-School,Redmondish,Transylvania,Dracula' -or $themePrompts.Count -ne 6 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme or preference with ENTER: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
 		foreach ($event in @('User lookup opened', 'Reports opened', 'Audit opened', 'Hygiene opened', 'About opened', 'Search opened', 'Health opened')) {
 			if (@($events | Where-Object { $_ -eq $event }).Count -ne 1) { throw ('Native main menu did not invoke {0} exactly once.' -f $event) }
 		}
@@ -204,13 +209,20 @@ if ($TerminalGuiSmokeTest) {
 			try {
 				$script:irThemePreferencePath = Join-Path $themePreferenceRoot 'settings.json'
 				$script:irThemePreferenceWarning = ''
+				$script:irShowTimings = $false
 				if ((Get-IntunerThemePreference) -ne 'Dracula' -or $script:irThemePreferenceWarning) {
 					throw 'A user without a saved theme must receive Dracula as the default.'
 				}
 				Save-IntunerThemePreference -Theme 'Old-School'
 				if ((Get-IntunerThemePreference) -ne 'Old-School') { throw 'A selected theme must persist and restore.' }
+				if (Get-IntunerTimingPreference) { throw 'Operation timings must be off by default.' }
+				$script:irShowTimings = $true
+				Save-IntunerThemePreference -Theme 'Old-School'
+				if (-not (Get-IntunerTimingPreference)) { throw 'The operation-timing preference must persist and restore.' }
 				Save-IntunerThemePreference -Theme 'Dracula'
 				if ((Get-IntunerThemePreference) -ne 'Dracula') { throw 'Changing the saved theme must replace the prior preference.' }
+				if (-not (Get-IntunerTimingPreference)) { throw 'Changing themes must retain the timing preference.' }
+				$script:irShowTimings = $false
 				foreach ($theme in @('Monokai', 'Redmondish')) {
 					Save-IntunerThemePreference -Theme $theme
 					if ((Get-IntunerThemePreference) -ne $theme) { throw ('The {0} theme must persist and restore.' -f $theme) }
@@ -303,7 +315,7 @@ if ($TerminalGuiSmokeTest) {
 			Write-IntunerTable -Rows $rows -Property @('Number', 'Name', 'State')
 			$screen = Get-IntunerTerminalGuiScreen -Prompt 'Select a device number: '
 			if ($screen.Grids.Count -ne 1 -or $screen.Grids[0].Data.Rows.Count -ne 200 -or
-				-not $screen.Grids[0].ActivateNumber -or $screen.Text -notmatch 'Coverage warning' -or $screen.Notice -ne '1 warning/error line(s) - review Default View' -or
+				-not $screen.Grids[0].ActivateNumber -or -not $screen.SeparateLiveFilter -or $screen.Text -notmatch 'Coverage warning' -or $screen.Notice -ne '1 warning/error line(s) - review Results' -or
 				'DEVICE DETAILS' -notin $screen.Headings) {
 				throw 'Native projection must keep full structured tables, warnings, and selection semantics.'
 			}
@@ -402,7 +414,7 @@ if ($TerminalGuiSmokeTest) {
 			$reportActions = Get-IntunerTerminalGuiScreen -Prompt 'Report actions' -SingleKey
 			if (@($reportActions.Shortcuts | Where-Object { $_.Key -eq '1' -and $_.Action -eq 'L' }).Count -ne 1 -or
 				@($reportActions.Shortcuts | Where-Object { $_.Key -eq 'R' -and $_.Action -eq 'R' }).Count -ne 1 -or
-				$reportActions.Prompt -notmatch '1 to list unlinked') {
+				$reportActions.Prompt) {
 				throw 'Prompt actions must be projected with the existing numeric and shared shortcuts.'
 			}
 			Show-IntunerHeader -View 'Reports -> Device Reports -> Example'
@@ -430,7 +442,7 @@ if ($TerminalGuiSmokeTest) {
 			)
 			$healthScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER to return to Main Menu: ' -SingleKey
 			if ($healthScreen.Grids.Count -ne 1 -or $healthScreen.Grids[0].Data.Rows.Count -ne 4 -or
-				$healthScreen.Grids[0].Title -ne 'Recent issues' -or
+				$healthScreen.Grids[0].Title -ne 'Recent issues (4)' -or -not $healthScreen.LiveFilter -or
 				$healthScreen.Grids[0].Data.Rows[0].Title -ne $longCaseTitle -or
 				$healthScreen.Grids[0].LinkColumn -ne 'ID' -or $healthScreen.Grids[0].LinkUrls.Count -ne 4 -or
 				$healthScreen.Notice -ne 'Intune status: serviceOperational') {
@@ -461,7 +473,7 @@ if ($TerminalGuiSmokeTest) {
 			}
 			$aboutScreen.Grids[0].LinkUrls = @('https://example.com/first')
 			Show-IntunerHeader -View 'User Lookup -> Native tabs'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Property = 'Name'; Value = 'Person' }) -Property @('Property', 'Value') -TabTitle 'Default View'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Property = 'Name'; Value = 'Person' }) -Property @('Property', 'Value') -TabTitle 'Profile'
 			Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'HOST-01' }) -Property @('Name') -TabTitle 'Devices'
 			Write-IntunerTable -Rows @([pscustomobject]@{ License = 'Microsoft 365' }) -Property @('License') -TabTitle 'Licenses'
 			$script:irUiSelectedTab = 'Licenses'
@@ -471,7 +483,7 @@ if ($TerminalGuiSmokeTest) {
 			$script:irUiActions.Add([pscustomobject]@{ Key = 'L'; Text = 'Licenses' })
 			$script:irUiSelectedTab = 'Licenses'
 			$userActionsScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER for another user: ' -SingleKey
-			if (($userActionsScreen.Grids.Title -join ',') -ne 'Default View,Devices,Licenses' -or
+			if (($userActionsScreen.Grids.Title -join ',') -ne 'Profile,Devices (1),Licenses (1)' -or -not $userActionsScreen.LiveFilter -or
 				$userActionsScreen.SelectedTab -ne 'Licenses' -or $script:irUiSelectedTab -or
 				$userActionsScreen.Notice -notmatch 'review Diagnostics') {
 				throw 'User actions must keep one stable tab per action and focus the latest action tab.'
@@ -552,6 +564,6 @@ if ($TerminalGuiSmokeTest) {
 		}
 		Write-Output 'Terminal.Gui native smoke checks passed: controls, editing, row selection, record details and browsing, themes, shortcuts, resize, activity, errors and teardown.'
 	}
-	catch { $failures.Add(('Terminal.Gui native smoke regression: {0}' -f $_.Exception.GetBaseException().Message)) }
+	catch { $failures.Add(('Terminal.Gui native smoke regression: {0}' -f $_.Exception.GetBaseException().ToString())) }
 	finally { if ($null -ne $irNativeModule) { Remove-Module -ModuleInfo $irNativeModule -Force } }
 }

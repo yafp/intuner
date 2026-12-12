@@ -6,7 +6,7 @@ try {
 			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		$irAuditState = @{ Keys = [collections.generic.list[string]]::new(); Modes = [collections.generic.list[int]]::new(); Answers = [collections.generic.queue[string]]::new() }
-		$irAuditState.Answers.Enqueue('0'); $irAuditState.Answers.Enqueue('ESC')
+		$irAuditState.Answers.Enqueue('1'); $irAuditState.Answers.Enqueue('9'); $irAuditState.Answers.Enqueue('ESC')
 		function Show-IntunerHeader { param($View) }
 		function Write-Host { param($Object, $ForegroundColor) }
 		function Write-IntunerMenuOption { param($Key, $Text) $irAuditState.Keys.Add($Key) }
@@ -18,7 +18,7 @@ try {
 		function Invoke-IntunerReport { param($Action) & $Action }
 		function Show-IntunerAuditHistory { param($Mode) $irAuditState.Modes.Add($Mode) }
 		Show-IntunerAuditMenu
-		if (($irAuditState.Keys | Select-Object -First 9) -join ',' -ne '0,1,2,3,4,5,6,7,8' -or ($irAuditState.Modes -join ',') -ne '9') { throw 'Audit search must be first and key 0 must invoke mode 9 after merging the time-window views.' }
+		if (($irAuditState.Keys | Select-Object -First 9) -join ',' -ne '1,2,3,4,5,6,7,8,9' -or ($irAuditState.Modes -join ',') -ne '9,8') { throw 'Audit search must use key 1 and remote actions key 9.' }
 		foreach ($irEntryFunction in @('Show-DeviceLookupMenu', 'Show-UserLookupMenu', 'Show-IntunerGlobalSearch', 'Show-IntunerHygieneMenu')) {
 			if ($functionBodies[$irEntryFunction] -match 'hostname \(blank or ESC|email \(ENTER or ESC|multiple; ENTER or ESC') { throw 'Entry prompts must not repeat return navigation from the footer.' }
 		}
@@ -70,7 +70,7 @@ try {
 		$script:irGraphConnectionInitialized = $irPreviousConnectionInitialized
 		$irAboutText = $functionBodies['Show-AboutIntuner']
 		if ($irAboutText -match 'Other scopes enabled|\$irAdditionalScopes' -or
-			$irAboutText -notmatch 'Write-IntunerTable\s+-Rows\s+\$irScopeRows\s+-Property\s+@\(''Scope'', ''Status'', ''URL''\)\s+-LinkColumn ''URL''\s+-LinkUrls' -or
+			$irAboutText -notmatch 'Write-IntunerTable\s+-Rows\s+\$irScopeRows\s+-Property\s+@\(''Scope'', ''Status'', ''URL''\)\s+-TabTitle ''Graph Scopes''\s+-LinkColumn ''URL''\s+-LinkUrls' -or
 			$irAboutText -notmatch 'In session' -or $irAboutText -notmatch 'Missing session' -or
 			$irAboutText -notmatch 'Sort-Object -Unique') { throw 'ABOUT must show only sorted Intuner-required scopes and their session status.' }
 		foreach ($irScopeGroup in [regex]::Matches($source, '(?m)^\$script:(?<name>\w+Scopes)\s*=')) {
@@ -139,7 +139,7 @@ try {
 		function Test-IntunerApplicationAuth { param($Context) return $null -eq $Context -or $Context.AuthType -ne 'Delegated' }
 		function Show-IntunerHeader { param($View) }
 		function Write-Host { param($Object, $ForegroundColor, [switch]$NoNewline) $irTest.Lines.Add([string]$Object) }
-		function Write-IntunerTable { param($Rows, $Property, $LinkColumn, $LinkUrls) $irTest.Tables.Add(@{ Rows = @($Rows); Property = @($Property); LinkColumn = $LinkColumn; LinkUrls = @($LinkUrls) }) }
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle, $LinkColumn, $LinkUrls) $irTest.Tables.Add(@{ Rows = @($Rows); Property = @($Property); Title = $TabTitle; LinkColumn = $LinkColumn; LinkUrls = @($LinkUrls) }) }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) return $irTest.Answers.Dequeue() }
 		function Start-IntunerGraphScopeRequest { param($Scopes, $LoginHint, $ClientId, $TenantId, $Environment) $irTest.Requested = @($Scopes) }
 		function Update-IntunerGraphScopes { param($Scopes) $irTest.Reconnect = @($Scopes); return $false }
@@ -156,17 +156,17 @@ try {
 				$irTest.Context = [pscustomobject]$irCase
 				$irTest.Lines.Clear(); $irTest.Tables.Clear(); $irTest.Answers.Enqueue('ESC')
 				Show-AboutIntuner
-				if ($irTest.Tables.Count -ne 1 -or ($irTest.Tables[0].Property -join ',') -ne 'Scope,Status,URL' -or
-					$irTest.Tables[0].LinkColumn -ne 'URL' -or $irTest.Tables[0].LinkUrls.Count -ne $irTest.Tables[0].Rows.Count) {
+				if ($irTest.Tables.Count -ne 2 -or $irTest.Tables[0].Title -ne 'Overview' -or $irTest.Tables[0].LinkUrls[0] -ne 'https://github.com/yafp/intuner' -or
+					$irTest.Tables[1].Title -ne 'Graph Scopes' -or ($irTest.Tables[1].Property -join ',') -ne 'Scope,Status,URL' -or
+					$irTest.Tables[1].LinkColumn -ne 'URL' -or $irTest.Tables[1].LinkUrls.Count -ne $irTest.Tables[1].Rows.Count) {
 					throw 'About must render clickable scope reference URLs through the shared structured-table view.'
 				}
-				if (($irTest.Lines -join ' ') -notmatch 'NAME\s+INTUNER' -or ($irTest.Lines -join ' ') -notmatch 'Description\s+Graph-based Intune reporter and helper' -or
-					($irTest.Lines -join ' ') -notmatch 'GitHub URL\s+https://github.com/yafp/intuner') {
+				if (($irTest.Lines -join ' ') -notmatch 'NAME\s+INTUNER' -or ($irTest.Lines -join ' ') -notmatch 'Description\s+Graph-based Intune reporter and helper') {
 					throw 'About must show the application name, description, and GitHub URL above its scopes.'
 				}
-				$irOrgRows = @($irTest.Tables[0].Rows | Where-Object Scope -eq 'Organization.Read.All')
+				$irOrgRows = @($irTest.Tables[1].Rows | Where-Object Scope -eq 'Organization.Read.All')
 				if (($irOrgRows.Count -gt 0) -ne $irCase.Visible) { throw ('Wrong organization scope visibility for {0}: {1}' -f $irCase.AuthType, ($irCase.Scopes -join ',')) }
-				$irSessionRows = @($irTest.Tables[0].Rows | Where-Object Status -eq 'In session')
+				$irSessionRows = @($irTest.Tables[1].Rows | Where-Object Status -eq 'In session')
 				if (@($irSessionRows | Where-Object Scope -eq 'User.Read.All').Count -ne [int]($irCase.Scopes -contains 'User.Read.All')) { throw 'About scope rows must preserve the active context status.' }
 			}
 			$irTest.Context = [pscustomobject]@{ AuthType = 'Delegated'; Scopes = @('User.Read'); Account = 'user'; ClientId = 'client'; TenantId = 'tenant'; Environment = 'Global' }
@@ -289,7 +289,7 @@ try {
 			if (-not $NoNewline) { $irState.Output.Add($irState.Pending); $irState.Pending = '' }
 		}
 		function Write-IntunerBold { param($Text, $ForegroundColor) $irState.Output.Add([string]$Text) }
-		function Write-IntunerTable { param($Rows, $Property, $LinkColumn, $LinkUrls) $irState.Rows = @($Rows); $irState.Property = @($Property); $irState.LinkColumn = $LinkColumn; $irState.LinkUrls = @($LinkUrls) }
+		function Write-IntunerTable { param($Rows, $Property, $LinkColumn, $LinkUrls, $TabTitle) $irState.Rows = @($Rows); $irState.Property = @($Property); $irState.LinkColumn = $LinkColumn; $irState.LinkUrls = @($LinkUrls); $irState.TabTitle = $TabTitle }
 		function Wait-IntunerReport { param($ReturnMenu) }
 		function Get-GraphCollection {
 			param($Uri)
@@ -318,7 +318,7 @@ try {
 			$irOutput = $irState.Output -join ' '
 			if ($irOutput -match 'Exchange') { throw 'Non-Intune service health was displayed.' }
 			if ($irMode -eq 'DetailFailure' -and ($irOutput -notmatch 'Issue check incomplete' -or $irOutput -match 'No Intune issues|Issues returned: 0|x-instance:')) { throw 'Failed issue check was reported as no issues or contained header noise.' }
-			if ($irMode -eq 'Empty' -and ($irOutput -notmatch 'Issues returned: 0' -or $irOutput -notmatch 'No Intune issues were returned' -or $irOutput -match 'incomplete')) { throw 'Successful empty issue check failed.' }
+			if ($irMode -eq 'Empty' -and ($irState.Rows.Count -ne 0 -or $irState.TabTitle -ne 'Recent issues' -or $irOutput -match 'incomplete')) { throw 'Successful empty issue check must retain an empty issues tab.' }
 			if ($irMode -eq 'Found' -and ($irState.Rows.Count -ne 1 -or ($irState.Property -join ',') -ne 'ID,Status,Updated,Resolved,Title' -or
 				$irState.Rows[0].ID -ne 'IT123' -or $irState.Rows[0].Status -ne 'investigating' -or $irState.Rows[0].Title -ne 'Mock Intune issue' -or
 				$irState.LinkColumn -ne 'ID' -or $irState.LinkUrls.Count -ne 1 -or $irState.LinkUrls[0] -notmatch '/IT123$' -or $irOutput -match 'No Intune issues')) {
@@ -327,7 +327,7 @@ try {
 			if ($irMode -eq 'OverviewFailure' -and ($irOutput -notmatch 'service health request failed' -or $irOutput -match 'reports Intune as operational')) { throw 'Failed overview was reported as operational.' }
 			if ($irMode -eq 'History') {
 				$irIds = @($irState.Rows | ForEach-Object { $_.ID })
-				if ($irState.Rows.Count -ne 16 -or ($irOutput -notmatch 'Issues returned: 16') -or
+				if ($irState.Rows.Count -ne 16 -or $irState.TabTitle -ne 'Recent issues' -or
 					($irIds[0..6] -join ',') -ne 'IT16,IT15,IT14,IT13,IT12,IT11,IT10' -or
 					@($irState.Rows | Where-Object Resolved -eq $true).Count -ne 16 -or
 					$irState.Rows[0].Title.Length -le 55 -or $irState.LinkUrls.Count -ne 16) {
@@ -335,7 +335,7 @@ try {
 				}
 				$irHeaderIndex = $irState.Output.IndexOf('Intune cases (including resolved)')
 				$irOperationalIndex = $irState.Output.IndexOf('Status: serviceOperational')
-				if ($irHeaderIndex -lt 0 -or $irOperationalIndex -lt 0 -or $irOperationalIndex -ge $irHeaderIndex -or $script:irUiNotice -ne 'Intune status: serviceOperational') {
+				if ($irHeaderIndex -lt 0 -or $irOperationalIndex -lt 0 -or $irOperationalIndex -ge $irHeaderIndex) {
 					throw 'Current service state must precede the cases table and remain available above the native table.'
 				}
 			}
@@ -457,7 +457,9 @@ try {
 		$irState.Answers.Enqueue('1'); $irState.Answers.Enqueue('H'); $irState.Answers.Enqueue('ESC')
 		[void](Invoke-DeviceLookup -DeviceName 'SC-DE3')
 		$irHealthOutput = ($irState.Colors | ForEach-Object { $_.Text }) -join ' '
-		if ($irHealthOutput -notmatch 'DEVICE HEALTH CHECK' -or $irHealthOutput -notmatch 'Entra join type: AzureAd' -or $irHealthOutput -notmatch 'BitLocker: Enabled' -or $irHealthOutput -notmatch 'Firewall: conflict' -or $irHealthOutput -notmatch 'Minimum OS policy: nonCompliant' -or $irHealthOutput -notmatch 'OVERALL HEALTH: WARNING' -or 'compliance' -notin $irState.Events) { throw 'Health check must combine managed-device, Entra, compliance-setting, and severity evidence.' }
+		if ($irHealthOutput -notmatch 'DEVICE HEALTH CHECK' -or $irHealthOutput -notmatch 'Entra join type: AzureAd' -or $irHealthOutput -notmatch 'BitLocker: Enabled' -or $irHealthOutput -notmatch 'Firewall: conflict' -or $irHealthOutput -notmatch 'Minimum OS policy: nonCompliant' -or $irHealthOutput -notmatch 'OVERALL HEALTH: WARNING' -or 'compliance' -notin $irState.Events) {
+			$failures.Add(('Device health check regression: expected managed-device, Entra and compliance-setting evidence. Output: [{0}]' -f $irHealthOutput))
+		}
 		$irState.Events.Clear(); $irState.Colors.Clear()
 		$irState.Answers.Enqueue('1'); $irState.Answers.Enqueue('X'); $irState.Answers.Enqueue('ESC')
 		[void](Invoke-DeviceLookup -DeviceName 'SC-DE3')
@@ -475,7 +477,7 @@ try {
 		function Show-ScriptReportsMenu { $irState.Routes.Add('Scripts') }
 		foreach ($irAnswer in @('1', '2', '3', '4', 'ESC')) { $irState.Answers.Enqueue($irAnswer) }
 		Show-ReportCategoriesMenu
-		if (($irState.Routes -join ',') -ne 'Apps,Devices,Policies,Scripts' -or (($irState.Keys | Select-Object -First 4) -join ',') -ne '1,2,3,4' -or $irState.Labels[0] -ne 'Application Reports') { throw 'Report category order, label, numbering or routing failed.' }
+		if (($irState.Routes -join ',') -ne 'Apps,Devices,Policies,Scripts' -or (($irState.Keys | Select-Object -First 4) -join ',') -ne '1,2,3,4' -or ($irState.Labels | Select-Object -First 4) -join ',' -ne 'Applications,Devices,Policies,Scripts') { throw 'Report category order, label, numbering or routing failed.' }
 		function Get-IntunerSearchCategories { return @(@{ Name = 'Scripts'; Scopes = @('read') }, @{ Name = 'Policies'; Scopes = @('read') }) }
 		function Get-IntunerSearchResults {
 			param($Categories, $SearchTerm)

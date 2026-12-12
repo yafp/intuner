@@ -17,7 +17,7 @@ function Get-IntunerAuditViews {
 	.LINK
 	    https://learn.microsoft.com/graph/api/intune-auditing-auditevent-list
 	#>
-	'Recent Intune activity', 'Changes during last x days', 'Failed administrative operations', 'Changes by administrator', 'Changes to policies', 'Changes to applications', 'Deleted objects', 'Remote device actions (Demo using filter)', 'Search audit log'
+	'Recent Intune activity', 'Changes by date', 'Failed administrative operations', 'Changes by administrator', 'Changes to policies', 'Changes to applications', 'Deleted objects', 'Remote device actions', 'Search audit log'
 }
 
 function Select-IntunerAuditRows {
@@ -29,7 +29,7 @@ function Select-IntunerAuditRows {
 	.PARAMETER events
 	    Retrieved Intune audit events.
 	.PARAMETER mode
-	    Audit view number 1 through 9; the menu maps 0 to search (view 9).
+	    Audit view number 1 through 9; the menu maps 1 to search (view 9).
 	.PARAMETER term
 	    Administrator identity substring or audit-search substring.
 	.PARAMETER since
@@ -157,7 +157,7 @@ function Show-IntunerAuditMenu {
 	.SYNOPSIS
 	    Offers the Audit & Change History menu.
 	.DESCRIPTION
-	    Displays nine audit queries in the requested order. Search remains available on key 0; ENTER/ESC returns to Main Menu.
+	    Displays nine audit queries in the requested order. Search is available on key 1; ENTER/ESC returns to Main Menu.
 	.EXAMPLE
 	    Show-IntunerAuditMenu
 	.EXAMPLE
@@ -170,18 +170,18 @@ function Show-IntunerAuditMenu {
 	while ($true) {
 		Show-IntunerHeader -View 'Audit & Change History'
 		$views = @(Get-IntunerAuditViews)
-		Write-IntunerMenuOption -Key '0' -Text $views[8]
+		Write-IntunerMenuOption -Key '1' -Text $views[8]
 		for ($index = 0; $index -lt 8; $index++) {
-			$key = [string]($index + 1)
+			$key = [string]($index + 2)
 			Write-IntunerMenuOption -Key $key -Text $views[$index]
 		}
 		Write-Host
 		$choice = Read-IntunerInput -Prompt 'Select an audit query: ' -SingleKey
 		if ($choice -in @('', 'ESC')) { return }
 		$mode = 0
-		if ($choice -eq '0') { $mode = 9 }
-		elseif ([int]::TryParse($choice, [ref]$mode) -and $mode -ge 1 -and $mode -le 8) { }
-		else { Write-Host 'Enter a query number from 1 to 8, or 0 for search.' -ForegroundColor Yellow }
+		if ($choice -eq '1') { $mode = 9 }
+		elseif ([int]::TryParse($choice, [ref]$mode) -and $mode -ge 2 -and $mode -le 9) { $mode-- }
+		else { $mode = 0; Write-Host 'Enter a query number from 1 to 9.' -ForegroundColor Yellow }
 		if ($mode -ge 1 -and $mode -le 9) { Invoke-IntunerReport -Action { Show-IntunerAuditHistory -Mode $mode } }
 	}
 }

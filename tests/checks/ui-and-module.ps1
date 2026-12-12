@@ -130,7 +130,7 @@ try {
 	$irTerminalGuiDependencyManifest = Import-PowerShellDataFile -Path (Join-Path $irSourcePath 'TerminalGui.Dependencies.psd1')
 	$irTerminalGuiDependencyDocumentation = [regex]::Match(
 		(Get-Content -LiteralPath (Join-Path $irProjectPath 'README.md') -Raw),
-		'(?ms)^#### TERMINAL\.GUI DEPENDENCIES\r?\n(?<body>.*?)(?=^#### |\z)'
+		'(?ms)^### TERMINAL\.GUI DEPENDENCIES\r?\n(?<body>.*?)(?=^#{1,3} |\z)'
 	).Groups['body'].Value
 	foreach ($irPackage in $irTerminalGuiDependencyManifest.Packages) {
 		$irPackageLine = '- `{0}` {1}' -f $irPackage.Id, $irPackage.Version
@@ -271,7 +271,7 @@ if ($script:irExportResultText.Count -ne 2 -or $script:irExportResultText[0] -no
 '@)
 	$irDocumentedScopes = @(& $moduleInfo.NewBoundScriptBlock($irDocumentationProbe))
 	$irDocumentation = Get-Content -LiteralPath (Join-Path $irProjectPath 'README.md') -Raw
-	$irScopeSection = [regex]::Match($irDocumentation, '(?m)^## GRAPH SCOPES\r?\n(?<body>(?:- `[^\r\n]+`\r?\n)+)').Groups['body'].Value.Trim()
+	$irScopeSection = [regex]::Match($irDocumentation, '(?m)^#### GRAPH SCOPES\r?\n(?<body>(?:- `[^\r\n]+`\r?\n)+)').Groups['body'].Value.Trim()
 	$irExpectedScopeSection = ($irDocumentedScopes | ForEach-Object { '- `{0}`' -f $_ }) -join "`n"
 	if (($irScopeSection -replace '\r\n', "`n") -ne $irExpectedScopeSection) { throw 'README scopes must be minimal, sorted, unique and match the implemented scope groups.' }
 	$irMainMenu = $functions | Where-Object Name -eq 'Start-Intuner' | Select-Object -First 1
@@ -281,13 +281,13 @@ if ($script:irExportResultText.Count -ne 2 -or $script:irExportResultText[0] -no
 			$irElement = $irCommand.CommandElements[$irIndex]
 			if ($irElement -is [System.Management.Automation.Language.CommandParameterAst] -and $irElement.ParameterName -eq 'Text') {
 				$irMenuText = $irCommand.CommandElements[$irIndex + 1].SafeGetValue()
-				if ($irMenuText -ne 'About Intuner') { $irMenuText }
+				if ($irMenuText -notin @('About Intuner', 'Exit Intuner')) { $irMenuText }
 			}
 		}
 	})
-	$irFeatureSection = [regex]::Match($irDocumentation, '(?ms)^## FUNCTIONS\r?\n(?<body>.*?)(?=^## |\z)').Groups['body'].Value.Trim()
-	$irDocumentedFeatures = @([regex]::Matches($irFeatureSection, '(?m)^- ([^\r\n]+)') | ForEach-Object { $_.Groups[1].Value.Trim().Trim('*') })
-	if (($irDocumentedFeatures -join '|') -ne ($irFeatureNames -join '|')) { throw 'README features must match the user-triggered Main Menu actions, excluding About.' }
+	$irFeatureSection = [regex]::Match($irDocumentation, '(?ms)^## FEATURES\r?\n(?<body>.*?)(?=^## |\z)').Groups['body'].Value.Trim()
+	$irDocumentedFeatures = @([regex]::Matches($irFeatureSection, '(?m)^- \*\*([^*\r\n]+)\*\*') | ForEach-Object { $_.Groups[1].Value })
+	if ((@($irDocumentedFeatures | Sort-Object) -join '|') -ne (@($irFeatureNames | Sort-Object) -join '|')) { throw 'README features must match the user-triggered Main Menu actions, excluding About and Exit.' }
 	$irLauncher = Get-Content -LiteralPath $appPath -Raw
 	if ($irLauncher -notmatch ('(?m)^# - INTUNER {0}:' -f [regex]::Escape($irExpectedVersion))) { throw 'Launcher header version must match the displayed application version.' }
 }

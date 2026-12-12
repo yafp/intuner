@@ -90,7 +90,7 @@ Examples:
 - Content must never overwrite borders, breadcrumbs, Sidebar, navigation information, or other global UI areas.
 - Present structured tables in native tabs and retain all loaded rows and configured columns.
 - Pad tab names with one space on each side. Use the standard tab style for inactive tabs and the theme's active/focus style for the active tab.
-- Use the Default View tab for primary details and diagnostics; when it contains a structured profile, show warnings and errors in a separate Diagnostics tab. Do not create an empty Diagnostics tab. Show a notice when warnings or errors are present.
+- Give tabs meaningful names such as Results or Profile; when a view contains a structured profile, show warnings and errors in a separate Diagnostics tab. Do not create an empty Diagnostics tab. Show a notice when warnings or errors are present.
 - Give editable input fields a high-contrast background and a clearly visible focus border using the theme's input style. Do not show an empty input border for single-key or busy views.
 - Use native scrolling and table selection rather than the old record pagination.
 
@@ -130,7 +130,7 @@ Example:
 - Keep surrounding descriptions non-bold.
 - The Sidebar must not contain information required to understand the primary Content area.
 - Essential information belongs in the Content area.
-- Sidebar shortcuts remain operational regardless of focus.
+- Sidebar shortcuts remain operational regardless of focus. In editable search fields, use a modified shortcut such as `Ctrl+R` for Reload so ordinary typing is not intercepted.
 - Left-clicking an action's key or label invokes the same action as its shortcut.
 
 ### RESPONSIVE LAYOUT
@@ -177,7 +177,7 @@ When terminal dimensions change:
 - Highlight the entire selected row using the theme's high-contrast selection style in report categories and report-selection menus, Audit & Change History, and Hygiene Scanner. Keep section headings non-actionable.
 - Use arrows and `PAGE UP` / `PAGE DOWN` to navigate native tables and text.
 - In native data tables, `SPACE` opens or closes a centered overlay showing every configured field for the selected record. Subtly dim the background in the active theme while the overlay is open, and restore it on close. Allow text selection and right-click copying in the overlay, and report clipboard failures there. While open, `PAGE UP` and `PAGE DOWN` move to the previous or next record without closing the overlay; `SPACE` or `ESC` closes it. Show the `SPACE` hint in the footer tips for these tables. Action-menu tables do not open record details.
-- Preserve the selected table row and tab when returning from another view where possible.
+- Preserve the filter, selected table row, and tab when returning from details or another view where possible.
 - Open links by left-clicking their text or selecting their cell and pressing `ENTER`; other clicks must not open a link, and right-click must not activate or close a view.
 - In About Intuner's Overview table, keep selection in the URL column while retaining the other columns for display.
 - Keep the User Lookup profile in Default View and each action in its own stable tab, replacing only that action's previous results.
@@ -195,14 +195,15 @@ When terminal dimensions change:
 
 
 ### TABs
-- TABs should always have a clear name followed by the number of shown data-records in brackets. (Example: "iOS (10)")
+- Tabs showing records fetched from Intune have a clear name followed by the number of shown records in parentheses (for example, "iOS (10)"). Function menus and application settings do not need counts.
 - A view should have in general only 1 TAB out of the box (exceptions are reports for multiple platform - then each platform gets on TAB)
 - Actions being selected on the right sidebar - can open additional TABs - which should appear to the right of the original TAB.
 
 ### TABLES
 - Tables should use Terminal.GUI where possible.
 - Native data tables provide selected-record details through the shared overlay; include all configured column values, and retain optional row-specific documentation links. Keep the interaction consistent across feature views rather than implementing feature-specific popups.
-- In the footer of the GUI - above the data operation time measurements area - we should display a full line search field - which allows live-filtering the loaded data locally while typing. The search field should be eye-catching with a high-contrast background and clearly visible focus border, following the theme's input style.
+- In views showing Intune records, display a full-width footer field for live-filtering loaded rows locally, above optional operation timings. The field uses the theme's high-contrast input style and focus border. Function menus and application settings do not need a filter.
+- Label it `Filter loaded rows`, show filtered and total record counts, and make clearing the filter (`Ctrl+U`) visible. Distinguish no matching rows from an empty or unavailable data source.
 
 
 ### SEARCH INTERFACES
@@ -338,7 +339,7 @@ Use visual styles consistently to communicate meaning. Apply the semantic role t
 - Every interactive view must clearly expose its available actions.
 - Prefer the Sidebar for contextual actions when the Sidebar is visible.
 - Use the navigation footer for native focus and scrolling guidance.
-- Highlight each available key in bold using the theme's action/key emphasis style.
+- Highlight each available key in footer prompts and navigation guidance in bold using the theme's action/key emphasis style, including all keys in a sentence.
 - Keep surrounding instruction text non-bold.
 - Keep key assignments consistent throughout the application.
 

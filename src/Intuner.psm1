@@ -68,12 +68,42 @@ function Get-IntunerThemePreference {
 	return 'Dracula'
 }
 
+function Get-IntunerTimingPreference {
+	<#
+	.SYNOPSIS
+	    Loads the saved operation-timing preference.
+	.DESCRIPTION
+	    Returns false for older settings without the preference and reports malformed settings.
+	.EXAMPLE
+	    Get-IntunerTimingPreference
+	.EXAMPLE
+	    $showTimings = Get-IntunerTimingPreference
+
+	    Loads the current user's saved timing preference.
+	.NOTES
+	    Internal helper for application settings.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/convertfrom-json
+	#>
+	if (-not $script:irThemePreferencePath -or -not [System.IO.File]::Exists($script:irThemePreferencePath)) { return $false }
+	try {
+		$settings = Get-Content -LiteralPath $script:irThemePreferencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+		if ($null -eq $settings.ShowTimings) { return $false }
+		if ($settings.ShowTimings -isnot [bool]) { throw 'ShowTimings must be a Boolean.' }
+		return $settings.ShowTimings
+	}
+	catch {
+		$script:irThemePreferenceWarning = 'Saved preferences could not be loaded: {0}' -f $_.Exception.Message
+		return $false
+	}
+}
+
 function Save-IntunerThemePreference {
 	<#
 	.SYNOPSIS
 	    Saves the selected theme preference.
 	.DESCRIPTION
-	    Atomically writes a validated theme name to the current user's INTUNER settings file.
+	    Atomically writes the validated theme and timing preference to the current user's INTUNER settings file.
 	.PARAMETER Theme
 	    Theme name to persist.
 	.EXAMPLE
@@ -97,7 +127,7 @@ function Save-IntunerThemePreference {
 	$tempPath = '{0}.{1}.tmp' -f $script:irThemePreferencePath, [guid]::NewGuid().ToString('N')
 	$backupPath = $tempPath + '.bak'
 	try {
-		$json = ConvertTo-Json -InputObject @{ Theme = $Theme } -Compress
+		$json = ConvertTo-Json -InputObject @{ Theme = $Theme; ShowTimings = [bool]$script:irShowTimings } -Compress
 		[System.IO.File]::WriteAllText($tempPath, $json, [System.Text.UTF8Encoding]::new($false))
 		if ([System.IO.File]::Exists($script:irThemePreferencePath)) {
 			[System.IO.File]::Replace($tempPath, $script:irThemePreferencePath, $backupPath)
@@ -119,11 +149,12 @@ $script:intunerDescription = [string]$irConfiguration.PrivateData.Intuner.Descri
 $script:intunerVersion = Format-IntunerVersion -ModuleVersion $irConfiguration.ModuleVersion
 $script:irAppUpdateMappingPath = Join-Path $PSScriptRoot 'AppUpdateMappings.psd1'
 $script:irTerminalGuiSourcePath = $PSScriptRoot
-$script:irThemeOptions = @('Transylvania', 'Old-School', 'Dracula', 'Monokai', 'Redmondish')
+$script:irThemeOptions = @('Dracula', 'Monokai', 'Old-School', 'Redmondish', 'Transylvania')
 $irAppDataPath = [Environment]::GetFolderPath('ApplicationData')
 $script:irThemePreferencePath = if ([string]::IsNullOrWhiteSpace($irAppDataPath)) { '' } else { Join-Path $irAppDataPath 'INTUNER\settings.json' }
 $script:irThemePreferenceWarning = ''
 $script:irTheme = Get-IntunerThemePreference
+$script:irShowTimings = Get-IntunerTimingPreference
 Import-Module -Name (Join-Path $PSScriptRoot 'Modules\Intuner.AppUpdateData.psm1') -Scope Local -ErrorAction Stop
 
 $script:irFeatureGroups = @{
@@ -251,8 +282,8 @@ function Start-Intuner {
 		Write-IntunerMenuOption -Key 'S' -Text 'Settings'
 		Write-IntunerMenuOption -Key 'H' -Text 'Intune Service Health' -Alert $irHealthAlert
 		if ($irHealthError) { Write-Host $irHealthError -ForegroundColor Yellow }
-		Write-IntunerMenuOption -Key 'P' -Text 'Whats new in Microsoft Intune Prod'
-		Write-IntunerMenuOption -Key 'D' -Text 'Whats new in Microsoft Intune Development'
+		Write-IntunerMenuOption -Key 'P' -Text "What's new: Production"
+		Write-IntunerMenuOption -Key 'D' -Text "What's new: Development"
 		Write-IntunerMenuSpacer
 		Write-IntunerMenuOption -Key 'E' -Text 'Exit Intuner'
 		$idleTimeoutSeconds = if ($irStartupGraphPromptPending) {
@@ -369,9 +400,9 @@ function Start-Intuner {
 function Show-IntunerSettings {
 	<#
 	.SYNOPSIS
-	    Selects the active terminal theme for this session.
+	    Selects the active terminal theme and timing preference.
 	.DESCRIPTION
-	    Displays the available themes and applies the selected row immediately.
+	    Displays the available themes and preferences and applies selections immediately, saving them for the next launch.
 	.EXAMPLE
 	    Show-IntunerSettings
 	.EXAMPLE
@@ -389,17 +420,20 @@ function Show-IntunerSettings {
 			[pscustomobject]@{ Number = $index + 1; Theme = $themes[$index]; Active = if ($themes[$index] -eq $script:irTheme) { 'Yes' } else { '' } }
 		})
 		Write-IntunerTable -Rows $rows -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
-		$choice = Read-IntunerInput -Prompt 'Select a theme with ENTER: ' -SingleKey
+		$preferenceRows = @([pscustomobject]@{ Number = $themes.Count + 1; Preference = 'Show operation timings'; Value = if ($script:irShowTimings) { 'On' } else { 'Off' } })
+		Write-IntunerTable -Rows $preferenceRows -Property @('Number', 'Preference', 'Value') -TabTitle 'Preferences'
+		$choice = Read-IntunerInput -Prompt 'Select a theme or preference with ENTER: ' -SingleKey
 		if ($choice -in @('', 'ESC')) { return }
 		$selected = 0
-		if ([int]::TryParse($choice, [ref]$selected) -and $selected -ge 1 -and $selected -le $themes.Count) {
-			$script:irTheme = $themes[$selected - 1]
+		if ([int]::TryParse($choice, [ref]$selected) -and $selected -ge 1 -and $selected -le ($themes.Count + 1)) {
+			if ($selected -le $themes.Count) { $script:irTheme = $themes[$selected - 1] }
+			else { $script:irShowTimings = -not $script:irShowTimings }
 			try {
 				Save-IntunerThemePreference -Theme $script:irTheme
 				$script:irThemePreferenceWarning = ''
 			}
 			catch {
-				$script:irThemePreferenceWarning = 'Theme applies for this session, but could not be saved: {0}' -f $_.Exception.Message
+				$script:irThemePreferenceWarning = 'Settings apply for this session, but could not be saved: {0}' -f $_.Exception.Message
 			}
 		}
 	}

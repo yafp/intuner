@@ -55,6 +55,8 @@ For details on UI STANDARDS please check `instructions\UI_STANDARDS.md`
 
 ## THEMES
 Use semantic visual roles in UI guidance and implementation. See [THEMES.md](instructions/THEMES.md) for supported themes and their color mappings.
+- List themes alphabetically by theme name in Settings.
+- Intune data tables provide an always-visible local filtering field; function menus and application settings do not require one.
 
 ## SIDEBAR SHORTCUTS
 - Every view except Main Menu shows `[ESC] Return`, then a blank line, shared Graph-view actions, another blank line, and view-specific actions.

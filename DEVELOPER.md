@@ -42,7 +42,8 @@ Run the core offline checks from the project directory:
 
 The optional extended suite uses `.\tests\intunerDevChecks.ps1 -FullTestSuite`. 
 Follow the contributor confirmation rules before running it.
- Offline checks do not verify live tenant access, Microsoft Graph service availability, or end-to-end interactive behavior.
+Both modes parse the source modules, launcher, source manifests, and test scripts; failures return a nonzero exit code.
+Offline checks do not verify live tenant access, Microsoft Graph service availability, or end-to-end interactive behavior.
 
 The **Offline PowerShell checks** GitHub Actions workflow is manually dispatched. Choose `core` or `full`; it runs the Windows runner's preinstalled Windows PowerShell 5.1 and PowerShell 7.6 and prints their exact versions. It fails explicitly if the runner does not provide those versions rather than testing a different version silently. These checks use mocks and do not install or exercise Microsoft Graph Authentication.
 

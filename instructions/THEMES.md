@@ -13,6 +13,7 @@ This file defines the supported theme names and how visual roles map to the term
 | Redmondish | ANSI White | ANSI Black |
 
 Dracula is the default for new installations or when no valid saved theme is available. An explicit saved theme is retained.
+List themes alphabetically by theme name in Settings.
 
 Dracula uses the official [Dracula Classic ANSI palette](https://draculatheme.com/spec). The intended canvas background is `#282A36`; the renderer cannot emit that RGB value and uses the ANSI Black slot (`#21222C`) as an approximation. Likewise, the canonical selection color (`#44475A`) is approximated with ANSI Bright Black (`#6272A4`). The renderer selects named ANSI colors rather than RGB values, so exact slot colors depend on the terminal emulator using Dracula's ANSI palette.
 

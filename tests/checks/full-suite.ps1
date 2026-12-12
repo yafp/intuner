@@ -1,4 +1,6 @@
 ﻿ $manifestData = Import-PowerShellDataFile -Path (Join-Path $irSourcePath 'Intuner.psd1')
+$manifestVersion = [version]$manifestData.ModuleVersion
+$irExpectedVersion = if ($manifestVersion.Revision -ge 0) { '{0}.{1}.{2:D8}-{3:D6}' -f $manifestVersion.Major, $manifestVersion.Minor, $manifestVersion.Build, $manifestVersion.Revision } else { $manifestVersion.ToString() }
 foreach ($metadata in @{
 	intunerName = $manifestData.PrivateData.Intuner.Name
 	intunerDescription = $manifestData.PrivateData.Intuner.Description
@@ -16,12 +18,21 @@ if ($mainMenuText -notmatch "Write-IntunerMenuOption\s+-Key\s+'E'\s+-Text\s+'Exi
 	$headerText -notmatch 'E to exit' -or $mainMenuText -notmatch "Write-IntunerMenuOption\s+-Key\s+'A'") {
 	$failures.Add('Main Menu must offer About and a visible E exit option.')
 }
-$mainMenuMatches = [regex]::Matches($mainMenuText, "Write-IntunerMenuOption\s+-Key\s+'([^']+)'\s+-Text\s+'([^']+)'")
-$mainMenuOptions = @($mainMenuMatches | ForEach-Object { '{0}:{1}' -f $_.Groups[1].Value, $_.Groups[2].Value })
+$mainMenuAst = $functions | Where-Object Name -eq 'Start-Intuner' | Select-Object -First 1
+$mainMenuCommands = $mainMenuAst.Body.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Write-IntunerMenuOption' }, $true)
+$mainMenuOptions = @(foreach ($command in $mainMenuCommands) {
+	$key = $null; $text = $null
+	for ($index = 1; $index -lt $command.CommandElements.Count - 1; $index++) {
+		if ($command.CommandElements[$index] -isnot [System.Management.Automation.Language.CommandParameterAst]) { continue }
+		if ($command.CommandElements[$index].ParameterName -eq 'Key') { $key = $command.CommandElements[$index + 1].SafeGetValue() }
+		if ($command.CommandElements[$index].ParameterName -eq 'Text') { $text = $command.CommandElements[$index + 1].SafeGetValue() }
+	}
+	'{0}:{1}' -f $key, $text
+})
 $expectedMainMenuOptions = @(
 	'1:Global Search', '2:Device Lookup', '3:User Lookup', '4:Reports',
 	'5:Audit & Change History', '6:Hygiene Scanner', 'A:About Intuner',
-	'S:Settings', 'H:Intune Service Health', 'P:Whats new in Microsoft Intune Prod', 'D:Whats new in Microsoft Intune Development',
+	'S:Settings', 'H:Intune Service Health', "P:What's new: Production", "D:What's new: Development",
 	'E:Exit Intuner'
 )
 if (($mainMenuOptions -join '|') -ne ($expectedMainMenuOptions -join '|')) {
@@ -43,7 +54,7 @@ if ($mainMenuText -notmatch 'Start-Process.*learn\.microsoft\.com/en-us/intune/w
 $categoryMenuText = $functionBodies['Show-ReportCategoriesMenu']
 $categoryMatches = [regex]::Matches($categoryMenuText, "Write-IntunerMenuOption -Key '\d+' -Text '([^']+)'")
 $categoryNames = @($categoryMatches | ForEach-Object { $_.Groups[1].Value })
-$expectedCategories = @('Application Reports', 'Device Reports', 'Policy Reports', 'Script Reports')
+$expectedCategories = @('Applications', 'Devices', 'Policies', 'Scripts')
 if (($categoryNames -join '|') -ne ($expectedCategories -join '|')) {
 	$failures.Add('Report categories are missing or out of the required order.')
 }
@@ -52,8 +63,8 @@ if ($categoryMenuText -notmatch '\$_ -in @\('''', ''ESC''\)') {
 }
 
 $aboutText = $functionBodies['Show-AboutIntuner']
-if ($aboutText -notmatch 'intunerDescriptionLong' -or $aboutText -notmatch 'Property.*Value' -or $aboutText -notmatch 'Sort-Object\s+-Unique' -or
-	$aboutText -notmatch 'Write-IntunerTable\s+-Rows\s+\$irScopeRows\s+-Property\s+@\(''Scope'', ''Status''\)') {
+if ($aboutText -notmatch 'intunerDescriptionLong' -or $aboutText -notmatch 'Sort-Object\s+-Unique' -or
+	$aboutText -notmatch 'Write-IntunerTable\s+-Rows\s+\$irScopeRows\s+-Property\s+@\(''Scope'', ''Status'', ''URL''\)\s+-TabTitle\s+''Graph Scopes''') {
 	$failures.Add('ABOUT must show column-style metadata and alphabetically sorted scopes in a native structured table.')
 }
 foreach ($scopeVariable in [regex]::Matches($source, '(?m)^\$script:(?<name>\w+Scopes)\s*=')) {
@@ -153,7 +164,7 @@ if ($scopeRequestText -notmatch 'Start-Process' -or
 	$failures.Add('Scope requests must run in a separate process using the current account context.')
 }
 $readme = Get-Content -LiteralPath (Join-Path $irProjectPath 'README.md') -Raw
-$scopeSection = [regex]::Match($readme, '(?ms)^## GRAPH SCOPES\s*\r?\n(?<body>.*?)(?=^#{1,2}\s|\z)')
+$scopeSection = [regex]::Match($readme, '(?ms)^#### GRAPH SCOPES\s*\r?\n(?<body>.*?)(?=^#{1,4}\s|\z)')
 if (-not $scopeSection.Success) {
 	$failures.Add('README must include a Graph scopes section.')
 }
@@ -271,7 +282,7 @@ foreach ($reportFunction in $reportFunctions) {
 	if ($reportText -notmatch 'Wait-IntunerReport') {
 		$failures.Add(('{0} must offer the shared reload/return navigation.' -f $reportFunction.Name))
 	}
-	if ($reportFunction.Name -notin @('Show-IntuneServiceHealthReport', 'Show-IntunerAppUpdateReport', 'Show-RemediationsOverviewReport', 'Show-RemediationFailuresReport', 'Show-PlatformScriptsOverviewReport', 'Show-HardwareModelsReport', 'Show-DuplicatedDevicesReport', 'Show-WindowsPrimaryUserReport') -and $reportText -notmatch '(?i)managed devices|overall .*devices|total devices|total windows devices|windows total') {
+	if ($reportFunction.Name -notin @('Show-IntuneServiceHealthReport', 'Show-IntunerAppUpdateReport', 'Show-RemediationsOverviewReport', 'Show-RemediationFailuresReport', 'Show-PlatformScriptsOverviewReport', 'Show-HardwareModelsReport', 'Show-DuplicatedDevicesReport', 'Show-WindowsPrimaryUserReport', 'Show-PrimaryUserNotEqualLastLoggedInReport') -and $reportText -notmatch '(?i)managed devices|overall .*devices|total devices|total windows devices|windows total') {
 		$failures.Add(('{0} must display an overall device baseline.' -f $reportFunction.Name))
 	}
 	if ($reportText -notmatch 'Write-IntunerCountHeader|Write-IntunerReportCount|Write-IntunerTable|% of platform|% of Windows|Write-Host.*-f') {
@@ -285,10 +296,3 @@ foreach ($functionName in @('Invoke-DeviceLookup', 'Invoke-ManagedDeviceSync')) 
 		$failures.Add(('{0} must check Graph access and use the shared spinner.' -f $functionName))
 	}
 }
-
-if ($failures.Count -gt 0) {
-	$failures | ForEach-Object { Write-Output ('FAIL: {0}' -f $_) }
-	exit 1
-}
-
-Write-Output ('INTUNER development checks passed: {0} functions and {1} report views.' -f $functions.Count, $reportFunctions.Count)

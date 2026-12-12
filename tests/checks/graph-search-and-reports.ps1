@@ -590,7 +590,7 @@ try {
 		$probe.Answers.Enqueue('ESC')
 		Show-DeviceReportsMenu
 
-		if ('9|Primary user not equal last logged in' -notin $probe.Menu -or
+		if ('9|Primary user mismatch' -notin $probe.Menu -or
 			$probe.Uri -ne 'https://graph.microsoft.com/beta/deviceManagement/managedDevices?$select=id,deviceName,operatingSystem,userId,userPrincipalName,userDisplayName,usersLoggedOn' -or
 			($probe.Scopes -join ',') -ne 'DeviceManagementManagedDevices.Read.All') {
 			throw 'The new report must be routed from Device Reports and query the beta logged-on-user data with the existing managed-device scope.'
@@ -600,7 +600,7 @@ try {
 			$probe.Rows[0].'Last logged in user ID' -ne 'last-id' -or
 			$probe.Rows[0].'Last logon' -ne '2026-12-03T10:00:00Z' -or
 			($probe.Properties -join ',') -ne 'Hostname,Platform,Primary user,Last logged in user ID,Last logon' -or
-			$probe.TabTitle -ne 'Primary user not equal last logged in' -or $probe.ReturnMenu -ne 'Device Reports') {
+			$probe.TabTitle -ne 'Primary user mismatch' -or $probe.ReturnMenu -ne 'Device Reports') {
 			throw 'The report must show only confirmed mismatches, use the latest timestamped sign-in and return to Device Reports.'
 		}
 	}

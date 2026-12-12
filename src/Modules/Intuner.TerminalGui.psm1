@@ -177,10 +177,14 @@ function Get-IntunerTerminalGuiScreen {
 	$screen.TextAboveTables = $script:irUiView -eq 'About Intuner'
 	$screen.Prompt = if ($prompt -and $script:irUiPromptSegments.Count) { @($script:irUiPromptSegments | ForEach-Object { $_.Text }) -join '' } else { $prompt }
 	$screen.SingleKey = $singleKey.IsPresent
+	$screen.EditableReload = -not $singleKey -and $script:irUiView -eq 'User Lookup' -and @($script:irUiActions | Where-Object { $_.Key -eq 'R' }).Count -gt 0
 	$screen.IdleTimeoutSeconds = $idleTimeoutSeconds
 	$screen.LiveFilter = $liveFilter.IsPresent
 	$screen.InitialInputText = $initialInputText
-	$screen.Timing = 'Last data operation: {0:N1} ms' -f ($script:irUiLastLoadDurationSeconds * 1000)
+	$screen.ShowTimings = [bool]$script:irShowTimings
+	$screen.Timing = if ($script:irShowTimings -and $null -ne $script:irUiLastLoadDurationSeconds -and $script:irUiLastLoadView -eq $script:irUiView) {
+		'Last data operation: {0:N1} ms' -f ($script:irUiLastLoadDurationSeconds * 1000)
+	} else { '' }
 	$text = [System.Collections.Generic.List[string]]::new()
 	$styledLines = [System.Collections.Generic.List[object]]::new()
 	$headings = [System.Collections.Generic.List[string]]::new()
@@ -253,7 +257,7 @@ function Get-IntunerTerminalGuiScreen {
 					} elseif ($reportTitle) {
 						if ($caption -ne 'Results') { '{0} - {1}' -f $reportTitle, $caption } else { $reportTitle }
 					} else {
-						'{0}: {1}' -f ($grids.Count + 1), $caption
+						if (@($grids | Where-Object { $_.Title -eq $caption }).Count) { '{0} {1}' -f $caption, ($grids.Count + 1) } else { $caption }
 					}
 					$properties = switch ($block.Writer) {
 						'Write-IntunerSearchMatch' { @('Number', 'Name', 'UPN', 'State') }
@@ -261,6 +265,7 @@ function Get-IntunerTerminalGuiScreen {
 						default { $block.Parameters.property }
 					}
 					$grid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $block.Parameters.rows -Property $properties
+					if ($block.Parameters.ContainsKey('emptyMessage')) { $grid.EmptyMessage = [string]$block.Parameters.emptyMessage }
 					$grid.ActivateNumber = $selection -or $script:irUiView -eq 'Settings'
 					if ($block.Writer -eq 'Write-IntunerCatalogSearchResults') {
 						$grid.DetailLinkUrls = @($block.Parameters.rows | ForEach-Object {
@@ -305,7 +310,7 @@ function Get-IntunerTerminalGuiScreen {
 	$screen.Text = $text -join [Environment]::NewLine
 	$screen.StyledLines = $styledLines.ToArray()
 	$screen.Headings = $headings.ToArray()
-	$diagnosticTab = if ($structuredMenu) { 'Menu' } elseif ($screen.TextAboveTables -and $grids.Count) { 'Overview' } elseif ($inlineReportText) { '{0} ({1})' -f $reportTitle, $(if ($grids.Count) { $grids[0].Data.Rows.Count } else { 0 }) } elseif (@($grids | Where-Object { $_.Title -eq 'Default View' }).Count) { 'Diagnostics' } elseif ($script:irUiView -eq 'Intune Service Health') { 'Overall Status' } else { 'Default View' }
+	$diagnosticTab = if ($structuredMenu) { 'Menu' } elseif ($screen.TextAboveTables -and $grids.Count) { 'Overview' } elseif ($inlineReportText) { '{0} ({1})' -f $reportTitle, $(if ($grids.Count) { $grids[0].Data.Rows.Count } else { 0 }) } elseif (@($grids | Where-Object { $_.Title -in @('Default View', 'Profile') }).Count) { 'Diagnostics' } elseif ($script:irUiView -eq 'Intune Service Health') { 'Overall Status' } else { 'Results' }
 	$screen.Notice = if ($script:irUiNotice) {
 		if ($noticeCount) { '{0} | {1} warning/error line(s) - review {2}' -f $script:irUiNotice, $noticeCount, $diagnosticTab }
 		else { $script:irUiNotice }
@@ -318,6 +323,9 @@ function Get-IntunerTerminalGuiScreen {
 		}
 	}
 	$screen.Grids = $grids.ToArray()
+	if ($script:irUiView -eq 'Intune Service Health') {
+		foreach ($grid in $screen.Grids) { $grid.Title = '{0} ({1})' -f $grid.Title, $grid.Data.Rows.Count }
+	}
 	if ($structuredMenu) {
 		$menuGrid = $script:irTerminalGuiGridType::new()
 		$menuGrid.Title = 'Menu'
@@ -347,6 +355,17 @@ function Get-IntunerTerminalGuiScreen {
 		$menuGrid.MenuKeys = @($script:irUiMenuOptions | ForEach-Object { if ($_.Spacer) { '' } else { [string]$_.Key } })
 		$screen.Grids = @($menuGrid) + @($screen.Grids)
 	}
+	$isDataView = $script:irUiView -match '^(Global Search|Reports ->|Device Lookup|User Lookup|Audit & Change History ->|Hygiene Scanner ->|Intune Service Health)'
+	if ($isDataView -and -not $structuredMenu -and $screen.Grids.Count -gt 0 -and @($screen.Grids | Where-Object { $_.ActivateMenu }).Count -eq 0) {
+		foreach ($grid in $screen.Grids) {
+			if ($grid.Title -ne 'Profile' -and $grid.Title -notmatch '\(\d+\)$') { $grid.Title = '{0} ({1})' -f $grid.Title, $grid.Data.Rows.Count }
+		}
+		if ($singleKey) { $screen.LiveFilter = $true }
+		elseif (-not $liveFilter -and @($screen.Grids | Where-Object { $_.ActivateNumber }).Count -gt 0) {
+			$screen.LiveFilter = $true
+			$screen.SeparateLiveFilter = $true
+		}
+	}
 	$numberedActions = @(Get-IntunerNumberedActions -Actions $script:irUiActions.ToArray())
 	$orderedActions = @($numberedActions | Where-Object Group -eq 'Shared' | Sort-Object { @('R', 'C', 'S').IndexOf([string]$_.Key) }) + @($numberedActions | Where-Object Group -ne 'Shared')
 	$screen.Shortcuts = @(foreach ($action in $orderedActions) {
@@ -357,6 +376,12 @@ function Get-IntunerTerminalGuiScreen {
 		$shortcut.Group = $action.Group
 		$shortcut
 	})
+	if ($singleKey -and $screen.Shortcuts.Count -gt 0 -and $screen.Prompt -match '^Press ') {
+		$enterHint = [regex]::Match($screen.Prompt, '(?i)\bENTER\s+(?:to|for)\s+([^,:;]+)')
+		$screen.Prompt = if ($enterHint.Success -and $enterHint.Groups[1].Value.Trim() -ne 'return') {
+			'Enter: {0}' -f $enterHint.Groups[1].Value.Trim()
+		} else { '' }
+	}
 	return $screen
 }
 

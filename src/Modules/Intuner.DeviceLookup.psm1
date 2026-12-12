@@ -70,11 +70,11 @@ function Find-IntunerLookupMatches {
 	.SYNOPSIS
 	    Finds users or Intune-managed devices containing the supplied text.
 	.DESCRIPTION
-	    Reads all inventory pages and matches locally because Graph filters do not support arbitrary contains searches. User searches match names, UPNs, email addresses, aliases, departments, office locations, companies and job titles; device searches match managed-device names. Device searches treat * as a wildcard; other punctuation is literal.
+	    Reads all inventory pages and matches locally because Graph filters do not support arbitrary contains searches. User searches match names, UPNs, email addresses, aliases, departments, office locations, companies and job titles; device searches match managed-device names. Both searches treat * as a wildcard; other punctuation is literal.
 	.PARAMETER collection
 	    Lookup inventory: users or devices. Devices always refers to Intune-managed devices.
 	.PARAMETER searchTerm
-	    Nonempty substring to match, ignoring case and surrounding whitespace. Device searches also allow * to match any sequence.
+	    Nonempty substring to match, ignoring case and surrounding whitespace. An asterisk matches any sequence.
 	.PARAMETER select
 	    Comma-separated Graph properties needed by the caller, including the matching fields.
 	.EXAMPLE
@@ -94,7 +94,7 @@ function Find-IntunerLookupMatches {
 	$irTerm = $searchTerm.Trim()
 	if ([string]::IsNullOrWhiteSpace($irTerm)) { return }
 	$irProperties = if ($collection -eq 'users') { @('displayName', 'userPrincipalName', 'mail', 'mailNickname', 'department', 'officeLocation', 'companyName', 'jobTitle') } else { @('deviceName') }
-	$irPattern = if ($collection -eq 'devices' -and $irTerm.Contains('*')) {
+	$irPattern = if ($irTerm.Contains('*')) {
 		'.*{0}.*' -f [regex]::Escape($irTerm).Replace('\*', '.*')
 	}
 	$irRecords = @(Get-IntunerLookupInventory -Collection $collection -Select $select)
@@ -1029,7 +1029,7 @@ function Show-DeviceLookupMenu {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	while ($true) {
-		Show-IntunerHeader -View 'Device Lookup (only Intune-managed devices)'
+		Show-IntunerHeader -View 'Device Lookup'
 		$deviceName = Read-IntunerInput -Prompt 'Enter hostname or part of hostname (* = wildcard): '
 		if ([string]::IsNullOrWhiteSpace($deviceName) -or $deviceName -eq 'ESC') {
 			return

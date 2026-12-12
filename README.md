@@ -40,7 +40,7 @@ and a consistent responsive console UI.
 </details>
 
 ## VERSION
-0.4.20261211-171750
+0.4.20261212-140221
 
 ## WHY INTUNER
 - **Work faster:** Access Intune information directly from your terminal without navigating multiple portals.
@@ -52,28 +52,27 @@ The following describes the Intuner functionality on a high-level. Only major fu
 - **Global Search**
   - Global Search covers devices, apps, scripts, remediations, policies, enrollment, Autopilot, and Windows updates. Supports required words, quoted phrases, and * wildcards.
 - **Device Lookup**
-  - Device Lookup provides device details, policies, assignments, and manual sync. Requires device-read, additional configuration-read for policies, and Directory.Read.All application permission for app-only assignment queries. 
-User Lookup provides user details and optional related data.
+  - Device Lookup provides device details, policies, assignments, and manual sync. Requires device-read, additional configuration-read for policies, and Directory.Read.All application permission for app-only assignment queries.
 - **User Lookup**
-  - Provides access to details about single users.
+  - Provides user details and optional related data. User and Device Lookup support `*` wildcards; User Lookup's Reload action (`Ctrl+R`) clears its cached inventory for the next search.
 - **Reports**
   - Offers a large number of pre-compiled reports
     - **Application Reports**: Deployment Health, App overview and assignment audit, and Windows app updates. Select platforms for the overview; press **A** to load assignment audit details with the additional required permissions.
-    - **Device Reports**: Device Compliance, OS Versions, Hardware Models, Device Sync Age, Enrollment-Age, Duplicated Devices, Windows Battery, Windows Primary User, and Primary user not equal last logged in.
+    - **Device Reports**: Device Compliance, OS Versions, Hardware Models, Device Sync Age, Enrollment-Age, Duplicated devices, Battery Capacity, No primary user, and Primary user mismatch.
     - **Policy Reports**: Compliance policies.
     - **Script Reports**: Windows remediation overview, remediation failures, and platform-script overview.
 - **Audit & Change History**
   - Audit & Change History uses Intune audit events, not Entra directory audit logs. Views include recent activity, configurable lookback, failed operations, administrator/policy/app changes, deleted objects, filtered remote device actions, and audit search. Coverage depends on retention and RBAC.
 - **Hygiene Scanner**
-  - Hygiene Scanner offers 15 review-only checks for unused objects and suspicious configuration. Findings never automatically change or delete objects. Partial coverage is not treated as a clean result.
-- **Whats new in Microsoft Intune Prod**
+  - Hygiene Scanner offers 16 review-only checks for unused objects and suspicious configuration. Findings never automatically change or delete objects. Partial coverage is not treated as a clean result.
+- **What's new: Production**
   - Links to Microsoft's Intune blog
-- **Whats new in Microsoft Intune Development**
+- **What's new: Development**
   - Opens Microsoft's Intune features in development page in the default browser.
 - **Intune Service Health**
   - Gives insights about the current health state of the Intune service by Microsoft
 - **Settings**
-  - The selected terminal theme is saved for the current user and restored on the next launch.
+  - The selected terminal theme and optional operation timings are saved for the current user and restored on the next launch.
 
 
 ## REQUIREMENTS

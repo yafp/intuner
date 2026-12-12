@@ -328,6 +328,11 @@ try {
 				$irAllDevices = @(Find-IntunerLookupMatches -Collection devices -SearchTerm '*' -Select $irSelect)
 				if ($irWildcard.Count -ne 1 -or $irWildcard[0].id -ne '2' -or $irAllDevices.Count -ne 3) { throw 'Device * wildcards must match ordered substrings and * must include every managed device.' }
 			}
+			else {
+				$irWildcard = @(Find-IntunerLookupMatches -Collection users -SearchTerm 'flo*test' -Select $irSelect)
+				$irAllUsers = @(Find-IntunerLookupMatches -Collection users -SearchTerm '*' -Select $irSelect)
+				if ($irWildcard.Count -ne 1 -or $irWildcard[0].id -ne '1' -or $irAllUsers.Count -ne 4) { throw 'User * wildcards must match ordered substrings and * must include every user.' }
+			}
 			if ($irTest.Uris.Count -ne $irRequestCountAfterFirstSearch) { throw 'Repeated substring searches must reuse the short-lived inventory snapshot.' }
 			if (@(Find-IntunerLookupMatches -Collection $irCollection -SearchTerm 'nomatch' -Select $irSelect).Count -ne 0) { throw 'No-match search failed.' }
 		}
@@ -350,7 +355,7 @@ try {
 			$functionBodies['Invoke-DeviceLookup'] -notmatch 'Find-IntunerLookupMatches -Collection devices -SearchTerm \$deviceName' -or
 			$functionBodies['Find-IntunerLookupMatches'] -match 'deviceName eq') { throw 'Inventory searches must retain substring matching rather than an exact Graph filter.' }
 		if ($functionBodies['Invoke-UserLookup'] -notmatch 'if \(\$users.Count -gt 1\)' -or $functionBodies['Invoke-UserLookup'] -notmatch 'Write-IntunerSearchMatch') { throw 'User substring matches must retain explicit multiple-result selection.' }
-		if ($functionBodies['Show-DeviceLookupMenu'] -notmatch '\* = wildcard' -or
+		if ($functionBodies['Show-DeviceLookupMenu'] -notmatch '\* = wildcard' -or $functionBodies['Show-UserLookupMenu'] -notmatch '\* = wildcard' -or
 			$functionBodies['Get-IntunerUserDevices'] -notmatch 'serialNumber' -or
 			$functionBodies['Get-IntunerUserDevices'] -notmatch 'Serial = \$device\.serialNumber' -or
 			$functionBodies['Invoke-UserLookup'] -notmatch "'Name', 'Serial'") { throw 'Device Lookup must explain * wildcards and user device results must include serial numbers.' }
@@ -538,7 +543,7 @@ try {
 		}
 		$irTest.Requests.Clear(); $irTest.Rows.Clear(); $irTest.Events.Clear()
 		Show-DeviceLookupMenu
-		if ($irTest.View -ne 'Device Lookup (only Intune-managed devices)') { throw 'Device Lookup must identify the managed-device scope in its heading.' }
+		if ($irTest.View -ne 'Device Lookup') { throw 'Device Lookup must use the concise heading.' }
 		if (($irTest.Events -join ',') -ne 'prompt' -or $irTest.Requests.Count -ne 0 -or $irTest.Rows.Count -ne 0) { throw 'Device Lookup must show its search prompt without loading or rendering counts.' }
 		[void](Find-IntunerLookupMatches -Collection devices -SearchTerm '*' -Select $script:irDeviceLookupSelect)
 		if ($irTest.Requests.Count -ne 2 -or @($irTest.Requests | Where-Object { $_.Uri -match '/\$count' }).Count -ne 0) {
@@ -568,6 +573,16 @@ try {
 		$irTest.Allowed = $false; $irTest.Requests.Clear(); $irTest.Events.Clear()
 		Show-DeviceLookupMenu
 		if ($irTest.Requests.Count -ne 0 -or ($irTest.Events -join ',') -ne 'prompt') { throw 'Missing count permission must skip queries but preserve the search prompt.' }
+		$script:irLookupInventoryCache = @{ users = 'cached'; devices = 'keep' }
+		$script:irLookupSummaryCache = @{ users = 'cached'; devices = 'keep' }
+		$irAnswers = [collections.generic.queue[string]]::new()
+		$irAnswers.Enqueue(([string][char]1 + 'RELOAD')); $irAnswers.Enqueue('ESC')
+		function Read-IntunerInput { param($Prompt) return $irAnswers.Dequeue() }
+		Show-UserLookupMenu
+		if ($script:irLookupInventoryCache.ContainsKey('users') -or $script:irLookupSummaryCache.ContainsKey('users') -or
+			$script:irLookupInventoryCache.devices -ne 'keep' -or $script:irLookupSummaryCache.devices -ne 'keep') {
+			throw 'User Reload must clear both user caches without affecting device caches.'
+		}
 		# Exercise the real shared formatter for percentages and the zero denominator.
 		$irDefinition = $functions | Where-Object { $_.Name -eq 'Write-IntunerReportCount' }
 		Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())

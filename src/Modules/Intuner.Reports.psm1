@@ -62,13 +62,13 @@ function Show-DeviceReportsMenu {
 
 		Write-IntunerMenuOption -Key '5' -Text 'Enrollment-Age'
 
-		Write-IntunerMenuOption -Key '6' -Text 'Duplicated devices (based on serial)'
+		Write-IntunerMenuOption -Key '6' -Text 'Duplicated devices'
 
-		Write-IntunerMenuOption -Key '7' -Text 'Battery - Windows only (slow)'
+		Write-IntunerMenuOption -Key '7' -Text 'Battery Capacity (Windows)'
 
-		Write-IntunerMenuOption -Key '8' -Text 'Devices without primary user'
+		Write-IntunerMenuOption -Key '8' -Text 'No primary user'
 
-		Write-IntunerMenuOption -Key '9' -Text 'Primary user not equal last logged in'
+		Write-IntunerMenuOption -Key '9' -Text 'Primary user mismatch'
 
 		Write-Host
 		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
@@ -136,9 +136,10 @@ function Show-ScriptReportsMenu {
 	#>
 	while ($true) {
 			Show-IntunerHeader -View 'Reports -> Script Reports'
-		Write-IntunerMenuOption -Key '1' -Text 'Remediations Overview - Windows only'
-		Write-IntunerMenuOption -Key '2' -Text 'Remediations - Failures - Windows only'
-		Write-IntunerMenuOption -Key '3' -Text 'Platform Scripts Overview - Windows only'
+		Write-IntunerBold -Text 'Windows only' -ForegroundColor Cyan
+		Write-IntunerMenuOption -Key '1' -Text 'Remediations'
+		Write-IntunerMenuOption -Key '2' -Text 'Remediation failures'
+		Write-IntunerMenuOption -Key '3' -Text 'Platform scripts'
 		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
 		switch ($choice) {
 			'1' { Invoke-IntunerReport -Action { Show-RemediationsOverviewReport } }
@@ -166,10 +167,10 @@ function Show-ReportCategoriesMenu {
 	#>
 	while ($true) {
 			Show-IntunerHeader -View 'Reports -> Report Categories'
-		Write-IntunerMenuOption -Key '1' -Text 'Application Reports'
-		Write-IntunerMenuOption -Key '2' -Text 'Device Reports'
-		Write-IntunerMenuOption -Key '3' -Text 'Policy Reports'
-		Write-IntunerMenuOption -Key '4' -Text 'Script Reports'
+		Write-IntunerMenuOption -Key '1' -Text 'Applications'
+		Write-IntunerMenuOption -Key '2' -Text 'Devices'
+		Write-IntunerMenuOption -Key '3' -Text 'Policies'
+		Write-IntunerMenuOption -Key '4' -Text 'Scripts'
 		Write-Host
 		Write-Host
 		$choice = Read-IntunerInput -Prompt 'Select a category: ' -SingleKey
@@ -382,6 +383,8 @@ function Write-IntunerTable {
 	    URLs aligned with the supplied rows for the clickable column.
 	.PARAMETER tabTitle
 	    Optional stable native tab name for this table.
+	.PARAMETER emptyMessage
+	    Text shown in an empty native table.
 	.EXAMPLE
 	    Write-IntunerTable -Rows @([pscustomobject]@{ Application = 'Example'; Failed = 0 }) -Property @('Application', 'Failed')
 
@@ -395,9 +398,9 @@ function Write-IntunerTable {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	param([AllowEmptyCollection()][object[]]$rows = @(), [Parameter(Mandatory)][string[]]$property, [switch]$boldFirstRow, [switch]$colorCompliance, [switch]$highlightFalseValue, [string]$searchTerm, [switch]$colorResult, [switch]$colorManagement, [switch]$searchWildcard, [switch]$colorAppState, [string]$linkColumn, [AllowEmptyCollection()][string[]]$linkUrls, [string]$tabTitle)
+	param([AllowEmptyCollection()][object[]]$rows = @(), [Parameter(Mandatory)][string[]]$property, [switch]$boldFirstRow, [switch]$colorCompliance, [switch]$highlightFalseValue, [string]$searchTerm, [switch]$colorResult, [switch]$colorManagement, [switch]$searchWildcard, [switch]$colorAppState, [string]$linkColumn, [AllowEmptyCollection()][string[]]$linkUrls, [string]$tabTitle, [string]$emptyMessage = 'No results')
 
-	if ($rows.Count -eq 0 -and -not ($tabTitle -and $script:irUiActive -and -not $script:irUiRenderingTable)) { Write-Host 'No matching results.' -ForegroundColor White; return }
+	if ($rows.Count -eq 0 -and -not ($tabTitle -and $script:irUiActive -and -not $script:irUiRenderingTable)) { Write-Host $emptyMessage -ForegroundColor White; return }
 	if ($linkColumn -and $linkColumn -notin $property) { throw 'The clickable column must be included in the displayed properties.' }
 	if ($null -ne $linkUrls -and $linkUrls.Count -ne $rows.Count) { throw 'Clickable URLs must match the number of displayed rows.' }
 	if ($rows.Count -gt 0 -and $null -ne $script:irReportTables -and -not $script:irUiRenderingTable) {
@@ -739,7 +742,7 @@ function Show-RemediationsOverviewReport {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	if (-not (Test-GraphAccess -RequiredScopes $script:scriptReportScopes)) { return }
-	Show-IntunerHeader -View 'Reports -> Script Reports -> Remediations Overview -> Windows'
+	Show-IntunerHeader -View 'Reports -> Script Reports -> Remediations -> Windows'
 	try {
 		$data = Invoke-WithSpinner -Action {
 			[pscustomobject]@{
@@ -785,7 +788,7 @@ function Show-RemediationFailuresReport {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	if (-not (Test-GraphAccess -RequiredScopes $script:scriptReportScopes)) { return }
-	Show-IntunerHeader -View 'Reports -> Script Reports -> Remediations - Failures -> Windows'
+	Show-IntunerHeader -View 'Reports -> Script Reports -> Remediation failures -> Windows'
 	try {
 		$data = Invoke-WithSpinner -Action {
 			$packages = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/beta/deviceManagement/deviceHealthScripts?$select=id,displayName,deviceHealthScriptType' | Where-Object { $_.deviceHealthScriptType -ne 'managedInstallerScript' })
@@ -804,7 +807,7 @@ function Show-RemediationFailuresReport {
 		$failureRows = foreach ($row in @($data.Rows | Where-Object { $_.Error -or $_.Failures -gt 0 } | Sort-Object -Property @{ Expression = 'Failures'; Descending = $true }, Name)) {
 			[pscustomobject]@{ Remediation = $row.Name; FailedDevices = if ($row.Error) { 'Unavailable' } else { $row.Failures }; Errors = $row.Error }
 		}
-		Write-IntunerTable -Rows @($failureRows) -Property @('Remediation', 'FailedDevices', 'Errors') -TabTitle 'Remediations - Failures'
+		Write-IntunerTable -Rows @($failureRows) -Property @('Remediation', 'FailedDevices', 'Errors') -TabTitle 'Remediation failures'
 		Write-Host 'Latest remediation results only; repeating execution history is not evaluated.' -ForegroundColor Yellow
 	}
 	catch { Write-Host ('Remediation Failures failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
@@ -827,7 +830,7 @@ function Show-PlatformScriptsOverviewReport {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	if (-not (Test-GraphAccess -RequiredScopes $script:scriptReportScopes)) { return }
-	Show-IntunerHeader -View 'Reports -> Script Reports -> Platform Scripts Overview -> Windows'
+	Show-IntunerHeader -View 'Reports -> Script Reports -> Platform scripts -> Windows'
 	try {
 		$data = Invoke-WithSpinner -Action {
 			$entries = @(Get-IntunerAssignedObjects -CollectionUri 'https://graph.microsoft.com/beta/deviceManagement/deviceManagementScripts')
@@ -854,7 +857,7 @@ function Show-PlatformScriptsOverviewReport {
 				Errors = $_.Error
 			}
 		})
-		Write-IntunerTable -Rows $scriptRows -Property @('Script', 'Assignment', 'FailedDevices', 'Results', 'Errors') -TabTitle 'Platform Scripts Overview'
+		Write-IntunerTable -Rows $scriptRows -Property @('Script', 'Assignment', 'FailedDevices', 'Results', 'Errors') -TabTitle 'Platform scripts'
 		$notRun = @($assigned | Where-Object { -not $_.Error -and $_.Results -eq 0 }).Count
 		if ($notRun -gt 0) { Write-Host ('{0} assigned script(s) have no execution results; no reported errors does not imply success.' -f $notRun) -ForegroundColor Yellow }
 	}
@@ -1677,7 +1680,7 @@ function Show-DuplicatedDevicesReport {
 		return
 	}
 
-	$platforms = @(Read-IntunerPlatformSelection -ReportName 'Duplicated devices (based on serial)')
+	$platforms = @(Read-IntunerPlatformSelection -ReportName 'Duplicated devices')
 	if ($platforms.Count -eq 0) { return }
 
 	try {
@@ -1691,7 +1694,7 @@ function Show-DuplicatedDevicesReport {
 		return
 	}
 
-	Show-IntunerHeader -View ('Reports -> Device Reports -> Duplicated devices (based on serial) -> {0}' -f ($platforms -join ', '))
+	Show-IntunerHeader -View ('Reports -> Device Reports -> Duplicated devices -> {0}' -f ($platforms -join ', '))
 	$groups = @($devices | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.serialNumber) } |
 		Group-Object -Property { ([string]$_.serialNumber).Trim() } | Where-Object { $_.Count -gt 1 } | Sort-Object Name)
 	$rows = @(foreach ($group in $groups) {
@@ -1699,7 +1702,7 @@ function Show-DuplicatedDevicesReport {
 			[pscustomobject]@{ Serial = $group.Name; Hostname = $device.deviceName; Platform = $device.operatingSystem; 'Last sync' = $device.lastSyncDateTime; Id = $device.id }
 		}
 	})
-	Write-IntunerTable -Rows $rows -Property @('Serial', 'Hostname', 'Platform', 'Last sync', 'Id') -TabTitle 'Duplicated devices (based on serial)'
+	Write-IntunerTable -Rows $rows -Property @('Serial', 'Hostname', 'Platform', 'Last sync', 'Id') -TabTitle 'Duplicated devices'
 	Wait-IntunerReport -ReturnMenu 'Device Reports'
 }
 
@@ -1921,7 +1924,7 @@ function Show-WindowsPrimaryUserReport {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	Show-IntunerHeader -View 'Reports -> Device Reports -> Devices without primary user -> Windows'
+	Show-IntunerHeader -View 'Reports -> Device Reports -> No primary user -> Windows'
 	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
 		return
 	}
@@ -1937,7 +1940,7 @@ function Show-WindowsPrimaryUserReport {
 		return
 	}
 
-	Show-IntunerHeader -View 'Reports -> Device Reports -> Devices without primary user -> Windows'
+	Show-IntunerHeader -View 'Reports -> Device Reports -> No primary user -> Windows'
 	$irDeviceRowsWithoutUser = @($devices | Where-Object {
 		$_.operatingSystem -ieq 'Windows' -and
 		[string]::IsNullOrWhiteSpace([string]$_.userId) -and
@@ -1951,7 +1954,7 @@ function Show-WindowsPrimaryUserReport {
 	$editFilter = $true
 	while ($true) {
 		if ($editFilter) {
-			Show-IntunerHeader -View 'Reports -> Device Reports -> Devices without primary user -> Windows'
+			Show-IntunerHeader -View 'Reports -> Device Reports -> No primary user -> Windows'
 			Write-IntunerTable -Rows $irDeviceRowsWithoutUser -Property $properties -ColorCompliance -TabTitle 'Devices without primary user'
 			$enteredFilter = Read-IntunerInput -Prompt 'Filter loaded devices (type to filter; ENTER to confirm): ' -LiveFilter -InitialInputText $filterText
 			if ($enteredFilter -ne 'ESC') { $filterText = $enteredFilter }
@@ -1966,7 +1969,7 @@ function Show-WindowsPrimaryUserReport {
 				@($properties | Where-Object { ([string]$row.$_).IndexOf($filterText, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -gt 0
 			})
 		}
-		Show-IntunerHeader -View 'Reports -> Device Reports -> Devices without primary user -> Windows'
+		Show-IntunerHeader -View 'Reports -> Device Reports -> No primary user -> Windows'
 		Write-IntunerTable -Rows $visibleRows -Property $properties -ColorCompliance -TabTitle 'Devices without primary user'
 		$script:irReportTables.Clear()
 		$script:irReportTables.Add([pscustomobject]@{
@@ -2002,7 +2005,7 @@ function Show-PrimaryUserNotEqualLastLoggedInReport {
 	.LINK
 	    https://learn.microsoft.com/graph/api/resources/intune-devices-manageddevice?view=graph-rest-beta
 	#>
-	Show-IntunerHeader -View 'Reports -> Device Reports -> Primary user not equal last logged in'
+	Show-IntunerHeader -View 'Reports -> Device Reports -> Primary user mismatch'
 	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
 		return
 	}
@@ -2058,7 +2061,7 @@ function Show-PrimaryUserNotEqualLastLoggedInReport {
 		})
 	}
 	$irMismatchRows = @($irMismatchRows | Sort-Object Hostname)
-	Write-IntunerTable -Rows $irMismatchRows -Property @('Hostname', 'Platform', 'Primary user', 'Last logged in user ID', 'Last logon') -TabTitle 'Primary user not equal last logged in'
+	Write-IntunerTable -Rows $irMismatchRows -Property @('Hostname', 'Platform', 'Primary user', 'Last logged in user ID', 'Last logon') -TabTitle 'Primary user mismatch'
 	Write-Host 'Devices without a primary-user ID or timestamped sign-in are excluded.' -ForegroundColor White
 	Wait-IntunerReport -ReturnMenu 'Device Reports'
 }
@@ -2108,14 +2111,10 @@ function Show-IntuneServiceHealthReport {
 		$services = @(Invoke-WithSpinner -Action { Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/admin/serviceAnnouncement/healthOverviews' } | Where-Object { $_.service -match '(?i)\bIntune\b' -or $_.id -ieq 'Intune' })
 		if ($services.Count -eq 0) { Write-Host 'No Intune health overview was returned; this does not confirm that Intune is healthy.' -ForegroundColor Yellow }
 		foreach ($service in $services) {
-			$script:irUiNotice = 'Intune status: {0}' -f $service.status
 			Write-IntunerBold -Text $service.service -ForegroundColor Cyan
 			Write-Host '------' -ForegroundColor Cyan
 			Write-Host 'Status: ' -ForegroundColor White -NoNewline
 			Write-Host $service.status -ForegroundColor (Get-IntunerServiceHealthColor -Status $service.status)
-			if ($service.status -eq 'serviceOperational') {
-				Write-Host 'Overview: Microsoft reports Intune as operational.' -ForegroundColor White
-			}
 			Write-Host ('Checked: {0}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')) -ForegroundColor White
 			try {
 				$issues = @(Invoke-WithSpinner -Action {
@@ -2126,10 +2125,6 @@ function Show-IntuneServiceHealthReport {
 				Write-Host
 				Write-Host
 				Write-IntunerBold -Text 'Intune cases (including resolved)' -ForegroundColor Cyan
-				Write-Host ('Issues returned: {0}' -f $issues.Count) -ForegroundColor White
-				if ($issues.Count -eq 0) {
-					Write-Host 'No Intune issues were returned by Microsoft Graph.' -ForegroundColor White
-				}
 				$irSortedIssues = @($issues | Sort-Object @{ Expression = {
 					$irModified = [DateTimeOffset]::MinValue
 					if ([DateTimeOffset]::TryParse([string]$_.lastModifiedDateTime, [ref]$irModified)) { $irModified }
@@ -2140,12 +2135,10 @@ function Show-IntuneServiceHealthReport {
 					$irUpdated = if ([DateTimeOffset]::TryParse([string]$_.lastModifiedDateTime, [ref]$irModified)) { $irModified.ToLocalTime().ToString('yyyy-MM-dd HH:mm') } else { 'Unavailable' }
 					[pscustomobject]@{ Updated = $irUpdated; ID = $_.id; Status = $_.status; Resolved = $_.isResolved; Title = $_.title }
 				})
-				if ($irIssueRows.Count -gt 0) {
-					$irIssueUrls = @($irSortedIssues | ForEach-Object {
-						'https://admin.microsoft.com/Adminportal/Home#/servicehealth/:/alerts/{0}' -f [uri]::EscapeDataString([string]$_.id)
-					})
-					Write-IntunerTable -Rows $irIssueRows -Property @('ID', 'Status', 'Updated', 'Resolved', 'Title') -LinkColumn 'ID' -LinkUrls $irIssueUrls
-				}
+				$irIssueUrls = @($irSortedIssues | ForEach-Object {
+					'https://admin.microsoft.com/Adminportal/Home#/servicehealth/:/alerts/{0}' -f [uri]::EscapeDataString([string]$_.id)
+				})
+				Write-IntunerTable -Rows $irIssueRows -Property @('ID', 'Status', 'Updated', 'Resolved', 'Title') -TabTitle 'Recent issues' -LinkColumn 'ID' -LinkUrls $irIssueUrls
 			}
 			catch {
 				Write-Host ('Intune issue details unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Yellow

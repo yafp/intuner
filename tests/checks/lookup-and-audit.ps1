@@ -5,6 +5,8 @@ try {
 			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$irProbe = @{ Lines = [collections.generic.list[string]]::new(); Colors = [collections.generic.list[object]]::new(); Pending = ''; Width = 110; Answer = 'ESC'; Choices = @(); Prompts = [collections.generic.list[string]]::new() }
+		$script:irUiActive = $false
+		$script:irUiRenderingTable = $false
 		function Get-IntunerLayout { param($Width, $Height) return @{ ContentWidth = $irProbe.Width + 2 } }
 		function Write-Host {
 			param($Object, $ForegroundColor, [switch]$NoNewline)
@@ -17,7 +19,7 @@ try {
 		foreach ($irWidth in @(52, 62, 110)) {
 			$irProbe.Width = $irWidth; $irProbe.Lines.Clear()
 			Write-IntunerTable -Rows @($irDeviceRow) -Property @('Number', 'Name', 'OS', 'Vendor', 'Serial', 'Last Sync') -SearchTerm 'HOST'
-			if ($irProbe.Lines[0] -notmatch '^Number\s+Name' -or $irProbe.Lines[2] -notmatch '^1\s+HOST' -or @($irProbe.Lines | Where-Object { $_.Length -gt $irWidth }).Count) { throw 'Device numbering must start at the left edge and table rows must fit.' }
+			if ($irProbe.Lines[0] -notmatch '^Number\s+Name' -or $irProbe.Lines[2] -notmatch '^1\s+HOST' -or @($irProbe.Lines | Where-Object { $_.Length -gt $irWidth }).Count) { throw ('Device numbering must start at the left edge and table rows must fit at width {0}. Lines: [{1}]' -f $irWidth, ($irProbe.Lines -join '] [')) }
 			if ($irWidth -eq 110 -and ($irProbe.Lines[0] -notmatch 'OS\s+Vendor\s+Serial\s+Last Sync' -or ($irProbe.Lines -join ' ') -notmatch '2026-11-11 08:15')) { throw 'Wide device results must retain all six columns and the last-sync value.' }
 			$irProbe.Lines.Clear(); $irProbe.Colors.Clear()
 			Write-IntunerSearchMatch -Rows @([pscustomobject]@{ Number = 1; Name = 'Person'; UPN = 'person.long@contoso.com'; State = 'enabled' }, [pscustomobject]@{ Number = 2; Name = 'Person 2'; UPN = 'person2@contoso.com'; State = 'disabled' }) -SearchTerm 'person'
@@ -76,14 +78,14 @@ try {
 			param($Prompt, [switch]$SingleKey)
 			$irProbe.Prompts.Add([string]$Prompt)
 			$irProbe.TabSnapshots.Add((($irProbe.ScreenTables.TabTitle -join ',') + '|' + $script:irUiSelectedTab))
-			$profileTabs = @($irProbe.ScreenTables | Where-Object { $_.TabTitle -eq 'Default View' })
+			$profileTabs = @($irProbe.ScreenTables | Where-Object { $_.TabTitle -eq 'Profile' })
 			if ($profileTabs.Count -ne 1 -or @($profileTabs[0].Rows | Where-Object { $_.Property -eq 'Name' -and $_.Value -eq 'Person' }).Count -ne 1) {
 				throw 'User actions must leave the default profile intact on every redraw.'
 			}
 			return $irProbe.Answers.Dequeue()
 		}
 		function Show-IntunerHeader { param($View) $irProbe.ScreenTables.Clear() }
-		function Write-IntunerTable { param($Rows, $Property, $TabTitle, [switch]$HighlightFalseValue, [switch]$ColorCompliance, [switch]$ColorManagement) $table = @{ Rows = @($Rows); Property = @($Property); TabTitle = $TabTitle }; $irProbe.Tables.Add($table); $irProbe.ScreenTables.Add($table) }
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle, $EmptyMessage, [switch]$HighlightFalseValue, [switch]$ColorCompliance, [switch]$ColorManagement) $table = @{ Rows = @($Rows); Property = @($Property); TabTitle = $TabTitle; EmptyMessage = $EmptyMessage }; $irProbe.Tables.Add($table); $irProbe.ScreenTables.Add($table) }
 		function Get-IntunerUserDevices {
 			param($User)
 			$irProbe.RelatedCalls.Add('devices')
@@ -116,16 +118,16 @@ try {
 		if (-not @($irProbe.Tables | Where-Object { 'Serial' -in $_.Property -and $_.Rows[0].Serial -eq 'SERIAL-01' }).Count -or
 			-not @($irProbe.Tables | Where-Object { 'Service plan' -in $_.Property -and $_.Rows[0].License -eq 'Microsoft 365' -and $_.Rows[0].'Service plan' -eq 'Exchange Online' -and $_.Rows[0].Status -eq 'Success' -and $_.Rows[1].'Service plan' -eq 'Unknown service (plan: EXCHANGE_CODE)' -and $_.Rows[1].Status -eq 'Disabled' -and $_.Rows[2].License -eq 'Microsoft 365' -and $_.Rows[2].'Service plan' -eq 'None reported' -and $_.Rows[3].License -eq 'Unknown product (SKU: AMBIG)' -and $_.Rows[3].'Service plan' -eq 'Unknown service (plan: SHARED)' }).Count -or
 			$irProbe.Prompts[-1] -ne 'Press ENTER for another user: ') { throw 'User related-data actions must show serial-numbered devices and license service plans.' }
-		if (($irProbe.TabSnapshots -join ';') -ne 'Default View|Default View;Default View,Devices|Devices;Default View,Devices,Licenses|Licenses;Default View,Devices,Licenses|Devices' -or
+		if (($irProbe.TabSnapshots -join ';') -ne 'Profile|Profile;Profile,Devices|Devices;Profile,Devices,Licenses|Licenses;Profile,Devices,Licenses|Devices' -or
 			@($irProbe.ScreenTables.TabTitle | Group-Object | Where-Object Count -ne 1).Count -or
-			@($irProbe.ScreenTables | Where-Object { $_.TabTitle -eq 'Default View' -and @($_.Rows | Where-Object { $_.Property -eq 'Name' -and $_.Value -eq 'Person' }).Count -eq 1 }).Count -ne 1) {
+			@($irProbe.ScreenTables | Where-Object { $_.TabTitle -eq 'Profile' -and @($_.Rows | Where-Object { $_.Property -eq 'Name' -and $_.Value -eq 'Person' }).Count -eq 1 }).Count -ne 1) {
 			throw 'The default profile and each action tab must persist without duplication, and repeated actions must select their tab.'
 		}
 		if (($irProbe.Lines -join ' ') -notmatch 'not uniquely available') { throw 'Unmapped service names must be explicitly identified.' }
 		$irProbe.TabSnapshots.Clear(); $irProbe.RelatedCalls.Clear()
 		foreach ($answer in @('L', 'D', 'L', 'ESC')) { $irProbe.Answers.Enqueue($answer) }
 		[void](Invoke-UserLookup -Identity 'person')
-		if (($irProbe.TabSnapshots -join ';') -ne 'Default View|Default View;Default View,Licenses|Licenses;Default View,Licenses,Devices|Devices;Default View,Licenses,Devices|Licenses') {
+		if (($irProbe.TabSnapshots -join ';') -ne 'Profile|Profile;Profile,Licenses|Licenses;Profile,Licenses,Devices|Devices;Profile,Licenses,Devices|Licenses') {
 			throw 'Action tabs must retain their insertion order and be reused when actions are repeated.'
 		}
 		$script:irGraphCacheIdentity = 'test-identity'; $irProbe.RelatedCalls.Clear()
@@ -136,7 +138,7 @@ try {
 		foreach ($answer in @('D', 'L', 'D', 'ESC')) { $irProbe.Answers.Enqueue($answer) }
 		[void](Invoke-UserLookup -Identity 'person')
 		if (($irProbe.RelatedCalls -join ',') -ne 'devices,licenses,devices' -or
-			($irProbe.ScreenTables.TabTitle -join ',') -ne 'Default View,Devices,Licenses' -or
+			($irProbe.ScreenTables.TabTitle -join ',') -ne 'Profile,Devices,Licenses' -or
 			@($irProbe.ScreenTables | Where-Object { $_.TabTitle -eq 'Devices' -and $_.Rows[0].Serial -eq 'RETRY-2' }).Count -ne 1) {
 			throw 'Retrying incomplete device details must update its existing tab and retain the other action tab.'
 		}
@@ -160,7 +162,7 @@ try {
 		$irProbe.Answers.Enqueue('D'); $irProbe.Answers.Enqueue('L'); $irProbe.Answers.Enqueue('ESC')
 		[void](Invoke-UserLookup -Identity 'person')
 		if (($irProbe.RelatedCalls -join ',') -ne 'devices' -or
-			-not @($irProbe.Tables | Where-Object { $_.TabTitle -eq 'Licenses' -and $_.Rows[0].Result -match 'require a verifiable delegated session' }).Count) {
+			-not @($irProbe.Tables | Where-Object { $_.TabTitle -eq 'Licenses' -and $_.Rows.Count -eq 0 -and $_.EmptyMessage -match 'require a verifiable delegated session' }).Count) {
 			throw 'App-only license lookup must explain its limitation without a license request or blocking devices.'
 		}
 	}
@@ -375,7 +377,7 @@ try {
 			$script:irReportTables[0].Rows[0].COMPLIANCE -ne 'noncompliant') { throw 'Filtering must not limit the primary-user CSV export data.' }
 		$irState.Tables.Clear(); $irState.Requests = 0
 		Show-DuplicatedDevicesReport
-		if ($irState.Requests -ne 1 -or $irState.Tables.Count -ne 1 -or $irState.Tables[0].Title -ne 'Duplicated devices (based on serial)' -or
+		if ($irState.Requests -ne 1 -or $irState.Tables.Count -ne 1 -or $irState.Tables[0].Title -ne 'Duplicated devices' -or
 			($irState.Tables[0].Rows.Hostname -join ',') -ne 'Alpha,zeta,No date,Other 2,Other 1') { throw 'Duplicate report must show all matching records grouped by serial and ordered by sync.' }
 		function Get-GraphCollection { param($Uri) return @(@{ deviceName = 'Assigned'; operatingSystem = 'Windows'; userId = 'user'; serialNumber = 'unique' }) }
 		$irState.Tables.Clear()
@@ -557,14 +559,14 @@ try {
 		function Get-GraphErrorDetail { param($ErrorRecord) $ErrorRecord.Exception.Message }
 		function Wait-IntunerReport { param($ReturnMenu) }
 		Show-RemediationFailuresReport
-		if ($probe.Tables.Count -ne 1 -or $probe.Tables[0].Title -ne 'Remediations - Failures' -or
+		if ($probe.Tables.Count -ne 1 -or $probe.Tables[0].Title -ne 'Remediation failures' -or
 			($probe.Tables[0].Rows.Remediation -join ',') -ne 'Failure,Missing' -or
 			$probe.Tables[0].Rows[1].FailedDevices -ne 'Unavailable' -or ($probe.Scopes -join ',') -ne 'scripts' -or
 			($probe.Messages -join ' ') -notmatch 'repeating execution history') { throw 'Failures must show only failed or unavailable results and their limitation.' }
 		$probe.Tables.Clear(); $probe.Messages.Clear()
 		Show-PlatformScriptsOverviewReport
 		$rows = $probe.Tables[0].Rows
-		if ($probe.Tables.Count -ne 1 -or $probe.Tables[0].Title -ne 'Platform Scripts Overview' -or
+		if ($probe.Tables.Count -ne 1 -or $probe.Tables[0].Title -ne 'Platform scripts' -or
 			($rows.Assignment -join ',') -ne 'Assigned,Unassigned,Unavailable' -or $rows[0].FailedDevices -ne 1 -or
 			$rows[1].FailedDevices -ne 'Not applicable' -or $rows[2].Errors -ne 'Denied') {
 			throw 'Platform scripts must include assigned, unassigned, and unavailable scripts in one table.'
@@ -645,8 +647,8 @@ try {
 		function Start-Process { param($FilePath, $ErrorAction) $irState.Urls.Add($FilePath); if ($irState.Fail) { throw 'Browser launch failed' } }
 		function Exit-Intuner { }
 		foreach ($irLink in @(
-			@{ Key = 'P'; Label = 'Whats new in Microsoft Intune Prod'; Url = 'https://learn.microsoft.com/en-us/intune/whats-new/' }
-			@{ Key = 'D'; Label = 'Whats new in Microsoft Intune Development'; Url = 'https://learn.microsoft.com/en-us/intune/whats-new/in-development' }
+			@{ Key = 'P'; Label = "What's new: Production"; Url = 'https://learn.microsoft.com/en-us/intune/whats-new/' }
+			@{ Key = 'D'; Label = "What's new: Development"; Url = 'https://learn.microsoft.com/en-us/intune/whats-new/in-development' }
 		)) {
 			foreach ($irFail in @($false, $true)) {
 				$irState.Fail = $irFail; $irState.Options.Clear(); $irState.Urls.Clear(); $irState.Messages.Clear(); $irState.Answers.Clear()
@@ -683,7 +685,7 @@ try {
 		if ($irMembershipIndex -lt 0 -or $irSnapshotIndex -le $irMembershipIndex) { throw 'Device and user memberships must be refreshed before assignment inventories are reused.' }
 		if ($functionBodies['Invoke-DeviceLookup'] -match 'userExperienceAnalyticsDeviceScores|Write-EndpointAnalyticsScore') { throw 'Endpoint Analytics must not load in the basic Device Lookup view.' }
 		$irAuditViews = @(Get-IntunerAuditViews)
-		if ($irAuditViews.Count -ne 9 -or $irAuditViews[1] -ne 'Changes during last x days' -or $functionBodies['Show-IntunerAuditHistory'] -notmatch 'Enter audit lookback days \(1-365') { throw 'Audit must expose one configurable lookback option for changes.' }
+		if ($irAuditViews.Count -ne 9 -or $irAuditViews[1] -ne 'Changes by date' -or $functionBodies['Show-IntunerAuditHistory'] -notmatch 'Enter audit lookback days \(1-365') { throw 'Audit must expose one configurable lookback option for changes.' }
 	}
 }
 catch { $failures.Add(('Batched query and configurable audit core regression: {0}' -f $_.Exception.Message)) }

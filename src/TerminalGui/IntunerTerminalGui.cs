@@ -79,6 +79,7 @@ namespace Intuner.TerminalGui
     public sealed class Grid
     {
         public string Title;
+        public string EmptyMessage;
         public DataTable Data;
         public bool ActivateNumber;
         public bool ActivateMenu;
@@ -495,8 +496,11 @@ namespace Intuner.TerminalGui
         public string Notice;
         public string Prompt;
         public string Timing;
+        public bool ShowTimings;
         public bool SingleKey;
+        public bool EditableReload;
         public bool LiveFilter;
+        public bool SeparateLiveFilter;
         public string InitialInputText;
         public int IdleTimeoutSeconds;
         public Grid[] Grids;
@@ -516,6 +520,8 @@ namespace Intuner.TerminalGui
         private Window window;
         private TabView tabs;
         private TextField input;
+        private TextField filterInput;
+        private FrameView filterBorder;
         private Label activity;
         private View actions;
         private View body;
@@ -536,11 +542,16 @@ namespace Intuner.TerminalGui
         private string timingText;
         private int frame;
         private int lastWidth = -1;
-        private object[][] liveFilterRows;
+        private object[][][] liveFilterRows;
+        private string[][] liveFilterLinks;
+        private string[][] liveFilterDetailLinks;
+        private readonly List<TabView.Tab> gridTabs = new List<TabView.Tab>();
+        private readonly List<Label> gridEmptyLabels = new List<Label>();
         private sealed class ViewPosition
         {
             public string Tab;
             public int TabIndex;
+            public string Filter;
             public readonly Dictionary<string, int[]> Tables = new Dictionary<string, int[]>();
         }
         private readonly Dictionary<string, ViewPosition> positions = new Dictionary<string, ViewPosition>();
@@ -654,25 +665,47 @@ namespace Intuner.TerminalGui
 
         private void ApplyLiveFilter(string filter)
         {
-            if (liveFilterRows == null || tables.Count == 0 || screen.Grids.Length == 0) return;
-            var table = tables[0];
-            var data = screen.Grids[0].Data;
-            int selectedRow = table.SelectedRow;
-            data.BeginLoadData();
-            try
+            if (liveFilterRows == null) return;
+            for (int i = 0; i < tables.Count && i < screen.Grids.Length; i++)
             {
-                data.Rows.Clear();
-                foreach (var values in liveFilterRows)
+                var table = tables[i];
+                var grid = screen.Grids[i];
+                var data = grid.Data;
+                var links = new List<string>();
+                var detailLinks = new List<string>();
+                int selectedRow = table.SelectedRow;
+                data.BeginLoadData();
+                try
                 {
-                    if (String.IsNullOrEmpty(filter) || values.Any(value =>
-                        (Convert.ToString(value) ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0))
+                    data.Rows.Clear();
+                    for (int row = 0; row < liveFilterRows[i].Length; row++)
+                    {
+                        var values = liveFilterRows[i][row];
+                        if (!String.IsNullOrEmpty(filter) && !values.Any(value =>
+                            (Convert.ToString(value) ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)) continue;
                         data.Rows.Add((object[])values.Clone());
+                        if (liveFilterLinks[i] != null) links.Add(row < liveFilterLinks[i].Length ? liveFilterLinks[i][row] : null);
+                        if (liveFilterDetailLinks[i] != null) detailLinks.Add(row < liveFilterDetailLinks[i].Length ? liveFilterDetailLinks[i][row] : null);
+                    }
+                }
+                finally { data.EndLoadData(); }
+                if (liveFilterLinks[i] != null) grid.LinkUrls = links.ToArray();
+                if (liveFilterDetailLinks[i] != null) grid.DetailLinkUrls = detailLinks.ToArray();
+                table.SelectedRow = data.Rows.Count == 0 ? 0 : Math.Min(Math.Max(0, selectedRow), data.Rows.Count - 1);
+                if (data.Rows.Count > 0) table.EnsureSelectedCellIsVisible();
+                table.SetNeedsDisplay();
+                if (i < gridTabs.Count && Regex.IsMatch(grid.Title, @"\(\d+\)$"))
+                {
+                    string count = String.IsNullOrEmpty(filter) ? data.Rows.Count.ToString() : data.Rows.Count + " of " + liveFilterRows[i].Length;
+                    gridTabs[i].Text = " " + Regex.Replace(grid.Title, @"\(\d+\)$", "(" + count + ")") + " ";
+                }
+                if (i < gridEmptyLabels.Count && gridEmptyLabels[i] != null)
+                {
+                    gridEmptyLabels[i].Text = String.IsNullOrEmpty(filter) ? (grid.EmptyMessage ?? "No results") : "No matching rows";
+                    gridEmptyLabels[i].Visible = data.Rows.Count == 0;
                 }
             }
-            finally { data.EndLoadData(); }
-            table.SelectedRow = data.Rows.Count == 0 ? 0 : Math.Min(Math.Max(0, selectedRow), data.Rows.Count - 1);
-            if (data.Rows.Count > 0) table.EnsureSelectedCellIsVisible();
-            table.SetNeedsDisplay();
+            if (filterBorder != null) filterBorder.Title = "Filter loaded rows (Ctrl+U clears)";
             tabs.SetNeedsDisplay();
         }
 
@@ -682,6 +715,10 @@ namespace Intuner.TerminalGui
             lastInput = DateTime.UtcNow;
             var key = args.KeyEvent.Key;
             if (key == Key.Esc) { Complete("ESC"); args.Handled = true; return; }
+            if (screen.EditableReload && key == (Key.CtrlMask | Key.R))
+            {
+                Complete("\u0001RELOAD"); args.Handled = true; return;
+            }
             if (!screen.SingleKey) return;
             var character = ((char)(key & Key.CharMask)).ToString().ToUpperInvariant();
             foreach (var shortcut in screen.Shortcuts)
@@ -859,9 +896,11 @@ namespace Intuner.TerminalGui
             var position = new ViewPosition();
             position.Tab = tabs.SelectedTab == null ? null : StyledTabView.NameOf(tabs.SelectedTab);
             position.TabIndex = tabs.Tabs.ToList().IndexOf(tabs.SelectedTab);
+            position.Filter = filterInput == null ? null : filterInput.Text.ToString();
             foreach (var table in tables)
                 position.Tables[table.Id.ToString()] = new[] { table.SelectedRow, table.SelectedColumn };
             positions[screen.View] = position;
+            if (liveFilterRows != null) ApplyLiveFilter("");
         }
 
         private void Build(Screen value, bool busy)
@@ -876,9 +915,13 @@ namespace Intuner.TerminalGui
             recordDetailsText = null;
             recordDetailsCopyHint = null;
             screen = value;
+            filterInput = null;
+            filterBorder = null;
             liveFilterRows = value.LiveFilter && value.Grids != null && value.Grids.Length > 0
-                ? value.Grids[0].Data.Rows.Cast<DataRow>().Select(row => row.ItemArray.ToArray()).ToArray()
+                ? value.Grids.Select(grid => grid.Data.Rows.Cast<DataRow>().Select(row => row.ItemArray.ToArray()).ToArray()).ToArray()
                 : null;
+            liveFilterLinks = liveFilterRows == null ? null : value.Grids.Select(grid => grid.LinkUrls == null ? null : grid.LinkUrls.ToArray()).ToArray();
+            liveFilterDetailLinks = liveFilterRows == null ? null : value.Grids.Select(grid => grid.DetailLinkUrls == null ? null : grid.DetailLinkUrls.ToArray()).ToArray();
             ThemePalette.Current = value.Theme ?? "Dracula";
             window.ColorScheme = GrayColors();
             ViewPosition saved;
@@ -886,6 +929,8 @@ namespace Intuner.TerminalGui
             loading = busy;
             busyView = busy;
             tables.Clear();
+            gridTabs.Clear();
+            gridEmptyLabels.Clear();
             window.Title = " | INTUNER | " + value.Header + " | ";
 
             var breadcrumb = new View { X = 0, Y = 0, Width = Dim.Fill(), Height = 1 };
@@ -906,9 +951,9 @@ namespace Intuner.TerminalGui
             }
             notice = new Label(value.Notice) { X = 0, Y = 1, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White) };
             if (value.Notice != null && value.Notice.Contains("warning/error")) notice.ColorScheme = CellColors("unavailable");
-            bool showInput = !value.SingleKey && !busy;
+            bool showInput = (!value.SingleKey || value.LiveFilter) && !busy;
             bool borderInput = showInput;
-            int footerHeight = borderInput ? 6 : 4;
+            int footerHeight = borderInput ? (value.SeparateLiveFilter ? 7 : 6) : 4;
             body = new View { X = 0, Y = 2, Width = Dim.Fill(), Height = Dim.Fill(footerHeight), ColorScheme = ColorsFor(Color.White) };
             tabs = new StyledTabView { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), ColorScheme = ColorsFor(Color.White) };
             tabs.ColorScheme.Focus = tabs.ColorScheme.Normal;
@@ -930,13 +975,13 @@ namespace Intuner.TerminalGui
                 {
                     if (value.SingleKey && args.KeyEvent.Key == Key.Enter) { Complete(""); args.Handled = true; }
                 };
-                if (value.Grids.Any(grid => grid.Title == "Default View")) diagnostics = text;
+                if (value.Grids.Any(grid => grid.Title == "Profile" || grid.Title == "Default View" || grid.Title.StartsWith("Default View ("))) diagnostics = text;
                 else
                 {
                     var parts = value.View.Split(new[] { " -> " }, StringSplitOptions.None);
                     var title = value.View == "Intune Service Health" ? "Overall Status" :
                         parts.Length >= 3 && parts[0] == "Reports" && parts[1].EndsWith(" Reports")
-                            ? parts[2] + " (0)" : "Default View";
+                            ? parts[2] + " (0)" : "Results";
                     tabs.AddTab(new TabView.Tab(" " + title + " ", text), true);
                 }
             }
@@ -944,7 +989,7 @@ namespace Intuner.TerminalGui
             {
                 var table = new StyledTableView(grid.Data)
                 {
-                    Id = grid.Title + "#" + tables.Count, Width = Dim.Fill(), Height = Dim.Fill(1), FullRowSelect = String.IsNullOrEmpty(grid.LinkColumn),
+                    Id = Regex.Replace(grid.Title, @" \(\d+\)$", "") + "#" + tables.Count, Width = Dim.Fill(), Height = Dim.Fill(1), FullRowSelect = String.IsNullOrEmpty(grid.LinkColumn),
                     MultiSelect = false, ColorScheme = GrayColors()
                 };
                 table.KeyPress += HandleKey;
@@ -979,8 +1024,12 @@ namespace Intuner.TerminalGui
                 foreach (DataColumn column in grid.Data.Columns)
                 {
                     var style = table.Style.GetOrCreateColumnStyle(column);
-                    bool menuAlert = column.ColumnName == grid.AlertColumn;
-                    style.MaxWidth = menuAlert
+                    if (!grid.ActivateMenu && !grid.ActivateNumber && grid.Data.Columns.Count > 1 &&
+                        column.ColumnName != grid.LinkColumn &&
+                        (column.ColumnName.Equals("Id", StringComparison.OrdinalIgnoreCase) || column.ColumnName.Equals("EventId", StringComparison.OrdinalIgnoreCase)))
+                        style.Visible = false;
+                    bool alertColumn = column.ColumnName == grid.AlertColumn;
+                    style.MaxWidth = alertColumn
                         ? Math.Max(6, grid.Data.Rows.Cast<DataRow>().Select(row => (Convert.ToString(row[column]) ?? "").Length + 2).DefaultIfEmpty(6).Max())
                         : column.ColumnName == "Title" || column.ColumnName == "URL" ||
                         (grid.SkipMenuLabels && column.ColumnName == "Option")
@@ -1140,7 +1189,16 @@ namespace Intuner.TerminalGui
                     tableView = new View { Width = Dim.Fill(), Height = Dim.Fill() };
                     tableView.Add(table, table.BottomLine);
                 }
-                tabs.AddTab(new TabView.Tab(" " + grid.Title + " ", tableView), tables.Count == 1 || grid.ActivateNumber);
+                Label emptyLabel = null;
+                if (!grid.ActivateMenu)
+                {
+                    emptyLabel = new Label(grid.EmptyMessage ?? "No results") { X = 1, Y = 2, Width = Dim.Fill(2), Height = 1, Visible = grid.Data.Rows.Count == 0, ColorScheme = ColorsFor(Color.Gray) };
+                    tableView.Add(emptyLabel);
+                }
+                gridEmptyLabels.Add(emptyLabel);
+                var gridTab = new TabView.Tab(" " + grid.Title + " ", tableView);
+                gridTabs.Add(gridTab);
+                tabs.AddTab(gridTab, tables.Count == 1 || (grid.ActivateNumber && value.View != "Settings"));
             }
             if (diagnostics != null) tabs.AddTab(new TabView.Tab(" Diagnostics ", diagnostics), false);
             if (saved != null && saved.Tab != null)
@@ -1149,10 +1207,13 @@ namespace Intuner.TerminalGui
                 if (saved.TabIndex >= 0 && saved.TabIndex < savedTabs.Count && StyledTabView.NameOf(savedTabs[saved.TabIndex]) == saved.Tab)
                     tabs.SelectedTab = savedTabs[saved.TabIndex];
                 else
-                    foreach (var tab in savedTabs) if (StyledTabView.NameOf(tab) == saved.Tab) { tabs.SelectedTab = tab; break; }
+                    foreach (var tab in savedTabs)
+                        if (Regex.Replace(StyledTabView.NameOf(tab), @" \(\d+(?: of \d+)?\)$", "") ==
+                            Regex.Replace(saved.Tab, @" \(\d+(?: of \d+)?\)$", "")) { tabs.SelectedTab = tab; break; }
             }
             if (!String.IsNullOrWhiteSpace(value.SelectedTab))
-                foreach (var tab in tabs.Tabs) if (StyledTabView.NameOf(tab) == value.SelectedTab) { tabs.SelectedTab = tab; break; }
+                foreach (var tab in tabs.Tabs)
+                    if (Regex.Replace(StyledTabView.NameOf(tab), @" \(\d+(?: of \d+)?\)$", "") == value.SelectedTab) { tabs.SelectedTab = tab; break; }
             body.Add(tabs);
 
             actions = new FrameView("Actions") { X = Pos.AnchorEnd(25), Y = 2, Width = 25, Height = Dim.Fill(footerHeight) };
@@ -1160,25 +1221,54 @@ namespace Intuner.TerminalGui
             var prompt = CreateKeyLegend(value.Prompt);
             prompt.Y = Pos.AnchorEnd(footerHeight);
             input = new TextField("") { X = 0, Y = borderInput ? (Pos)0 : Pos.AnchorEnd(3), Width = Dim.Fill(), Height = 1, Visible = showInput, ColorScheme = InputColors() };
-            input.KeyPress += HandleKey;
             input.KeyPress += args =>
             {
-                if (args.KeyEvent.Key == Key.Enter) { Complete(input.Text.ToString()); args.Handled = true; }
+                if (value.SingleKey && value.LiveFilter)
+                {
+                    if (args.KeyEvent.Key == Key.Esc) { Complete("ESC"); args.Handled = true; }
+                    else if (args.KeyEvent.Key == (Key.CtrlMask | Key.U)) { input.Text = ""; args.Handled = true; }
+                    else if (args.KeyEvent.Key == Key.Enter) { tabs.SetFocus(); args.Handled = true; }
+                }
+                else
+                {
+                    HandleKey(args);
+                    if (args.KeyEvent.Key == Key.Enter) { Complete(input.Text.ToString()); args.Handled = true; }
+                }
             };
-            if (value.LiveFilter) input.TextChanged += args => ApplyLiveFilter(input.Text.ToString());
+            if (value.LiveFilter && !value.SeparateLiveFilter) filterInput = input;
             if (!String.IsNullOrEmpty(value.InitialInputText)) input.Text = value.InitialInputText;
             View inputContainer = input;
             if (borderInput)
             {
-                var inputBorder = new FrameView { X = 0, Y = Pos.AnchorEnd(5), Width = Dim.Fill(), Height = 3, ColorScheme = ColorsFor(Color.BrightMagenta) };
+                var inputBorder = new FrameView { X = 0, Y = Pos.AnchorEnd(value.SeparateLiveFilter ? 6 : 5), Width = Dim.Fill(), Height = value.SeparateLiveFilter ? 4 : 3, ColorScheme = ColorsFor(Color.BrightMagenta) };
+                if (value.LiveFilter) { inputBorder.Title = "Filter loaded rows (Ctrl+U clears)"; filterBorder = inputBorder; }
                 inputBorder.Border.BorderBrush = ThemePalette.Foreground(Color.BrightMagenta);
                 inputBorder.Add(input);
+                if (value.SeparateLiveFilter)
+                {
+                    inputBorder.Add(new Label("Filter: ") { X = 0, Y = 1, Width = 8, Height = 1 });
+                    filterInput = new TextField("") { X = 8, Y = 1, Width = Dim.Fill(), Height = 1, ColorScheme = InputColors() };
+                    filterInput.KeyPress += args =>
+                    {
+                        if (args.KeyEvent.Key == Key.Esc) { Complete("ESC"); args.Handled = true; }
+                        else if (args.KeyEvent.Key == (Key.CtrlMask | Key.U)) { filterInput.Text = ""; args.Handled = true; }
+                        else if (args.KeyEvent.Key == Key.Enter) { input.SetFocus(); args.Handled = true; }
+                    };
+                    inputBorder.Add(filterInput);
+                }
                 inputContainer = inputBorder;
+            }
+            if (filterInput != null)
+            {
+                filterInput.TextChanged += args => ApplyLiveFilter(filterInput.Text.ToString());
+                string initialFilter = value.SeparateLiveFilter || value.SingleKey ? (saved == null ? "" : saved.Filter) : value.InitialInputText;
+                if (!String.IsNullOrEmpty(initialFilter)) filterInput.Text = initialFilter;
+                ApplyLiveFilter(initialFilter ?? "");
             }
             activity = new Label(busy ? "... fetching data ... |" : "") { X = 0, Y = Pos.AnchorEnd(2), Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(busy ? Color.BrightMagenta : Color.Gray) };
             string footerText = value.View == "Main Menu"
                 ? "E to exit | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll"
-                : value.Grids.Any(grid => !grid.ActivateMenu)
+                : value.View != "Settings" && value.Grids.Any(grid => !grid.ActivateMenu)
                     ? "Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | SPACE: details | ESC: return"
                     : "Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | Enter: select | ESC: return";
             var footer = CreateKeyLegend(footerText);
@@ -1196,14 +1286,16 @@ namespace Intuner.TerminalGui
             actions.Enabled = !busy;
             if (!busy)
             {
-                if (input.Visible) input.SetFocus();
+                if (input.Visible && !value.SingleKey) input.SetFocus();
                 else if ((textAboveTables || value.Grids.Any(grid => grid.ActivateMenu || grid.ActivateNumber)) && tables.Count > 0) tables[0].SetFocus();
                 else tabs.SetFocus();
             }
             timer.Stop();
             if (!busy)
             {
-                timingText = value.Timing + " | Native view build: " + timer.Elapsed.TotalMilliseconds.ToString("N1") + " ms";
+                timingText = !value.ShowTimings ? "" :
+                    (String.IsNullOrEmpty(value.Timing) ? "" : value.Timing + " | ") +
+                    "Native view build: " + timer.Elapsed.TotalMilliseconds.ToString("N1") + " ms";
                 activity.Text = timingText;
                 activity.ColorScheme = GrayColors();
             }
@@ -1220,7 +1312,7 @@ namespace Intuner.TerminalGui
             var view = new View { X = 0, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White) };
             text = text ?? "";
             int offset = 0;
-            var pattern = IsHostnamePrompt(text) ? @"\*" : @"\b(ENTER|ESC|SPACE|E|Tab|Arrows|PgUp|PgDn|[YyNn])\b";
+            var pattern = IsHostnamePrompt(text) ? @"\*" : @"\b(ENTER|ESC|SPACE|Tab|Arrows|PgUp|PgDn|[YN]|(?-i:[A-Z0-9])(?=\s+(?:to|for)\b))\b";
             foreach (Match match in Regex.Matches(text, pattern, RegexOptions.IgnoreCase))
             {
                 if (match.Index > offset)
@@ -1249,11 +1341,13 @@ namespace Intuner.TerminalGui
                 var key = "[" + shortcut.Key + "]";
                 Action activate = () =>
                 {
-                    if (screen.SingleKey || shortcut.Key == "ESC")
+                    if (screen.EditableReload && shortcut.Key == "R")
+                        Complete("\u0001RELOAD");
+                    else if (screen.SingleKey || shortcut.Key == "ESC")
                         Complete(shortcut.Action ?? shortcut.Key);
                 };
                 view.Add(new ActionLabel(key, activate) { X = 0, Y = row, Width = 5, Height = 1, ColorScheme = ColorsFor(Color.BrightMagenta) });
-                string remaining = shortcut.Text;
+                string remaining = screen.EditableReload && shortcut.Key == "R" ? "Reload (Ctrl+R)" : shortcut.Text;
                 do
                 {
                     int length = Math.Min(17, remaining.Length);
@@ -1295,26 +1389,33 @@ namespace Intuner.TerminalGui
             return new ColorScheme
             {
                 Normal = ThemePalette.Make(Color.Black, Color.White),
-                Focus = ThemePalette.Make(Color.Black, Color.White),
+                Focus = ThemePalette.Make(Color.Black, Color.BrightCyan),
                 HotNormal = ThemePalette.Make(Color.BrightMagenta, Color.White),
                 HotFocus = ThemePalette.Make(Color.BrightMagenta, Color.White),
                 Disabled = ThemePalette.Make(Color.Gray, Color.White)
             };
         }
 
-        private void OpenLink(string value)
+        private static bool IsApprovedLink(string value)
         {
             Uri uri;
-            if (!Uri.TryCreate(value, UriKind.Absolute, out uri) ||
-                uri.Scheme != Uri.UriSchemeHttps || uri.Port != 443 ||
-                (uri.Host != "learn.microsoft.com" && uri.Host != "admin.microsoft.com"))
+            return Uri.TryCreate(value, UriKind.Absolute, out uri) &&
+                uri.Scheme == Uri.UriSchemeHttps && uri.Port == 443 &&
+                (uri.Host == "learn.microsoft.com" || uri.Host == "admin.microsoft.com" ||
+                 (uri.Host == "github.com" && uri.AbsolutePath.TrimEnd('/') == "/yafp/intuner" &&
+                   String.IsNullOrEmpty(uri.Query) && String.IsNullOrEmpty(uri.Fragment) && String.IsNullOrEmpty(uri.UserInfo)));
+        }
+
+        private void OpenLink(string value)
+        {
+            if (!IsApprovedLink(value))
             {
-                notice.Text = "Link unavailable: only approved Microsoft links can be opened.";
+                notice.Text = "Link unavailable: only approved links can be opened.";
                 return;
             }
             try
             {
-                Process.Start(new ProcessStartInfo { FileName = uri.AbsoluteUri, UseShellExecute = true });
+                Process.Start(new ProcessStartInfo { FileName = new Uri(value).AbsoluteUri, UseShellExecute = true });
             }
             catch (Exception ex)
             {

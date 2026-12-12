@@ -5,9 +5,9 @@
 function Get-IntunerHygieneChecks {
 	<#
 	.SYNOPSIS
-	    Defines all fifteen Hygiene Scanner queries.
+	    Defines all sixteen Hygiene Scanner queries.
 	.DESCRIPTION
-	    Groups six unused-object checks and nine suspicious-configuration checks. Each definition restricts its inventory scan.
+	    Groups six unused-object checks and ten suspicious-configuration checks. Each definition restricts its inventory scan.
 	.EXAMPLE
 	    Get-IntunerHygieneChecks
 	.EXAMPLE
@@ -21,21 +21,22 @@ function Get-IntunerHygieneChecks {
 	$scriptCategories = @('Scripts', 'Remediations')
 	$allCategories = @(Get-IntunerSearchCategories | Where-Object { $_.Name -notin @('Devices', 'Available Catalog Settings') } | ForEach-Object { $_.Name })
 	@(
-		@{ Id = 1; Section = 'Unused objects'; Name = 'Unassigned applications'; Categories = @('Apps') }
-		@{ Id = 2; Section = 'Unused objects'; Name = 'Unassigned policies'; Categories = $policyCategories }
-		@{ Id = 3; Section = 'Unused objects'; Name = 'Scripts without assignments'; Categories = $scriptCategories }
-		@{ Id = 4; Section = 'Unused objects'; Name = 'Assignment filters not in use'; Categories = $allCategories }
-		@{ Id = 5; Section = 'Unused objects'; Name = 'Empty groups targeted by Intune'; Categories = $allCategories }
+		@{ Id = 1; Section = 'Unused objects'; Name = 'Applications'; Categories = @('Apps') }
+		@{ Id = 2; Section = 'Unused objects'; Name = 'Policies'; Categories = $policyCategories }
+		@{ Id = 3; Section = 'Unused objects'; Name = 'Scripts'; Categories = $scriptCategories }
+		@{ Id = 4; Section = 'Unused objects'; Name = 'Assignment filters'; Categories = $allCategories }
+		@{ Id = 5; Section = 'Unused objects'; Name = 'Empty groups targeted'; Categories = $allCategories }
 		@{ Id = 6; Section = 'Unused objects'; Name = 'Policies with no successful device status'; Categories = @('Configuration Policies') }
-		@{ Id = 7; Section = 'Suspicious configuration'; Name = 'Required app and uninstall assignment overlap'; Categories = @('Apps') }
-		@{ Id = 8; Section = 'Suspicious configuration'; Name = 'Same group included and excluded'; Categories = $allCategories }
-		@{ Id = 9; Section = 'Suspicious configuration'; Name = 'Broad All users assignments for device-specific settings'; Categories = @('Configuration Policies') }
-		@{ Id = 10; Section = 'Suspicious configuration'; Name = 'Broad All devices assignments for user-specific settings'; Categories = @('Configuration Policies') }
-		@{ Id = 11; Section = 'Suspicious configuration'; Name = 'Configuration using /beta-dependent capability'; Categories = $policyCategories }
-		@{ Id = 12; Section = 'Suspicious configuration'; Name = 'Scripts containing possible secrets'; Categories = $scriptCategories }
-		@{ Id = 13; Section = 'Suspicious configuration'; Name = 'Scripts without descriptions or version information'; Categories = $scriptCategories }
-		@{ Id = 14; Section = 'Suspicious configuration'; Name = 'Assignments missing intended filters'; Categories = $allCategories }
-		@{ Id = 15; Section = 'Suspicious configuration'; Name = 'Policies with zero applicable devices'; Categories = @('Configuration Policies') }
+		@{ Id = 7; Section = 'Suspicious configurations'; Name = 'App assignment overlap'; Categories = @('Apps') }
+		@{ Id = 8; Section = 'Suspicious configurations'; Name = 'Group included and excluded overlap'; Categories = $allCategories }
+		@{ Id = 9; Section = 'Suspicious configurations'; Name = 'All user assignments for device-settings'; Categories = @('Configuration Policies') }
+		@{ Id = 10; Section = 'Suspicious configurations'; Name = 'All devices assignments for user-settings'; Categories = @('Configuration Policies') }
+		@{ Id = 11; Section = 'Suspicious configurations'; Name = 'Configurations using /beta capabilities'; Categories = $policyCategories }
+		@{ Id = 12; Section = 'Suspicious configurations'; Name = 'Scripts containing possible secrets'; Categories = $scriptCategories }
+		@{ Id = 13; Section = 'Suspicious configurations'; Name = 'Missing script metadata'; Categories = $scriptCategories }
+		@{ Id = 14; Section = 'Suspicious configurations'; Name = 'Assignments missing intended filters'; Categories = $allCategories }
+		@{ Id = 15; Section = 'Suspicious configurations'; Name = 'Policies with zero applicable devices'; Categories = @('Configuration Policies') }
+		@{ Id = 16; Section = 'Suspicious configurations'; Name = 'Policies without descriptions'; Categories = @($policyCategories + @('Windows Update Policies')) }
 	)
 }
 
@@ -105,6 +106,25 @@ function Get-IntunerHygieneData {
 		foreach ($source in @(Get-IntunerBatchCollections -Collections $requests)) {
 			$object = $objectIndex[$source.Request.Key]
 			if ($source.Errors.Count -or $source.Items.Count -ne 1) { $warnings.Add(('Metadata unavailable for {0}: {1}' -f $object.Name, ($source.Errors -join '; '))); continue }
+			$object.Item = $source.Items[0]; $object.MetadataComplete = $true
+		}
+	}
+	if (16 -in $checkIds) {
+		$descriptionCategories = @($checks | Where-Object { $_.Id -eq 16 } | ForEach-Object { $_.Categories })
+		$requests = @($objects | Where-Object { $_.Category -in $descriptionCategories } | ForEach-Object {
+			@{ Key = $_.Key; Url = ('/{0}/{1}' -f $_.Path, [uri]::EscapeDataString($_.Id)); Single = $true }
+		})
+		foreach ($source in @(Get-IntunerBatchCollections -Collections $requests)) {
+			$object = $objectIndex[$source.Request.Key]
+			$hasDescription = $false
+			if ($source.Items.Count -eq 1) {
+				$item = $source.Items[0]
+				$hasDescription = if ($item -is [System.Collections.IDictionary]) { $item.Contains('description') } else { $null -ne $item.PSObject.Properties['description'] }
+			}
+			if ($source.Errors.Count -or -not $hasDescription) {
+				$warnings.Add(('Description unavailable for {0}: {1}' -f $object.Name, ($source.Errors -join '; ')))
+				continue
+			}
 			$object.Item = $source.Items[0]; $object.MetadataComplete = $true
 		}
 	}
@@ -236,6 +256,7 @@ function Find-IntunerHygieneIssues {
 				}
 				13 { if ($object.MetadataComplete -and ([string]::IsNullOrWhiteSpace([string]$object.Item.description) -or [string]::IsNullOrWhiteSpace([string]$object.Item.version))) { $evidence = 'Description or version missing/not exposed; platform-script APIs may not expose version metadata.' } }
 				14 { if ($object.Id -in $expectedFilterIds -and $object.AssignmentsComplete -and @($assignments | Where-Object { -not ([string]$_.target.'@odata.type').EndsWith('exclusionGroupAssignmentTarget') -and -not $_.target.deviceAndAppManagementAssignmentFilterId }).Count) { $evidence = 'Operator expected a filter on this object; at least one included assignment has no filter ID.' } }
+				16 { if ($object.MetadataComplete -and [string]::IsNullOrWhiteSpace([string]$object.Item.description)) { $evidence = 'Description is empty or missing.' } }
 				{ $_ -in @(6, 15) } {
 					$states = @($data.PolicyStatuses | Where-Object { $_.PolicyId -eq $object.Id })
 					if ($states.Count -gt 0) {
@@ -262,6 +283,7 @@ function Find-IntunerHygieneIssues {
 		if ($check.Id -in @(9, 10) -and @($objects | Where-Object { -not $_.SettingScope }).Count) { $unassessed = 'Mixed/unknown or legacy setting scopes are unassessed; only explicit all-device/all-user definitions are checked.' }
 		if ($check.Id -eq 11) { $unassessed = 'Resource-presence probes cannot establish v1.0 support for every setting/capability; beta URL usage alone is not a finding.' }
 		if ($check.Id -in @(12, 13) -and @($objects | Where-Object { -not $_.MetadataComplete }).Count) { $unassessed = 'Some object metadata/script contents were inaccessible; this check is incomplete.' }
+		if ($check.Id -eq 16 -and @($objects | Where-Object { -not $_.MetadataComplete }).Count) { $unassessed = 'Some descriptions were unavailable; this check is incomplete.' }
 		if ($check.Id -eq 5 -and @($objects | ForEach-Object { $_.Assignments } | ForEach-Object { $_.target.groupId } | Where-Object { $_ -and -not $data.GroupCounts.ContainsKey([string]$_) }).Count) { $unassessed = 'Some targeted group membership is unavailable; empty groups cannot be confirmed there.' }
 		if ($unassessed) { $checkFindings.Add([pscustomobject]@{ Check = $check.Id; Section = $check.Section; Query = $check.Name; Object = '(coverage)'; Category = ''; Severity = 'Unassessed'; Evidence = $unassessed; Id = '' }) }
 		foreach ($finding in $checkFindings) { $findings.Add($finding) }
@@ -336,7 +358,7 @@ function Show-IntunerHygieneMenu {
 	.EXAMPLE
 	    Get-Help Show-IntunerHygieneMenu -Full
 	.NOTES
-	    A-F select checks 10-15 immediately; M enables editable combined scans.
+	    A-G select checks 10-16 immediately; M enables editable combined scans.
 	.LINK
 	    https://learn.microsoft.com/intune/intune-service/fundamentals/reports
 	#>
@@ -349,7 +371,7 @@ function Show-IntunerHygieneMenu {
 			Write-IntunerMenuOption -Key $irKey -Text $check.Name
 		}
 		Write-Host
-		Write-IntunerMenuOption -Key 'M' -Text 'Multiple queries by number'
+		Write-IntunerMenuOption -Key 'M' -Text 'Multiple queries'
 		Write-Host
 		$choice = Read-IntunerMenuSelection -Prompt 'Select queries: ' -ChoiceCount $checks.Count -NoAll
 		if ([string]::IsNullOrWhiteSpace($choice) -or $choice -eq 'ESC') { return }

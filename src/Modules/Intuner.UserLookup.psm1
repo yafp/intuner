@@ -164,13 +164,13 @@ function Invoke-UserLookup {
 				@{ Property = 'Usage location'; Value = $user.usageLocation }, @{ Property = 'Directory synced'; Value = $user.onPremisesSyncEnabled },
 				@{ Property = 'Assigned licenses'; Value = @($user.assignedLicenses | Where-Object { $null -ne $_ }).Count }
 			) | ForEach-Object { [pscustomobject]$_ }
-			Write-IntunerTable -Rows $profile -Property @('Property', 'Value') -HighlightFalseValue -TabTitle 'Default View'
+			Write-IntunerTable -Rows $profile -Property @('Property', 'Value') -HighlightFalseValue -TabTitle 'Profile'
 			Write-Host
 		}
 		$detailCache = @{}
 		$detailCacheIdentity = $script:irGraphCacheIdentity
 		$actionResults = [ordered]@{}
-		$selectedActionTab = 'Default View'
+		$selectedActionTab = 'Profile'
 		while ($true) {
 			Show-IntunerHeader -View ('User Lookup -> {0}' -f $user.userPrincipalName)
 			if ($script:irUiActive) {
@@ -184,11 +184,7 @@ function Invoke-UserLookup {
 				if ($result.Warnings.Count -gt 0) { Write-IntunerBold -Text $result.Caption -ForegroundColor Cyan }
 				$displayRows = @($result.Rows)
 				$displayProperties = @($result.Property)
-				if ($displayRows.Count -eq 0) {
-					$displayRows = @([pscustomobject]@{ Result = $result.EmptyMessage })
-					$displayProperties = @('Result')
-				}
-				Write-IntunerTable -Rows $displayRows -Property $displayProperties -TabTitle $resultName
+				Write-IntunerTable -Rows $displayRows -Property $displayProperties -TabTitle $resultName -EmptyMessage $result.EmptyMessage
 				foreach ($warning in $result.Warnings) { Write-Host $warning -ForegroundColor Yellow }
 				if ($result.Warnings.Count -gt 0) { Write-Host }
 			}
@@ -315,7 +311,7 @@ function Show-UserLookupMenu {
 	.SYNOPSIS
 	    Offers repeated lookups by user initials or identity.
 	.DESCRIPTION
-	    Uses the shared header and input formatting; ENTER starts another lookup and ESC or blank identity returns to Main Menu.
+	    Searches with optional * wildcards. Ctrl+R or the Reload action clears the cached user inventory; the next search retrieves fresh data.
 	.EXAMPLE
 	    Show-UserLookupMenu
 	.EXAMPLE
@@ -327,9 +323,10 @@ function Show-UserLookupMenu {
 	#>
 	while ($true) {
 		Show-IntunerHeader -View 'User Lookup'
-				$identity = Read-IntunerInput -Prompt 'Enter part of a user name, login, UPN, or email, or !refresh: '
+		$script:irUiActions.Add([pscustomobject]@{ Key = 'R'; Text = 'Reload' })
+		$identity = Read-IntunerInput -Prompt 'Search user (* = wildcard; Ctrl+R = reload): '
 		if ([string]::IsNullOrWhiteSpace($identity) -or $identity -eq 'ESC') { return }
-				if ($identity -ceq '!refresh') { $script:irLookupInventoryCache.Remove('users'); $script:irLookupSummaryCache.Remove('users'); continue }
+		if ($identity -ceq ([string][char]1 + 'RELOAD')) { $script:irLookupInventoryCache.Remove('users'); $script:irLookupSummaryCache.Remove('users'); continue }
 		if ((Invoke-UserLookup -Identity $identity.Trim()) -eq 'ESC') { return }
 	}
 }

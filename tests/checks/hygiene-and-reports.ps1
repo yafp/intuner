@@ -89,6 +89,38 @@ catch { $failures.Add(('Hygiene data flow core regression: {0}' -f $_.Exception.
 
 try {
 	& {
+		foreach ($name in @('Get-IntunerHygieneChecks', 'Get-IntunerHygieneData', 'Find-IntunerHygieneIssues')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
+		}
+		function Get-IntunerSearchCategories { @(@{ Name = 'Configuration Policies'; Endpoints = @(@{ Path = 'deviceManagement/configurationPolicies'; Property = 'name' }) }) }
+		function Get-IntunerBatchCollections {
+			param($Collections)
+			foreach ($request in $Collections) {
+				$items = [collections.generic.list[object]]::new()
+				if ($request.Path) {
+					foreach ($id in @('empty', 'blank', 'described', 'unknown')) { $items.Add(@{ id = $id; name = $id }) }
+				}
+				elseif ($request.Url -match '/empty$') { $items.Add(@{ id = 'empty'; description = $null }) }
+				elseif ($request.Url -match '/blank$') { $items.Add([pscustomobject]@{ id = 'blank'; description = '  ' }) }
+				elseif ($request.Url -match '/described$') { $items.Add(@{ id = 'described'; description = 'Documented' }) }
+				else { $items.Add(@{ id = 'unknown' }) }
+				[pscustomobject]@{ Request = $request; Items = $items; Errors = @() }
+			}
+		}
+		$checks = @(Get-IntunerHygieneChecks | Where-Object Id -eq 16)
+		$data = Get-IntunerHygieneData -Checks $checks
+		$findings = @(Find-IntunerHygieneIssues -Data $data -Checks $checks)
+		if ((@($findings | Where-Object Severity -eq 'Review' | ForEach-Object Id | Sort-Object) -join ',') -ne 'blank,empty' -or
+			@($findings | Where-Object Severity -eq 'Unassessed').Count -ne 1 -or $data.Warnings.Count -ne 1) {
+			throw ('Description checks must report blank values and mark missing metadata unassessed. Objects: {0}; categories: {1}; findings: {2}; warnings: {3}' -f (($data.Objects | ForEach-Object { $_.Id + ':' + $_.Category + ':' + $_.MetadataComplete }) -join ','), ($checks[0].Categories -join ','), (($findings | ForEach-Object { $_.Id + ':' + $_.Severity + ':' + $_.Evidence }) -join ','), $data.Warnings.Count)
+		}
+	}
+}
+catch { $failures.Add(('Hygiene missing-description regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
 		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerSearchCategories', 'Get-IntunerHygieneChecks', 'Get-IntunerHygieneData', 'Find-IntunerHygieneIssues')) {
 			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
@@ -176,7 +208,7 @@ try {
 			$irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$checks = @(Get-IntunerHygieneChecks)
-		if ($checks.Count -ne 15 -or (($checks | ForEach-Object { $_.Id }) -join ',') -ne ((1..15) -join ',') -or $checks[6].Name -ne 'Required app and uninstall assignment overlap' -or $checks[14].Name -ne 'Policies with zero applicable devices') { throw 'Hygiene checks must be consecutive after removing the age check.' }
+		if ($checks.Count -ne 16 -or (($checks | ForEach-Object { $_.Id }) -join ',') -ne ((1..16) -join ',') -or $checks[6].Name -ne 'App assignment overlap' -or $checks[15].Name -ne 'Policies without descriptions') { throw 'Hygiene checks must include the description check with consecutive IDs.' }
 		$scriptCheck = @($checks | Where-Object Id -eq 3)
 		$data = @{ Objects = @(
 			[pscustomobject]@{ Id = 'empty'; Name = 'Empty'; Category = 'Scripts'; Assignments = @(); AssignmentsComplete = $true },

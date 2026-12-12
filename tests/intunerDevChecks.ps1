@@ -143,6 +143,16 @@ foreach ($sourceFile in $sourceFiles) {
 	}
 	$functions += @($fileAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))
 }
+$additionalSyntaxFiles = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' -File -Recurse) +
+	@(Get-ChildItem -LiteralPath $irSourcePath -Filter '*.psd1' -File -Recurse | Where-Object { $_.FullName -notmatch '[\\/](?:\.old|lib)(?:[\\/]|$)' })
+foreach ($syntaxFile in $additionalSyntaxFiles) {
+	$tokens = $null
+	$parseErrors = $null
+	[void][System.Management.Automation.Language.Parser]::ParseFile($syntaxFile.FullName, [ref]$tokens, [ref]$parseErrors)
+	foreach ($parseError in $parseErrors) {
+		$failures.Add(('Syntax error in {0} at line {1}: {2}' -f $syntaxFile.FullName, $parseError.Extent.StartLineNumber, $parseError.Message))
+	}
+}
 
 $functionBodies = @{}
 foreach ($function in $functions) {
@@ -242,3 +252,8 @@ if (-not $FullTestSuite) {
 }
 
 . (Join-Path $PSScriptRoot 'checks\full-suite.ps1')
+if ($failures.Count -gt 0) {
+	$failures | ForEach-Object { Write-Output ('FAIL: {0}' -f $_) }
+	exit 1
+}
+Write-Output ('INTUNER development checks passed: {0} functions and {1} report views.' -f $functions.Count, $reportFunctions.Count)
