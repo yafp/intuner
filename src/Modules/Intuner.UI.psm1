@@ -1,7 +1,5 @@
 #requires -Version 5.1
 
-# BRWI edits: tenant label in the shared terminal header.
-
 $script:irUiActive = $false
 $script:irUiLines = [System.Collections.Generic.List[object]]::new()
 $script:irUiCurrentLine = [System.Collections.Generic.List[object]]::new()

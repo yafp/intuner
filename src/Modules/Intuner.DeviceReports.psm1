@@ -1,0 +1,732 @@
+﻿#requires -Version 5.1
+
+function Show-DeviceComplianceReport {
+	<#
+	.SYNOPSIS
+	    Summarizes compliant, non-compliant, and other compliance states by platform.
+	.DESCRIPTION
+	    Summarizes compliant, non-compliant, and other compliance states by platform. The Windows view offers an on-demand Graph setting-summary drill-down; its snapshot and coverage can differ from the device counts. Offers numbered reload and export actions or ENTER/ESC to return.
+	.EXAMPLE
+	    Invoke-IntunerReport -Action { Show-DeviceComplianceReport }
+
+	    Opens the interactive compliance report.
+	.EXAMPLE
+	    Get-Help Show-DeviceComplianceReport -Full
+
+	    Displays help for the compliance report.
+	.NOTES
+	    The drill-down requires DeviceManagementConfiguration.Read.All and never requests additional consent. Setting counts can overlap and do not cover every cause.
+	.LINK
+	    https://learn.microsoft.com/graph/api/intune-deviceconfig-devicecompliancepolicysettingstatesummary-list
+	#>
+	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
+		return
+	}
+
+	$platforms = @(Read-IntunerPlatformSelection -ReportName 'Device Compliance')
+	if ($platforms.Count -eq 0) { return }
+
+	try {
+		$devices = @(Invoke-WithSpinner -Action {
+			Get-IntunerReportDevices -Platforms $platforms -Select 'deviceName,operatingSystem,complianceState'
+		})
+	}
+	catch {
+		Write-Host ('Device Compliance report failed: {0}' -f $_.Exception.Message) -ForegroundColor Red
+		Wait-IntunerReport -ReturnMenu 'Device Reports'
+		return
+	}
+
+	Show-IntunerHeader -View ('Reports -> Device Reports -> Device Compliance -> {0}' -f ($platforms -join ', '))
+	if ('Windows' -in $platforms) { $script:irUiActions.Add([pscustomobject]@{ Key = 'L'; Text = 'Noncompliant setting reasons' }) }
+	foreach ($platform in $platforms) {
+		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
+		$total = $platformDevices.Count
+		$compliant = @($platformDevices | Where-Object { $_.complianceState -ieq 'compliant' }).Count
+		$nonCompliant = @($platformDevices | Where-Object { $_.complianceState -ieq 'noncompliant' }).Count
+		$other = $total - $compliant - $nonCompliant
+		Write-IntunerCountHeader -ItemName ('{0} devices' -f $platform)
+		Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
+		Write-IntunerReportCount -Label 'Compliant' -Count $compliant -Total $total -Color $(if ($compliant -gt 0) { 'Green' } else { 'White' })
+		Write-IntunerReportCount -Label 'Non-compliant' -Count $nonCompliant -Total $total -Color $(if ($nonCompliant -gt 0) { 'Red' } else { 'White' })
+		Write-IntunerReportCount -Label 'Other states' -Count $other -Total $total -Color $(if ($other -gt 0) { 'Yellow' } else { 'White' })
+		Write-Host
+	}
+
+	Write-Host
+	if ('Windows' -notin $platforms) { Wait-IntunerReport -ReturnMenu 'Device Reports'; return }
+	while ($true) {
+		$choice = ''
+		Wait-IntunerReport -ReturnMenu 'Device Reports' -AdditionalActionKey 'L' -AdditionalActionText 'view noncompliant setting reasons' -NavigationChoice ([ref]$choice)
+		if ($choice -ne 'L') { return }
+		if (-not (Test-GraphAccess -RequiredScopes $script:policyReportScopes)) { continue }
+		try {
+			$result = Invoke-WithSpinner -Action { Get-IntunerWindowsComplianceSettingSummaries }
+		}
+		catch {
+			Write-Host ('Noncompliant setting summaries could not be loaded: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red
+			[void](Read-IntunerInput -Prompt 'Press ENTER to return: ' -SingleKey)
+			continue
+		}
+		$notices = @(
+			'Graph setting snapshots may differ from the device report and may not include every cause of noncompliance.'
+			'Only Windows-specific settings are included; cross-platform settings are omitted. Counts can overlap.'
+		)
+		if ($result.UnavailableCounts -gt 0) { $notices += ('{0} Windows setting summaries had unavailable counts and were omitted.' -f $result.UnavailableCounts) }
+		Show-IntunerReportList -View 'Reports -> Device Reports -> Device Compliance -> Windows -> Noncompliant setting reasons' -Rows $result.Rows -Property @('Setting', 'Devices', 'Platform') -Notices $notices
+	}
+}
+
+function Show-OsVersionsReport {
+	<#
+	.SYNOPSIS
+	    Counts friendly OS release labels within each selected platform.
+	.DESCRIPTION
+	    Counts friendly OS release labels within each selected platform. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	.EXAMPLE
+	    Invoke-IntunerReport -Action { Show-OsVersionsReport }
+	.EXAMPLE
+	    Get-Help Show-OsVersionsReport -Full
+	.NOTES
+	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+	#>
+	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
+		return
+	}
+
+	$platforms = @(Read-IntunerPlatformSelection -ReportName 'OS Versions' -AllowMultiple)
+	if ($platforms.Count -eq 0) { return }
+
+	try {
+		$devices = @(Invoke-WithSpinner -Action {
+			Get-IntunerReportDevices -Platforms $platforms -Select 'operatingSystem,osVersion'
+		})
+	}
+	catch {
+		Write-Host ('OS Versions report failed: {0}' -f $_.Exception.Message) -ForegroundColor Red
+		Wait-IntunerReport -ReturnMenu 'Device Reports'
+		return
+	}
+
+	Show-IntunerHeader -View ('Reports -> Device Reports -> OS Versions -> {0}' -f ($platforms -join ', '))
+	$displayRows = [collections.generic.list[object]]::new()
+	foreach ($platform in $platforms) {
+		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
+		$total = $platformDevices.Count
+		$displayRows.Add([pscustomobject]@{ Platform = $platform; Version = 'Overall devices'; Devices = $total; Percent = if ($total -gt 0) { '100.00%' } else { '0.00%' } })
+
+		$versionRows = @($platformDevices | ForEach-Object {
+			Get-OsVersionLabel -OperatingSystem $_.operatingSystem -Version $_.osVersion
+		} | Group-Object | Sort-Object @{ Expression = 'Count'; Descending = $true }, @{ Expression = 'Name'; Descending = $false })
+		foreach ($versionRow in $versionRows) {
+			$displayRows.Add([pscustomobject]@{ Platform = $platform; Version = $versionRow.Name; Devices = $versionRow.Count; Percent = if ($total -gt 0) { '{0:N2}%' -f (100.0 * $versionRow.Count / $total) } else { '0.00%' } })
+		}
+	}
+	Write-IntunerTable -Rows $displayRows.ToArray() -Property @('Platform', 'Version', 'Devices', 'Percent') -TabTitle 'OS Versions'
+	Wait-IntunerReport -ReturnMenu 'Device Reports'
+}
+
+function Show-HardwareModelsReport {
+	<#
+	.SYNOPSIS
+	    Counts normalized manufacturer/model labels within each selected platform.
+	.DESCRIPTION
+	    Counts normalized manufacturer/model labels within each selected platform. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	.EXAMPLE
+	    Invoke-IntunerReport -Action { Show-HardwareModelsReport }
+	.EXAMPLE
+	    Get-Help Show-HardwareModelsReport -Full
+	.NOTES
+	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+	#>
+	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
+		return
+	}
+
+	$platforms = @(Read-IntunerPlatformSelection -ReportName 'Hardware Models')
+	if ($platforms.Count -eq 0) { return }
+
+	try {
+		$devices = @(Invoke-WithSpinner -Action {
+			Get-IntunerReportDevices -Platforms $platforms -Select 'operatingSystem,manufacturer,model'
+		})
+	}
+	catch {
+		Write-Host ('Hardware Models report failed: {0}' -f $_.Exception.Message) -ForegroundColor Red
+		Wait-IntunerReport -ReturnMenu 'Device Reports'
+		return
+	}
+
+	Show-IntunerHeader -View ('Reports -> Device Reports -> Hardware Models -> {0}' -f ($platforms -join ', '))
+	foreach ($platform in $platforms) {
+		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
+		$total = $platformDevices.Count
+		$modelRows = @($platformDevices | ForEach-Object {
+			$vendor = if ([string]::IsNullOrWhiteSpace([string]$_.manufacturer)) { 'Unknown vendor' } else { ([string]$_.manufacturer).Trim() }
+			$model = if ([string]::IsNullOrWhiteSpace([string]$_.model)) { 'Unknown model' } else { ([string]$_.model).Trim() }
+			[pscustomobject]@{ Vendor = $vendor; Model = $model }
+		} | Group-Object -Property Vendor, Model | Sort-Object @{ Expression = 'Count'; Descending = $true }, @{ Expression = 'Name'; Descending = $false })
+		$modelDisplayRows = @($modelRows | ForEach-Object {
+			[pscustomobject]@{ Vendor = $_.Group[0].Vendor; Model = $_.Group[0].Model; Devices = $_.Count; Percent = if ($total -gt 0) { '{0:N2}%' -f (100.0 * $_.Count / $total) } else { '0.00%' } }
+		})
+		Write-IntunerTable -Rows $modelDisplayRows -Property @('Vendor', 'Model', 'Devices', 'Percent') -TabTitle 'Hardware Models'
+		Write-Host
+	}
+
+	Write-Host
+	Wait-IntunerReport -ReturnMenu 'Device Reports'
+}
+
+function Show-DeviceSyncAgeReport {
+	<#
+	.SYNOPSIS
+	    Reports sync-age buckets or devices older than a custom threshold.
+	.DESCRIPTION
+	    Reports default sync-age buckets using completed days or a custom day threshold. Missing or invalid timestamps are counted separately in both views. Matching device details are available for CSV export, and selections are retained on reload.
+	.EXAMPLE
+	    Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }
+	.EXAMPLE
+	    Get-Help Show-DeviceSyncAgeReport -Full
+	.NOTES
+	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+	#>
+	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
+		return
+	}
+
+	$platforms = @(Read-IntunerPlatformSelection -ReportName 'Device Sync Age')
+	if ($platforms.Count -eq 0) { return }
+
+	$modeKey = 'deviceSyncAgeMode'
+	$thresholdKey = 'deviceSyncAgeThreshold'
+	$mode = if ($null -ne $script:reportSelections) { $script:reportSelections[$modeKey] }
+	if (-not $mode) {
+		Show-IntunerHeader -View ('Reports -> Device Reports -> Device Sync Age -> {0} -> View selection' -f ($platforms -join ', '))
+		Write-IntunerMenuOption -Key '1' -Text 'Default view'
+		Write-IntunerMenuOption -Key '2' -Text 'Custom threshold in days'
+		do {
+			$mode = Read-IntunerInput -Prompt 'Select a view: ' -SingleKey
+			if ($mode -in @('', 'ESC')) { return }
+			if ($mode -notin @('1', '2')) { Write-Host 'Choose 1 or 2.' -ForegroundColor Yellow }
+		} until ($mode -in @('1', '2'))
+		if ($null -ne $script:reportSelections) { $script:reportSelections[$modeKey] = $mode }
+	}
+	$threshold = 0
+	if ($mode -eq '2') {
+		$thresholdInput = if ($null -ne $script:reportSelections) { $script:reportSelections[$thresholdKey] }
+		while (-not [int]::TryParse([string]$thresholdInput, [ref]$threshold) -or $threshold -lt 1) {
+			$thresholdInput = Read-IntunerInput -Prompt 'Enter sync-age threshold in days (positive whole number): '
+			if ([string]::IsNullOrWhiteSpace($thresholdInput) -or $thresholdInput -eq 'ESC') { return }
+			if (-not [int]::TryParse([string]$thresholdInput, [ref]$threshold) -or $threshold -lt 1) {
+				Write-Host 'Enter a positive whole number of days.' -ForegroundColor Yellow
+			}
+		}
+		if ($null -ne $script:reportSelections) { $script:reportSelections[$thresholdKey] = $threshold }
+	}
+
+	try {
+		$devices = @(Invoke-WithSpinner -Action {
+			$select = if ($mode -eq '2') { 'id,deviceName,serialNumber,operatingSystem,lastSyncDateTime' } else { 'operatingSystem,lastSyncDateTime' }
+			Get-IntunerReportDevices -Platforms $platforms -Select $select
+		})
+	}
+	catch {
+		Write-Host ('Device Sync Age report failed: {0}' -f $_.Exception.Message) -ForegroundColor Red
+		Wait-IntunerReport -ReturnMenu 'Device Reports'
+		return
+	}
+
+	$now = [DateTimeOffset](Get-Date).ToUniversalTime()
+	Show-IntunerHeader -View ('Reports -> Device Reports -> Device Sync Age -> {0}' -f ($platforms -join ', '))
+	foreach ($platform in $platforms) {
+		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
+		$total = $platformDevices.Count
+		if ($platforms.Count -gt 1) { Write-IntunerBold -Text $platform -ForegroundColor Cyan }
+		if ($mode -eq '2') {
+			$matchingDevices = [System.Collections.Generic.List[object]]::new()
+			$unknownCount = 0
+			foreach ($device in $platformDevices) {
+				$lastSync = [DateTimeOffset]::MinValue
+				if (-not [DateTimeOffset]::TryParse([string]$device.lastSyncDateTime, [ref]$lastSync)) { $unknownCount++; continue }
+				if (($now - $lastSync.ToUniversalTime()).TotalDays -gt $threshold) {
+					$matchingDevices.Add([pscustomobject]@{
+						DeviceName = [string]$device.deviceName; SerialNumber = [string]$device.serialNumber
+						OperatingSystem = [string]$device.operatingSystem; LastSyncDateTime = $lastSync.ToUniversalTime().ToString('o'); Id = [string]$device.id
+					})
+				}
+			}
+			Write-IntunerCountHeader -ItemName ('{0} devices' -f $platform) -ShortPercent
+			Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
+			Write-IntunerReportCount -Label ('Not synced for more than {0} days' -f $threshold) -Count $matchingDevices.Count -Total $total -Color $(if ($matchingDevices.Count -gt 0) { 'Yellow' } else { 'White' })
+			Write-IntunerReportCount -Label 'Unknown last sync' -Count $unknownCount -Total $total -Color $(if ($unknownCount -gt 0) { 'Yellow' } else { 'White' })
+			if ($matchingDevices.Count -gt 0 -and $null -ne $script:irReportTables) {
+				$script:irReportTables.Add([pscustomobject]@{ Rows = $matchingDevices.ToArray(); Property = @('DeviceName', 'SerialNumber', 'OperatingSystem', 'LastSyncDateTime', 'Id') })
+			}
+			Write-Host
+			continue
+		}
+		$buckets = @(
+			@{ Label = '0-14 days'; Limit = 15; Color = 'Green'; Count = 0 }
+			@{ Label = '15-30 days'; Limit = 31; Color = 'Green'; Count = 0 }
+			@{ Label = '31-60 days'; Limit = 61; Color = 'Yellow'; Count = 0 }
+			@{ Label = '61-90 days'; Limit = 91; Color = 'DarkYellow'; Count = 0 }
+			@{ Label = '91-180 days'; Limit = 181; Color = 'DarkYellow'; Count = 0 }
+			@{ Label = '181+ days'; Limit = [double]::PositiveInfinity; Color = 'Red'; Count = 0 }
+		)
+		$unknownCount = 0
+
+		foreach ($device in $platformDevices) {
+			$lastSync = [DateTimeOffset]::MinValue
+			if (-not [DateTimeOffset]::TryParse([string]$device.lastSyncDateTime, [ref]$lastSync)) {
+				$unknownCount++
+				continue
+			}
+
+			$ageInDays = ($now - $lastSync.ToUniversalTime()).TotalDays
+			foreach ($bucket in $buckets) {
+				if ($ageInDays -lt $bucket.Limit) {
+					$bucket.Count++
+					break
+				}
+			}
+		}
+
+		Write-IntunerCountHeader -ItemName ('{0} devices' -f $platform) -ShortPercent
+		Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
+		foreach ($bucket in $buckets) {
+			Write-IntunerReportCount -Label $bucket.Label -Count $bucket.Count -Total $total -Color $(if ($bucket.Count -gt 0) { $bucket.Color } else { 'White' })
+		}
+		Write-IntunerReportCount -Label 'Unknown last sync' -Count $unknownCount -Total $total -Color $(if ($unknownCount -gt 0) { 'Red' } else { 'White' })
+		Write-Host
+	}
+
+	Write-Host
+	Wait-IntunerReport -ReturnMenu 'Device Reports'
+}
+
+function Show-DeviceLifecycleReport {
+	<#
+	.SYNOPSIS
+	    Uses enrolledDateTime as a proxy for device lifecycle age, not hardware manufacture age.
+	.DESCRIPTION
+	    Uses enrolledDateTime as a proxy for device lifecycle age, not hardware manufacture age. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	.EXAMPLE
+	    Invoke-IntunerReport -Action { Show-DeviceLifecycleReport }
+	.EXAMPLE
+	    Get-Help Show-DeviceLifecycleReport -Full
+	.NOTES
+	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+	#>
+	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
+		return
+	}
+
+	$platforms = @(Read-IntunerPlatformSelection -ReportName 'Enrollment-Age')
+	if ($platforms.Count -eq 0) { return }
+
+	try {
+		$devices = @(Invoke-WithSpinner -Action {
+			Get-IntunerReportDevices -Platforms $platforms -Select 'operatingSystem,enrolledDateTime'
+		})
+	}
+	catch {
+		Write-Host ('Enrollment-Age report failed: {0}' -f $_.Exception.Message) -ForegroundColor Red
+		Wait-IntunerReport -ReturnMenu 'Device Reports'
+		return
+	}
+
+	$now = [DateTimeOffset]::UtcNow
+	$oneYearAgo = $now.AddYears(-1)
+	$twoYearsAgo = $now.AddYears(-2)
+	$threeYearsAgo = $now.AddYears(-3)
+	$fourYearsAgo = $now.AddYears(-4)
+	Show-IntunerHeader -View ('Reports -> Device Reports -> Enrollment-Age -> {0}' -f ($platforms -join ', '))
+	foreach ($platform in $platforms) {
+		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
+		$total = $platformDevices.Count
+		$underOneYear = 0
+		$oneToTwoYears = 0
+		$twoToThreeYears = 0
+		$threeToFourYears = 0
+		$overFourYears = 0
+		$unknownAge = 0
+
+		foreach ($device in $platformDevices) {
+			$enrolledDate = [DateTimeOffset]::MinValue
+			if (-not [DateTimeOffset]::TryParse([string]$device.enrolledDateTime, [ref]$enrolledDate)) {
+				$unknownAge++
+				continue
+			}
+
+			$enrolledDate = $enrolledDate.ToUniversalTime()
+			if ($enrolledDate -gt $oneYearAgo) {
+				$underOneYear++
+			}
+			elseif ($enrolledDate -gt $twoYearsAgo) {
+				$oneToTwoYears++
+			}
+			elseif ($enrolledDate -gt $threeYearsAgo) {
+				$twoToThreeYears++
+			}
+			elseif ($enrolledDate -gt $fourYearsAgo) {
+				$threeToFourYears++
+			}
+			else {
+				$overFourYears++
+			}
+		}
+
+		Write-IntunerCountHeader -ItemName ('{0} devices' -f $platform)
+		Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
+		$ageBuckets = @(
+			@{ Label = 'Below 1 year'; Count = $underOneYear },
+			@{ Label = '1-2 years'; Count = $oneToTwoYears },
+			@{ Label = '2-3 years'; Count = $twoToThreeYears },
+			@{ Label = '3-4 years'; Count = $threeToFourYears },
+			@{ Label = 'Older than 4 years'; Count = $overFourYears },
+			@{ Label = 'Unknown enrollment date'; Count = $unknownAge }
+		)
+		foreach ($bucket in $ageBuckets) {
+			Write-IntunerReportCount -Label $bucket.Label -Count $bucket.Count -Total $total
+		}
+		Write-Host
+	}
+
+	Write-Host
+	Wait-IntunerReport -ReturnMenu 'Device Reports'
+}
+
+function Get-IntunerReportSyncSortTime {
+	<#
+	.SYNOPSIS
+	    Converts a device sync timestamp to a sortable instant.
+	.DESCRIPTION
+	    Missing or invalid timestamps sort after valid timestamps in descending order.
+	.PARAMETER value
+	    Managed-device lastSyncDateTime value.
+	.EXAMPLE
+	    Get-IntunerReportSyncSortTime -Value '2026-01-01T00:00:00Z'
+	.EXAMPLE
+	    Get-IntunerReportSyncSortTime -Value $null
+	.NOTES
+	    Intune sync is not the same as a device sign-in.
+	.LINK
+	    https://learn.microsoft.com/graph/api/resources/intune-devices-manageddevice
+	#>
+	param([AllowNull()][object]$value)
+	$timestamp = [DateTimeOffset]::MinValue
+	if ([DateTimeOffset]::TryParse([string]$value, [ref]$timestamp)) { return $timestamp }
+	return [DateTimeOffset]::MinValue
+}
+
+function Show-DuplicatedDevicesReport {
+	<#
+	.SYNOPSIS
+	    Lists managed devices sharing a serial number.
+	.DESCRIPTION
+	    Groups repeated nonempty serial numbers and sorts each group by most recent Intune sync. Checks Graph access and offers reload or return.
+	.EXAMPLE
+	    Invoke-IntunerReport -Action { Show-DuplicatedDevicesReport }
+	.EXAMPLE
+	    Get-Help Show-DuplicatedDevicesReport -Full
+	.NOTES
+	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+	#>
+	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
+		return
+	}
+
+	$platforms = @(Read-IntunerPlatformSelection -ReportName 'Duplicated devices')
+	if ($platforms.Count -eq 0) { return }
+
+	try {
+		$devices = @(Invoke-WithSpinner -Action {
+			Get-IntunerReportDevices -Platforms $platforms -Select 'id,deviceName,operatingSystem,serialNumber,lastSyncDateTime'
+		})
+	}
+	catch {
+		Write-Host ('Duplicated Devices report failed: {0}' -f $_.Exception.Message) -ForegroundColor Red
+		Wait-IntunerReport -ReturnMenu 'Device Reports'
+		return
+	}
+
+	Show-IntunerHeader -View ('Reports -> Device Reports -> Duplicated devices -> {0}' -f ($platforms -join ', '))
+	$groups = @($devices | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.serialNumber) } |
+		Group-Object -Property { ([string]$_.serialNumber).Trim() } | Where-Object { $_.Count -gt 1 } | Sort-Object Name)
+	$rows = @(foreach ($group in $groups) {
+		foreach ($device in @($group.Group | Sort-Object @{ Expression = { Get-IntunerReportSyncSortTime -Value $_.lastSyncDateTime }; Descending = $true }, @{ Expression = { [string]$_.deviceName } })) {
+			[pscustomobject]@{ Serial = $group.Name; Hostname = $device.deviceName; Platform = $device.operatingSystem; 'Last sync' = $device.lastSyncDateTime; Id = $device.id }
+		}
+	})
+	Write-IntunerTable -Rows $rows -Property @('Serial', 'Hostname', 'Platform', 'Last sync', 'Id') -TabTitle 'Duplicated devices'
+	Wait-IntunerReport -ReturnMenu 'Device Reports'
+}
+
+function Show-WindowsBatteryReport {
+	<#
+	.SYNOPSIS
+	    Compares Windows Endpoint Analytics battery-health scores with a user threshold.
+	.DESCRIPTION
+	    Compares Windows Endpoint Analytics battery-health scores with a user threshold. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	.EXAMPLE
+	    Invoke-IntunerReport -Action { Show-WindowsBatteryReport }
+	.EXAMPLE
+	    Get-Help Show-WindowsBatteryReport -Full
+	.NOTES
+	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+	#>
+	Show-IntunerHeader -View 'Reports -> Device Reports -> Battery -> Windows'
+	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
+		return
+	}
+
+		$thresholdInput = Read-IntunerInput -Prompt 'Enter battery-health threshold (1-100): '
+	if ([string]::IsNullOrWhiteSpace($thresholdInput) -or $thresholdInput -eq 'ESC') {
+		return
+	}
+	$threshold = 0
+	if (-not [int]::TryParse($thresholdInput, [ref]$threshold) -or $threshold -lt 1 -or $threshold -gt 100) {
+		Write-Host 'Enter a whole-number threshold from 1 to 100.' -ForegroundColor Yellow
+		return
+	}
+
+	try {
+		$reportData = Invoke-WithSpinner -Action {
+			$devices = @(Get-IntunerReportDevices -Platforms @('Windows') -Select 'deviceName,operatingSystem')
+			$scores = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/beta/deviceManagement/userExperienceAnalyticsDeviceScores?$select=deviceName,batteryHealthScore')
+			[pscustomobject]@{ Devices = $devices; Scores = $scores }
+		}
+	}
+	catch {
+		Write-Host ('Windows Battery report failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red
+		Wait-IntunerReport -ReturnMenu 'Device Reports'
+		return
+	}
+
+	$windowsDevices = @($reportData.Devices | Where-Object { $_.operatingSystem -ieq 'Windows' })
+	$total = $windowsDevices.Count
+	$aboveThreshold = 0
+	$belowThreshold = 0
+	$atThreshold = 0
+	$unavailable = 0
+	$unavailableReasons = [ordered]@{ 'No analytics record' = 0; 'Ambiguous name match' = 0; 'Score not reported' = 0 }
+	# Index once rather than scanning every analytics record for each Windows device.
+	$scoresByName = @{}
+	foreach ($record in $reportData.Scores) {
+		if ([string]::IsNullOrWhiteSpace([string]$record.deviceName)) { continue }
+		$nameKey = [string]$record.deviceName
+		if (-not $scoresByName.ContainsKey($nameKey)) { $scoresByName[$nameKey] = [System.Collections.Generic.List[object]]::new() }
+		$scoresByName[$nameKey].Add($record)
+	}
+	foreach ($device in $windowsDevices) {
+		$matchingScores = @()
+		if (-not [string]::IsNullOrWhiteSpace([string]$device.deviceName) -and $scoresByName.ContainsKey([string]$device.deviceName)) {
+			$matchingScores = @($scoresByName[[string]$device.deviceName].ToArray())
+		}
+		$reason = if ($matchingScores.Count -eq 0) { 'No analytics record' }
+		elseif ($matchingScores.Count -gt 1) { 'Ambiguous name match' }
+		elseif ((Format-EndpointAnalyticsScore -Score $matchingScores[0].batteryHealthScore) -eq 'Unavailable') { 'Score not reported' }
+		else { $null }
+		if ($null -ne $reason) {
+			$unavailable++
+			$unavailableReasons[$reason]++
+			continue
+		}
+
+		$score = [double]$matchingScores[0].batteryHealthScore
+		if ($score -gt $threshold) {
+			$aboveThreshold++
+		}
+		elseif ($score -lt $threshold) {
+			$belowThreshold++
+		}
+		else {
+			$atThreshold++
+		}
+	}
+
+	Show-IntunerHeader -View 'Reports -> Device Reports -> Battery -> Windows'
+	Write-IntunerCountHeader -ItemName 'Windows devices'
+	Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
+	Write-IntunerReportCount -Label ('Above {0}' -f $threshold) -Count $aboveThreshold -Total $total -Color Green
+	Write-IntunerReportCount -Label ('Below {0}' -f $threshold) -Count $belowThreshold -Total $total -Color Red
+	Write-IntunerReportCount -Label ('At {0}' -f $threshold) -Count $atThreshold -Total $total -Color Yellow
+	Write-IntunerReportCount -Label 'Score unavailable' -Count $unavailable -Total $total
+	foreach ($reason in $unavailableReasons.Keys) {
+		$reasonCount = $unavailableReasons[$reason]
+		Write-IntunerReportCount -Label ('  {0}' -f $reason) -Count $reasonCount -Total $total -Color Yellow
+	}
+	Write-Host 'Unavailable reasons are a breakdown of Score unavailable, not additional devices.' -ForegroundColor White
+	Write-Host 'Missing or negative scores can reflect absent battery telemetry or unsupported devices, not poor battery health.' -ForegroundColor Yellow
+	Write-Host
+	Wait-IntunerReport -ReturnMenu 'Device Reports'
+}
+
+function Show-WindowsPrimaryUserReport {
+	<#
+	.SYNOPSIS
+	    Lists Windows devices without a populated primary-user identity.
+	.DESCRIPTION
+	    Sorts Windows devices without a primary user by most recent Intune sync. Shows compliance status and lets the user filter loaded rows before exporting or returning.
+	.EXAMPLE
+	    Invoke-IntunerReport -Action { Show-WindowsPrimaryUserReport }
+	.EXAMPLE
+	    Get-Help Show-WindowsPrimaryUserReport -Full
+	.NOTES
+	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+	#>
+	Show-IntunerHeader -View 'Reports -> Device Reports -> No primary user -> Windows'
+	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
+		return
+	}
+
+	try {
+		$devices = @(Invoke-WithSpinner -Action {
+			Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,deviceName,operatingSystem,userId,userPrincipalName,userDisplayName,lastSyncDateTime,complianceState'
+		})
+	}
+	catch {
+		Write-Host ('Primary User report failed: {0}' -f $_.Exception.Message) -ForegroundColor Red
+		Wait-IntunerReport -ReturnMenu 'Device Reports'
+		return
+	}
+
+	Show-IntunerHeader -View 'Reports -> Device Reports -> No primary user -> Windows'
+	$irDeviceRowsWithoutUser = @($devices | Where-Object {
+		$_.operatingSystem -ieq 'Windows' -and
+		[string]::IsNullOrWhiteSpace([string]$_.userId) -and
+		[string]::IsNullOrWhiteSpace([string]$_.userPrincipalName) -and
+		[string]::IsNullOrWhiteSpace([string]$_.userDisplayName)
+	} | Sort-Object @{ Expression = { Get-IntunerReportSyncSortTime -Value $_.lastSyncDateTime }; Descending = $true }, @{ Expression = { [string]$_.deviceName } } |
+		ForEach-Object { [pscustomobject]@{ Hostname = $_.deviceName; 'Last sync' = $_.lastSyncDateTime; COMPLIANCE = if ($_.complianceState) { $_.complianceState } else { 'unknown' }; Id = $_.id } })
+	$properties = @('Hostname', 'Last sync', 'COMPLIANCE', 'Id')
+	if ($null -eq $script:irReportTables) { $script:irReportTables = [System.Collections.Generic.List[object]]::new() }
+	$filterText = ''
+	$editFilter = $true
+	while ($true) {
+		if ($editFilter) {
+			Show-IntunerHeader -View 'Reports -> Device Reports -> No primary user -> Windows'
+			Write-IntunerTable -Rows $irDeviceRowsWithoutUser -Property $properties -ColorCompliance -TabTitle 'Devices without primary user'
+			$enteredFilter = Read-IntunerInput -Prompt 'Filter loaded devices (type to filter; ENTER to confirm): ' -LiveFilter -InitialInputText $filterText
+			if ($enteredFilter -ne 'ESC') { $filterText = $enteredFilter }
+		}
+		$visibleRows = @()
+		if ([string]::IsNullOrWhiteSpace($filterText)) {
+			$visibleRows = $irDeviceRowsWithoutUser
+		}
+		else {
+			$visibleRows = @($irDeviceRowsWithoutUser | Where-Object {
+				$row = $_
+				@($properties | Where-Object { ([string]$row.$_).IndexOf($filterText, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -gt 0
+			})
+		}
+		Show-IntunerHeader -View 'Reports -> Device Reports -> No primary user -> Windows'
+		Write-IntunerTable -Rows $visibleRows -Property $properties -ColorCompliance -TabTitle 'Devices without primary user'
+		$script:irReportTables.Clear()
+		$script:irReportTables.Add([pscustomobject]@{
+			Rows = @($irDeviceRowsWithoutUser | Select-Object -Property $properties)
+			Property = $properties
+		})
+		$navigationChoice = ''
+		Wait-IntunerReport -ReturnMenu 'Device Reports' -AdditionalActionKey '1' -AdditionalActionText 'filter devices' -NavigationChoice ([ref]$navigationChoice)
+		if ($navigationChoice -ne '1') { return }
+		$editFilter = $true
+	}
+}
+
+function Show-PrimaryUserNotEqualLastLoggedInReport {
+	<#
+	.SYNOPSIS
+	    Lists devices whose primary user differs from their most recently logged-on user.
+	.DESCRIPTION
+	    Compares each managed device's primary-user ID with the user ID from its latest
+	    timestamped logged-on-user record. Devices without both identities are excluded.
+	    Checks Graph access and offers reload, CSV export, or return to Device Reports.
+	.EXAMPLE
+	    Invoke-IntunerReport -Action { Show-PrimaryUserNotEqualLastLoggedInReport }
+
+	    Displays all-platform devices with a confirmed primary-user/sign-in mismatch.
+	.EXAMPLE
+	    Get-Help Show-PrimaryUserNotEqualLastLoggedInReport -Full
+
+	    Displays the full help for this report.
+	.NOTES
+	    Uses the Intune managed-device beta endpoint and DeviceManagementManagedDevices.Read.All.
+	    The caller validates permissions; user IDs are compared without additional directory queries.
+	.LINK
+	    https://learn.microsoft.com/graph/api/resources/intune-devices-manageddevice?view=graph-rest-beta
+	#>
+	Show-IntunerHeader -View 'Reports -> Device Reports -> Primary user mismatch'
+	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
+		return
+	}
+
+	try {
+		$devices = @(Invoke-WithSpinner -Action {
+			Get-GraphCollection -Uri 'https://graph.microsoft.com/beta/deviceManagement/managedDevices?$select=id,deviceName,operatingSystem,userId,userPrincipalName,userDisplayName,usersLoggedOn'
+		})
+	}
+	catch {
+		Write-Host ('Primary-user mismatch report failed: {0}' -f $_.Exception.Message) -ForegroundColor Red
+		Wait-IntunerReport -ReturnMenu 'Device Reports'
+		return
+	}
+
+	$irMismatchRows = [System.Collections.Generic.List[object]]::new()
+	foreach ($device in $devices) {
+		$primaryUserId = [string]$device.userId
+		if ([string]::IsNullOrWhiteSpace($primaryUserId)) { continue }
+
+		$latestLoggedOnUser = $null
+		$latestLogOnDateTime = [datetimeoffset]::MinValue
+		foreach ($loggedOnUser in @($device.usersLoggedOn)) {
+			$loggedOnUserId = [string]$loggedOnUser.userId
+			if ([string]::IsNullOrWhiteSpace($loggedOnUserId)) { continue }
+
+			$logOnDateTime = [datetimeoffset]::MinValue
+			if (-not [datetimeoffset]::TryParse([string]$loggedOnUser.lastLogOnDateTime, [ref]$logOnDateTime)) { continue }
+			if ($null -eq $latestLoggedOnUser -or $logOnDateTime -gt $latestLogOnDateTime) {
+				$latestLoggedOnUser = $loggedOnUser
+				$latestLogOnDateTime = $logOnDateTime
+			}
+		}
+
+		if ($null -eq $latestLoggedOnUser -or $primaryUserId -ieq [string]$latestLoggedOnUser.userId) { continue }
+
+		$primaryUser = if (-not [string]::IsNullOrWhiteSpace([string]$device.userPrincipalName)) {
+			[string]$device.userPrincipalName
+		}
+		elseif (-not [string]::IsNullOrWhiteSpace([string]$device.userDisplayName)) {
+			[string]$device.userDisplayName
+		}
+		else {
+			$primaryUserId
+		}
+
+		$irMismatchRows.Add([pscustomobject]@{
+			Hostname = [string]$device.deviceName
+			Platform = [string]$device.operatingSystem
+			'Primary user' = $primaryUser
+			'Last logged in user ID' = [string]$latestLoggedOnUser.userId
+			'Last logon' = [string]$latestLoggedOnUser.lastLogOnDateTime
+		})
+	}
+	$irMismatchRows = @($irMismatchRows | Sort-Object Hostname)
+	Write-IntunerTable -Rows $irMismatchRows -Property @('Hostname', 'Platform', 'Primary user', 'Last logged in user ID', 'Last logon') -TabTitle 'Primary user mismatch'
+	Write-Host 'Devices without a primary-user ID or timestamped sign-in are excluded.' -ForegroundColor White
+	Wait-IntunerReport -ReturnMenu 'Device Reports'
+}

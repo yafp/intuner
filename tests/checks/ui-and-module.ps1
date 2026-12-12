@@ -69,6 +69,12 @@ try {
 		throw 'The root module must export only Start-Intuner.'
 	}
 	& $moduleInfo {
+		if (-not (Get-Command Get-GraphCollection -ErrorAction SilentlyContinue) -or
+			-not (Get-Command Get-IntunerGraphEndpoint -ErrorAction SilentlyContinue) -or
+			-not (Get-Command Test-GraphAccess -ErrorAction SilentlyContinue) -or
+			-not (Get-Command Connect-IntunerGraph -ErrorAction SilentlyContinue)) {
+			throw 'Core startup must load the shared Graph request and authentication layers.'
+		}
 		if ((Get-Command Show-DeviceLookupMenu -ErrorAction SilentlyContinue) -or
 			(Get-Command Show-ReportCategoriesMenu -ErrorAction SilentlyContinue) -or
 			(Get-Command Show-IntunerAuditMenu -ErrorAction SilentlyContinue)) {
@@ -82,8 +88,21 @@ try {
 		Import-IntunerFeatureModules -Group Reports
 		if (-not (Get-Command Write-IntunerTable -ErrorAction SilentlyContinue) -or
 			(Get-Command Show-DeviceLookupMenu -ErrorAction SilentlyContinue) -or
-			(Get-Command Show-IntunerGlobalSearch -ErrorAction SilentlyContinue)) {
-			throw 'Settings and About must load the shared table renderer without activating Graph feature modules.'
+			(Get-Command Show-IntunerGlobalSearch -ErrorAction SilentlyContinue) -or
+			(Get-Command Show-DeviceComplianceReport -ErrorAction SilentlyContinue) -or
+			(Get-Command Show-AppReportsMenu -ErrorAction SilentlyContinue)) {
+			throw 'Settings and About must load shared report helpers without activating Graph feature or report-view modules.'
+		}
+		Import-IntunerFeatureModules -Group ReportViews
+		if (-not (Get-Command Show-DeviceComplianceReport -ErrorAction SilentlyContinue) -or
+			-not (Get-Command Show-AppReportsMenu -ErrorAction SilentlyContinue) -or
+			(Get-Command Get-IntunerServiceHealthColor -ErrorAction SilentlyContinue)) {
+			throw 'Report Views must load device and workload reports without loading service-health views.'
+		}
+		Import-IntunerFeatureModules -Group ServiceHealth
+		if (-not (Get-Command Get-IntunerServiceHealthColor -ErrorAction SilentlyContinue) -or
+			-not (Get-Command Show-IntuneServiceHealthReport -ErrorAction SilentlyContinue)) {
+			throw 'The ServiceHealth group must load its report and status helper.'
 		}
 	}
 	$irLauncherHelp = Get-Help $appPath -Full

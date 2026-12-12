@@ -1,7 +1,5 @@
 ﻿#requires -Version 5.1
 
-# BRWI edits: initialize tenant identity and load the Windows app update report.
-
 function Format-IntunerVersion {
 	<#
 	.SYNOPSIS
@@ -158,14 +156,15 @@ $script:irShowTimings = Get-IntunerTimingPreference
 Import-Module -Name (Join-Path $PSScriptRoot 'Modules\Intuner.AppUpdateData.psm1') -Scope Local -ErrorAction Stop
 
 $script:irFeatureGroups = @{
-	Core = @('Modules\Intuner.UI.psm1', 'Modules\Intuner.Core.psm1', 'Modules\Intuner.TerminalGui.psm1')
-	Reports = @('Modules\Intuner.Reports.psm1')
-	Shared = @('Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1')
-	UserLookup = @('Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.UserLookup.psm1')
-	Audit = @('Modules\Intuner.Audit.psm1')
-	Hygiene = @('Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.Hygiene.psm1')
-	AppUpdates = @('Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.AppUpdates.psm1')
-	ServiceHealth = @('Modules\Intuner.Reports.psm1')
+	Core = @('Modules\Intuner.UI.psm1', 'Modules\Intuner.Graph.psm1', 'Modules\Intuner.Core.psm1', 'Modules\Intuner.TerminalGui.psm1')
+	Reports = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1')
+	ReportViews = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.DeviceReports.psm1', 'Modules\Intuner.WorkloadReports.psm1')
+	Shared = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1')
+	UserLookup = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.UserLookup.psm1')
+	Audit = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Audit.psm1')
+	Hygiene = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.Hygiene.psm1')
+	AppUpdates = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.AppUpdates.psm1')
+	ServiceHealth = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.ServiceHealth.psm1')
 }
 $script:irLoadedFeatureFiles = @{}
 
@@ -339,7 +338,7 @@ function Start-Intuner {
 			}
 			'4' {
 				if (-not (& $ensureGraphConnection)) { continue }
-				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Shared })
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group ReportViews })
 				Show-ReportCategoriesMenu
 			}
 			'5' {

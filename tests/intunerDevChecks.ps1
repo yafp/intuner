@@ -1,7 +1,5 @@
 ﻿#requires -Version 5.1
 
-# BRWI edits: exclude archived files and cover tenant header and Windows app update behavior.
-
 [CmdletBinding()]
 param(
 	[switch]$FullTestSuite,
