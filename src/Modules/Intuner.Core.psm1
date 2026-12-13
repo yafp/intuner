@@ -453,8 +453,6 @@ function Read-IntunerMenuSelection {
 	    Menu prompt describing shortcuts and return options.
 	.PARAMETER choiceCount
 	    Number of numbered menu entries, up to sixteen.
-	.PARAMETER noAll
-	    Disable the all-selection shortcut and omit it from the multiple-selection prompt.
 	.EXAMPLE
 	    Read-IntunerMenuSelection -Prompt 'Select search categories: ' -ChoiceCount 12
 	.EXAMPLE
@@ -464,13 +462,12 @@ function Read-IntunerMenuSelection {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_switch
 	#>
-	param([Parameter(Mandatory)][string]$prompt, [ValidateRange(1, 16)][int]$choiceCount, [switch]$noAll)
+	param([Parameter(Mandatory)][string]$prompt, [ValidateRange(1, 16)][int]$choiceCount)
 	$irSelection = Read-IntunerInput -Prompt $prompt -SingleKey
 	if ($irSelection -eq 'M') {
-		$irMultiPrompt = if ($noAll) { 'Enter selection numbers separated by commas (ENTER to confirm): ' } else { 'Enter selection numbers separated by commas, or ALL (ENTER to confirm): ' }
-		$irSelection = Read-IntunerInput -Prompt $irMultiPrompt
+		$irSelection = Read-IntunerInput -Prompt 'Enter selection numbers separated by commas, or ALL (ENTER to confirm): '
 	}
-	elseif ($irSelection -eq '0') { $irSelection = if ($noAll) { '?' } else { 'ALL' } }
+	elseif ($irSelection -eq '0') { $irSelection = 'ALL' }
 	elseif ($irSelection -match '^[A-G]$') {
 		$irNumber = [int][char]$irSelection.ToUpperInvariant() - [int][char]'A' + 10
 		$irSelection = if ($irNumber -le $choiceCount) { [string]$irNumber } else { '?' }

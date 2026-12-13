@@ -30,14 +30,10 @@ try {
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $irInputState.Modes.Add([bool]$SingleKey); return $irInputState.Answers.Dequeue() }
 		foreach ($irCase in @(@{ Key = '4'; Expected = '4' }, @{ Key = 'A'; Expected = '10' }, @{ Key = 'G'; Expected = '16' }, @{ Key = '0'; Expected = 'ALL' }, @{ Key = 'ESC'; Expected = 'ESC' })) {
 			$irInputState.Answers.Enqueue($irCase.Key)
-			if ((Read-IntunerMenuSelection -Prompt 'Select queries: ' -ChoiceCount 16) -ne $irCase.Expected -or -not $irInputState.Modes[-1]) { throw 'Menu shortcuts must resolve immediately without ENTER.' }
+			if ((Read-IntunerMenuSelection -Prompt 'Select search categories: ' -ChoiceCount 16) -ne $irCase.Expected -or -not $irInputState.Modes[-1]) { throw 'Menu shortcuts must resolve immediately without ENTER.' }
 		}
-		$irInputState.Answers.Enqueue('0')
-		if ((Read-IntunerMenuSelection -Prompt 'Select queries: ' -ChoiceCount 16 -NoAll) -ne '?') { throw 'Hygiene Scanner must reject the 0 shortcut without changing other menus.' }
-		$irInputState.Answers.Enqueue('F'); $irInputState.Answers.Enqueue('G')
-		if ((Read-IntunerMenuSelection -Prompt 'Select queries: ' -ChoiceCount 15 -NoAll) -ne '15' -or (Read-IntunerMenuSelection -Prompt 'Select queries: ' -ChoiceCount 15 -NoAll) -ne '?') { throw 'Hygiene shortcuts must end at F after removing the age check.' }
 		$irInputState.Answers.Enqueue('M'); $irInputState.Answers.Enqueue('1,10,16')
-		if ((Read-IntunerMenuSelection -Prompt 'Select queries: ' -ChoiceCount 16) -ne '1,10,16' -or -not $irInputState.Modes[-2] -or $irInputState.Modes[-1]) { throw 'M must enable editable multi-selection.' }
+		if ((Read-IntunerMenuSelection -Prompt 'Select search categories: ' -ChoiceCount 16) -ne '1,10,16' -or -not $irInputState.Modes[-2] -or $irInputState.Modes[-1]) { throw 'Global Search M must enable editable multi-selection.' }
 		function Show-IntunerHeader { param($View) }
 		function Write-IntunerMenuOption { param($Key, $Text) }
 		$script:reportSelections = @{}
@@ -275,7 +271,7 @@ catch { $failures.Add(('Remediations overview layout regression: {0}' -f $_.Exce
 try {
 	& {
 		$irParsedFunction = ($functions | Where-Object Name -eq 'Show-IntunerAppReport' | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
-		$irReport = @{ Rows = [collections.generic.list[object]]::new(); Warnings = @(); Counts = @{}; Fail = $false; Multiple = $false; Audit = $false }
+		$irReport = @{ Rows = [collections.generic.list[object]]::new(); Titles = [collections.generic.list[string]]::new(); Warnings = @(); Counts = @{}; Fail = $false; Multiple = $false; Audit = $false }
 		function Test-GraphAccess { param($RequiredScopes) $true }
 		function Show-IntunerHeader { param($View) }
 		function Invoke-WithSpinner { param($Action) & $Action }
@@ -306,20 +302,22 @@ try {
 			if ($irReport.Platform -eq 'Overall Windows devices') { $irReport.Counts[$Label] = $Count }
 		}
 		function Write-IntunerCountHeader { param($ItemName) }
-		function Write-IntunerTable { param($Rows, $Property) foreach ($row in $Rows) { $irReport.Rows.Add($row) } }
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle) if ($TabTitle) { $irReport.Titles.Add([string]$TabTitle) }; foreach ($row in $Rows) { $irReport.Rows.Add($row) } }
 		function Write-IntunerReportWarnings { param($Warnings) $irReport.Warnings = @($Warnings) }
 		function Write-Host { param($Object, $ForegroundColor) }
 		function Wait-IntunerReport { param($ReturnMenu) }
 		Show-IntunerAppReport -Kind Deployment
 		$row = $irReport.Rows[0]
-		if ($row.Failed -ne 2 -or $row.Pending -ne 3 -or $row.Success -ne 4 -or $row.Other -ne 11 -or $row.Devices -ne 20 -or $row.Errors -ne 'Unavailable') { throw 'Deployment health must display valid aggregate counts without inventing error codes.' }
-		$irReport.Rows.Clear(); $irReport.Multiple = $true
+		if ($row.Failed -ne 2 -or $row.Pending -ne 3 -or $row.Success -ne 4 -or $row.Other -ne 11 -or $row.Devices -ne 20 -or $row.Errors -ne 'Unavailable' -or
+			$irReport.Titles.Count -ne 6 -or $irReport.Titles[0] -ne 'Windows (1 apps)' -or @($irReport.Titles | Select-Object -Unique).Count -ne 6 -or
+			@($irReport.Counts.Keys | Where-Object { $_ -like 'Overall * devices' }).Count -gt 0) { throw 'Deployment health must show one unique platform/count tab, without an extra device-count summary, and retain valid aggregate counts.' }
+		$irReport.Rows.Clear(); $irReport.Titles.Clear(); $irReport.Multiple = $true
 		Show-IntunerAppReport -Kind Deployment
 		if ($irReport.Rows[0].Failed -ne 'Unavailable' -or ($irReport.Warnings -join ' ') -notmatch 'multiple or duplicate') { throw 'Multiple-version aggregates must remain unavailable rather than summing potentially overlapping devices.' }
-		$irReport.Rows.Clear(); $irReport.Fail = $true
+		$irReport.Rows.Clear(); $irReport.Titles.Clear(); $irReport.Fail = $true
 		Show-IntunerAppReport -Kind Deployment
 		if ($irReport.Rows[0].Failed -ne 'Unavailable' -or ($irReport.Warnings -join ' ') -notmatch 'report failed') { throw 'Failed aggregates must remain unavailable and display the failure.' }
-		$irReport.Rows.Clear(); $irReport.Audit = $true
+		$irReport.Rows.Clear(); $irReport.Titles.Clear(); $irReport.Audit = $true
 		$irAuditData = [pscustomobject]@{ Devices = @(); Entries = @(Get-IntunerAssignedObjects) }
 		Show-IntunerAppReport -Kind Audit -SelectedPlatforms @('Windows') -ReportData $irAuditData
 		if ($irReport.Counts['Unassigned apps'] -ne 1 -or $irReport.Counts['Assignments unavailable'] -ne 1 -or $irReport.Counts['Apps with required assignments'] -ne 1 -or @($irReport.Rows | Where-Object { $_.Application -eq 'Denied app' -and $_.Intent -eq 'Unavailable' }).Count -ne 1 -or ($irReport.Warnings -join ' ') -notmatch 'HTTP 403') { throw 'Assignment failures and partial results must be unavailable, not unassigned or included in intent counts.' }

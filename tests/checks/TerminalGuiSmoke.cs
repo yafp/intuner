@@ -177,7 +177,7 @@ namespace Intuner.TerminalGui.Tests
                 throw new Exception("Single-key and busy views must not show an input border.");
         }
 
-        public static void Run(Type sessionType, object selection, object actions, object menu, object healthAlertMenu, object health, object userActions, object userClean, object about, object[] navigationScreens, object hygieneEdit, object settings, object report, object catalog)
+        public static void Run(Type sessionType, object selection, object actions, object menu, object healthAlertMenu, object health, object userActions, object userClean, object about, object[] navigationScreens, object settings, object report, object catalog)
         {
             type = sessionType;
             driver = new SmokeDriver();
@@ -552,7 +552,7 @@ namespace Intuner.TerminalGui.Tests
                 {
                     var tabs = (TabView)Field("tabs");
                     var tab = tabs.Tabs.First();
-                    if (tab.Text.ToString().Trim() != "Example report (1)" ||
+                    if (tab.Text.ToString().Trim() != "Example report - Counts (1)" ||
                         !tab.View.Subviews.OfType<TableView>().Any() ||
                         !tab.View.Subviews.OfType<TextView>().Any(text => text.Text.ToString().Contains("Report warning")))
                         throw new Exception("Report notices must appear below their named table rather than in a separate tab.");
@@ -667,28 +667,10 @@ namespace Intuner.TerminalGui.Tests
                 });
                 if (result != "ESC") throw new Exception("Resized menu navigation must remain available.");
 
-                result = Read(navigationScreens.Last(), () => driver.SendKeys('M', ConsoleKey.M, false, false, false));
-                if (result != "M") throw new Exception("Hygiene multiple-selection shortcut must remain available.");
-                result = Read(navigationScreens.Last(), () =>
-                {
-                    var tabs = (TabView)Field("tabs");
-                    var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
-                    var grids = (Array)navigationScreens.Last().GetType().GetField("Grids").GetValue(navigationScreens.Last());
-                    var keys = (string[])grids.GetValue(0).GetType().GetField("MenuKeys").GetValue(grids.GetValue(0));
-                    table.SetSelection(0, Array.LastIndexOf(keys, "M"), false);
-                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
-                });
-                if (result != "M") throw new Exception("Selecting the hygiene multiple-query row must invoke M.");
-                result = Read(hygieneEdit, () =>
-                {
-                    var input = (TextField)Field("input");
-                    if (!input.HasFocus || !input.Visible) throw new Exception("Hygiene multiple selection must focus editable input.");
-                    driver.SendKeys('1', ConsoleKey.D1, false, false, false);
-                    driver.SendKeys(',', ConsoleKey.OemComma, false, false, false);
-                    driver.SendKeys('2', ConsoleKey.D2, false, false, false);
-                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
-                });
-                if (result != "1,2") throw new Exception("Hygiene multiple selection must submit the entered query numbers.");
+                var hygieneGrids = (Array)navigationScreens.Last().GetType().GetField("Grids").GetValue(navigationScreens.Last());
+                var hygieneKeys = (string[])hygieneGrids.GetValue(0).GetType().GetField("MenuKeys").GetValue(hygieneGrids.GetValue(0));
+                if (Array.IndexOf(hygieneKeys, "M") >= 0)
+                    throw new Exception("Hygiene must not expose a multiple-query action.");
 
                 result = Read(selection, () =>
                 {

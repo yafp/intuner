@@ -6,7 +6,7 @@ try {
 			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
 		$irAuditState = @{ Keys = [collections.generic.list[string]]::new(); Modes = [collections.generic.list[int]]::new(); Answers = [collections.generic.queue[string]]::new() }
-		$irAuditState.Answers.Enqueue('1'); $irAuditState.Answers.Enqueue('9'); $irAuditState.Answers.Enqueue('ESC')
+		$irAuditState.Answers.Enqueue('1'); $irAuditState.Answers.Enqueue('8'); $irAuditState.Answers.Enqueue('ESC')
 		function Show-IntunerHeader { param($View) }
 		function Write-Host { param($Object, $ForegroundColor) }
 		function Write-IntunerMenuOption { param($Key, $Text) $irAuditState.Keys.Add($Key) }
@@ -18,7 +18,7 @@ try {
 		function Invoke-IntunerReport { param($Action) & $Action }
 		function Show-IntunerAuditHistory { param($Mode) $irAuditState.Modes.Add($Mode) }
 		Show-IntunerAuditMenu
-		if (($irAuditState.Keys | Select-Object -First 9) -join ',' -ne '1,2,3,4,5,6,7,8,9' -or ($irAuditState.Modes -join ',') -ne '9,8') { throw 'Audit search must use key 1 and remote actions key 9.' }
+		if (($irAuditState.Keys | Select-Object -First 8) -join ',' -ne '1,2,3,4,5,6,7,8' -or ($irAuditState.Modes -join ',') -ne '8,7') { throw 'Audit search must use key 1 and remote actions key 8.' }
 		foreach ($irEntryFunction in @('Show-DeviceLookupMenu', 'Show-UserLookupMenu', 'Show-IntunerGlobalSearch', 'Show-IntunerHygieneMenu')) {
 			if ($functionBodies[$irEntryFunction] -match 'hostname \(blank or ESC|email \(ENTER or ESC|multiple; ENTER or ESC') { throw 'Entry prompts must not repeat return navigation from the footer.' }
 		}
@@ -252,7 +252,7 @@ catch { $failures.Add(('Windows app update report regression: {0}' -f $_.Excepti
 
 try {
 	& {
-		foreach ($irName in @('Get-GraphErrorDetail', 'Get-IntunerServiceHealthColor', 'Show-IntuneServiceHealthReport')) {
+		foreach ($irName in @('Get-GraphErrorDetail', 'Get-IntunerServiceHealthColor', 'Show-IntunerDesktopNotification', 'Update-IntunerServiceHealthNotificationState', 'Show-IntuneServiceHealthReport')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
 			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
@@ -278,6 +278,36 @@ try {
 		foreach ($irStatus in @('unknownFutureValue', 'newStatus', '')) {
 			if ((Get-IntunerServiceHealthColor -Status $irStatus) -ne 'Yellow') { throw "Wrong unknown color: $irStatus" }
 		}
+		$script:irServiceHealthStates = @{}
+		$script:irTheme = 'Dracula'
+		$script:irNotificationsEnabled = $false
+		$script:irCsvExportNotificationsEnabled = $true
+		$script:irServiceHealthNotificationsEnabled = $true
+		if (Show-IntunerDesktopNotification -Section CsvExport -Message 'report.csv') { throw 'App-wide disabled notifications must not be shown.' }
+		$script:irNotificationsEnabled = $true
+		$script:irCsvExportNotificationsEnabled = $false
+		$script:irServiceHealthNotificationsEnabled = $false
+		if ((Show-IntunerDesktopNotification -Section CsvExport -Message 'report.csv') -or
+			(Show-IntunerDesktopNotification -Section ServiceHealth -Message 'service issue')) { throw 'Disabled notification sections must not be shown.' }
+		$script:irCsvExportNotificationsEnabled = $true
+		$script:irServiceHealthNotificationsEnabled = $true
+		$irNotificationState = @{ Events = [collections.generic.list[string]]::new(); FailSave = $false }
+		function Get-MgContext { return @{ TenantId = 'tenant-private-id' } }
+		function Save-IntunerThemePreference { param($Theme) if ($irNotificationState.FailSave) { throw 'Mock settings write failure' } }
+		function Show-IntunerDesktopNotification { param($Section, $Message) $irNotificationState.Events.Add(('{0}:{1}' -f $Section, $Message)); return $true }
+		$irHealthState = Update-IntunerServiceHealthNotificationState -State Healthy
+		if ($irHealthState.Changed -or $irNotificationState.Events.Count -ne 0 -or @($script:irServiceHealthStates.Keys | Where-Object { $_ -match 'tenant-private-id' }).Count) { throw 'The first health result must establish a hashed, silent tenant baseline.' }
+		$irHealthState = Update-IntunerServiceHealthNotificationState -State Healthy
+		if ($irHealthState.Changed -or $irNotificationState.Events.Count -ne 0) { throw 'An unchanged health result must not notify.' }
+		$irHealthState = Update-IntunerServiceHealthNotificationState -State Issues
+		if (-not $irHealthState.Changed -or -not $irHealthState.NotificationShown -or $irNotificationState.Events.Count -ne 1 -or $irNotificationState.Events[0] -notmatch 'ServiceHealth:.*issues') { throw 'A transition to issues must notify once.' }
+		$irHealthState = Update-IntunerServiceHealthNotificationState -State Healthy
+		if (-not $irHealthState.Changed -or $irNotificationState.Events.Count -ne 2) { throw 'A transition back to healthy must notify.' }
+		$irNotificationState.FailSave = $true
+		$irSaveFailed = $false
+		try { Update-IntunerServiceHealthNotificationState -State Issues | Out-Null } catch { $irSaveFailed = $true }
+		if (-not $irSaveFailed -or $irNotificationState.Events.Count -ne 2 -or @($script:irServiceHealthStates.Values | Where-Object { $_ -ne 'Healthy' }).Count) { throw 'A failed settings write must roll back health state and suppress its notification.' }
+		$irNotificationState.FailSave = $false
 		$irState = @{ Mode = 'DetailFailure'; Output = [collections.generic.list[string]]::new(); Rows = @(); Property = @(); LinkColumn = ''; LinkUrls = @(); Pending = ''; Colors = [collections.generic.list[object]]::new() }
 		function Show-IntunerHeader { param($View) $script:irUiNotice = '' }
 		function Test-GraphAccess { param($RequiredScopes) return $true }
@@ -496,7 +526,7 @@ try {
 		Show-IntunerGlobalSearch
 		if (($irState.SelectedCategories -join ',') -ne 'Scripts') { throw 'Search shortcuts must select the category shown at that position.' }
 		if ($irState.RequestedSearchTerm -cne '"one two" *' -or @($irState.Colors | Where-Object { $_.Text -ceq 'Results for: "one two" *' }).Count -ne 1) { throw 'Results must preserve the submitted quoted phrase and wildcard after trimming surrounding whitespace.' }
-		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerSearchCategories', 'ConvertFrom-IntunerSearchQuery', 'Get-IntunerSearchRank', 'Format-IntunerCatalogDescription', 'Get-IntunerSearchResults', 'Get-IntunerBatchCollections')) {
+		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerSearchCategories', 'Get-IntunerCatalogSettingsCategory', 'Show-IntunerCatalogSettingsLookup', 'Show-IntunerGlobalSearch', 'ConvertFrom-IntunerSearchQuery', 'Get-IntunerSearchRank', 'Format-IntunerCatalogDescription', 'Get-IntunerSearchResults', 'Get-IntunerBatchCollections')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName } | Select-Object -First 1
 			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
@@ -504,8 +534,9 @@ try {
 		$script:irGraphCacheIdentity = $null
 		$script:irSearchInventoryCache = @{}
 		$irSearchTerms = @(@{ id = '1'; deviceName = 'Alpha Beta Setting' }, @{ id = '2'; deviceName = 'Beta Alpha Setting' }, @{ id = '3'; deviceName = 'Alpha Only' })
-		$irSearchSettings = @(@{ id = '1'; displayName = 'Require Wi-Fi encryption'; name = 'device_wifi_encryption'; description = 'Set wireless security'; helpText = ''; keywords = @('wireless', 'protection') }, @{ id = '2'; displayName = 'Encryption choice'; name = 'encryption'; description = 'For Wi-Fi devices'; helpText = ''; keywords = @() }, @{ id = '3'; displayName = 'Wi-Fi protection'; name = 'wireless'; description = 'Encryption control'; helpText = ''; keywords = @() }, @{ id = '4'; displayName = 'Wi-Fi network'; name = 'wireless'; description = 'Network options'; helpText = ''; keywords = @() })
+		$irSearchSettings = @(@{ id = '1'; categoryId = 'network'; displayName = 'Require Wi-Fi encryption'; name = 'device_wifi_encryption'; description = 'Set wireless security'; helpText = ''; keywords = @('wireless', 'protection') }, @{ id = '2'; categoryId = 'network'; displayName = 'Encryption choice'; name = 'encryption'; description = 'For Wi-Fi devices'; helpText = ''; keywords = @() }, @{ id = '3'; categoryId = 'network'; displayName = 'Wi-Fi protection'; name = 'wireless'; description = 'Encryption control'; helpText = ''; keywords = @() }, @{ id = '4'; categoryId = 'network'; displayName = 'Wi-Fi network'; name = 'wireless'; description = 'Network options'; helpText = ''; keywords = @() })
 		$irSearchRequests = [collections.generic.list[string]]::new()
+		function Get-GraphCollection { param($Uri) if ($Uri -match 'configurationCategories') { return @(@{ id = 'network'; displayName = 'Network' }) }; return @() }
 		function Invoke-GraphBatch {
 			param($Requests, $ApiVersion)
 			foreach ($irRequest in $Requests) {
@@ -548,30 +579,41 @@ try {
 		if ($irCleanDescription -ne 'First sentence. Second sentence.' -or $irCleanDescription -match '\s{2,}') { throw 'Catalog descriptions must remove leading lists and blank lines, collapse whitespace, and retain only two sentences.' }
 		$irLongDescription = Format-IntunerCatalogDescription -Description ('Long setting description ' + ('word ' * 100))
 		if ($irLongDescription.Length -gt 240 -or -not $irLongDescription.EndsWith('...')) { throw 'Catalog descriptions must be capped to a compact wrapped summary.' }
-		$irCatalog = @(Get-IntunerSearchCategories | Where-Object Name -eq 'Available Catalog Settings')
+		$irCatalog = @(Get-IntunerCatalogSettingsCategory)
+		if (@(Get-IntunerSearchCategories | Where-Object Name -eq 'Available Catalog Settings').Count) { throw 'Settings Catalog definitions must not appear in Global Search categories.' }
 		$irCatalogMatches = @(Get-IntunerSearchResults -Categories $irCatalog -SearchTerm 'Wi-Fi encryption')
-		if ($irCatalog.Count -ne 1 -or $irCatalog[0].Endpoints[0].Path -ne 'deviceManagement/configurationSettings' -or $irCatalogMatches[0].Matches.Count -ne 4 -or $irCatalogMatches[0].Matches[0].Rank -le $irCatalogMatches[0].Matches[1].Rank -or $irCatalogMatches[0].Matches[0].Description -ne 'Set wireless security') { throw 'Available catalog settings category, partial metadata search, or ranking failed.' }
+		if ($irCatalog.Count -ne 1 -or $irCatalog[0].Endpoints[0].Path -ne 'deviceManagement/configurationSettings' -or $irCatalogMatches[0].Matches.Count -ne 4 -or $irCatalogMatches[0].Matches[0].Rank -le $irCatalogMatches[0].Matches[1].Rank -or $irCatalogMatches[0].Matches[0].Description -ne 'Set wireless security' -or $irCatalogMatches[0].Matches[0].Category -ne 'Network') { throw 'Available catalog settings category, partial metadata search, category lookup, or ranking failed.' }
+		$irCategoryMatches = @(Get-IntunerSearchResults -Categories $irCatalog -SearchTerm 'Network')
+		if ($irCategoryMatches[0].Matches.Count -ne 4 -or @($irCategoryMatches[0].Matches | Where-Object Category -ne 'Network').Count) { throw 'Settings Catalog search must match category names as well as setting metadata.' }
 		$irCatalogPhrase = @(Get-IntunerSearchResults -Categories $irCatalog -SearchTerm '"Wi-Fi encryption"')
-		if ($irCatalogPhrase[0].Matches.Count -ne 1 -or $irSearchRequests[$irSearchRequests.Count - 1] -notmatch 'deviceManagement/configurationSettings\?\$select=id,name,displayName,description,helpText,keywords' -or $irSearchRequests[$irSearchRequests.Count - 1] -match 'category') { throw 'Available catalog settings phrase or supported metadata request failed.' }
-		$irCatalogRow = [pscustomobject]@{ Rank = 125; Name = 'Defender Wi-Fi protection'; Type = 'configurationSettings'; Description = 'Enable Wi-Fi protection for Defender'; Id = ('setting-' + ('x' * 90)) }
+		if ($irCatalogPhrase[0].Matches.Count -ne 1 -or $irSearchRequests[$irSearchRequests.Count - 1] -notmatch 'deviceManagement/configurationSettings\?\$select=id,name,displayName,description,helpText,keywords,categoryId') { throw 'Available catalog settings phrase or category-aware metadata request failed.' }
+		$irCatalogRow = [pscustomobject]@{ Rank = 125; Name = 'Defender Wi-Fi protection'; Category = 'Network'; Type = 'configurationSettings'; Description = 'Enable Wi-Fi protection for Defender'; Id = ('setting-' + ('x' * 90)) }
 		$irState.Colors.Clear()
 		Write-IntunerCatalogSearchResults -Rows @($irCatalogRow) -QueryTerms @(ConvertFrom-IntunerSearchQuery 'Wi-Fi Defender')
 		$irCatalogOutput = @($irState.Colors | ForEach-Object { $_.Text })
 		$irCatalogCombined = $irCatalogOutput -join ''
-		$irFirstCatalogRow = @($irState.Colors | Where-Object { $_.Text -match '^125\s+Defender Wi-Fi protection' }) | Select-Object -First 1
 		$irHighlightedCatalogTerms = @($irState.Colors | Where-Object { $_.Color -eq 'Green' } | ForEach-Object { $_.Text }) -join ''
-		if (-not $irFirstCatalogRow -or $irCatalogOutput[0] -notmatch '^Rank\s+Name' -or $irCatalogOutput[0] -match 'Category' -or $irCatalogCombined -notmatch 'Description: Enable Wi-Fi protection for Defender' -or $irCatalogCombined -notmatch 'ID: setting-' -or $irHighlightedCatalogTerms -notmatch 'Wi-Fi.*Defender' -or $irCatalogOutput[-1] -ne '' -or $irCatalogOutput[-2] -ne '') { throw 'Catalog results must use full-width rank/name rows, wrapped description and ID lines, term highlighting, and blank separators.' }
+		if ($irCatalogCombined -notmatch '125\s+Defender Wi-Fi protection' -or $irCatalogOutput[0] -notmatch '^Rank\s+Name' -or $irCatalogOutput[0] -notmatch 'Category' -or $irCatalogCombined -notmatch 'Network' -or $irCatalogCombined -notmatch 'ID: setting-' -or
+			$irHighlightedCatalogTerms -notmatch 'Wi-Fi' -or $irHighlightedCatalogTerms -notmatch 'Defender' -or $irCatalogOutput[-1] -ne '') {
+			throw 'Catalog results must show rank, name, category and ID, highlight terms, and retain blank separators.'
+		}
 		$irState.Colors.Clear()
 		$irAlternateCatalogRow = [pscustomobject]@{ Rank = 100; Name = 'Another setting'; Type = 'anotherCatalog'; Category = 'Network'; Description = 'Defender setting'; Id = 'setting-2' }
 		Write-IntunerCatalogSearchResults -Rows @($irCatalogRow, $irAlternateCatalogRow) -QueryTerms @(ConvertFrom-IntunerSearchQuery 'Defender')
-		if (@($irState.Colors | Where-Object { $_.Text -match '^Rank\s+Name\s+Type' }).Count -ne 1) { throw 'Catalog Type must appear only when results span multiple endpoint types.' }
-		function Get-IntunerSearchCategories { return @(@{ Name = 'Available Catalog Settings'; Scopes = @('read') }) }
-		function Get-IntunerSearchResults { param($Categories, $SearchTerm) $irMatches = [collections.generic.list[object]]::new(); $irMatches.Add($irCatalogRow); return @([pscustomobject]@{ Category = 'Available Catalog Settings'; Errors = @(); Matches = $irMatches }) }
+		if (@($irState.Colors | Where-Object { $_.Text -match '^Rank\s+Name\s+Category' }).Count -ne 1 -or @($irState.Colors | Where-Object { $_.Text -match '\b(Type|Description)\b' }).Count) { throw 'Catalog result tables must show category but hide Type and Description.' }
+		function Get-IntunerCatalogSettingsCategory { return @{ Name = 'Available Catalog Settings'; Scopes = @('read') } }
+		function Get-IntunerSearchResults {
+			param($Categories, $SearchTerm)
+			$irState.SelectedCategories = @($Categories | ForEach-Object Name)
+			$irMatches = [collections.generic.list[object]]::new()
+			$irMatches.Add($irCatalogRow)
+			return @([pscustomobject]@{ Category = 'Available Catalog Settings'; Errors = @(); Matches = $irMatches })
+		}
 		$irState.TableProperty = @(); $irState.Colors.Clear()
-		$irState.Answers.Enqueue('ALL'); $irState.Answers.Enqueue('Defender'); $irState.Answers.Enqueue('ESC')
-		Show-IntunerGlobalSearch
+		$irState.Answers.Enqueue('Defender'); $irState.Answers.Enqueue('ESC')
+		Show-IntunerCatalogSettingsLookup
 		$irGlobalCatalogOutput = @($irState.Colors | ForEach-Object { $_.Text }) -join ''
-		if ($irState.TableProperty.Count -gt 0 -or $irGlobalCatalogOutput -notmatch 'Description:.*ID: setting-') { throw 'Available Catalog Settings must use its dedicated result renderer.' }
+		if ($irState.TableProperty.Count -gt 0 -or $irGlobalCatalogOutput -notmatch 'Network.*ID: setting-' -or $irState.SelectedCategories -join ',' -ne 'Available Catalog Settings') { throw 'The standalone Settings Catalog Lookup must use its category-aware result renderer.' }
 		function New-ManagedDeviceCollectionUri { param($Platforms, $Select) return 'managedDevices' }
 		function Get-IntunerReportDevices { param($Platforms, $Select) Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $Platforms -Select $Select) }
 		function Get-IntunerAssignedObjects {

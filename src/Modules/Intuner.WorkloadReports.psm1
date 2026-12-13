@@ -47,7 +47,7 @@ function Show-RemediationsOverviewReport {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	if (-not (Test-GraphAccess -RequiredScopes $script:scriptReportScopes)) { return }
-	Show-IntunerHeader -View 'Reports -> Script Reports -> Remediations -> Windows'
+	Show-IntunerHeader -View 'Reports -> Scripts -> Remediations -> Windows'
 	try {
 		$data = Invoke-WithSpinner -Action {
 			[pscustomobject]@{
@@ -93,7 +93,7 @@ function Show-RemediationFailuresReport {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	if (-not (Test-GraphAccess -RequiredScopes $script:scriptReportScopes)) { return }
-	Show-IntunerHeader -View 'Reports -> Script Reports -> Remediation failures -> Windows'
+	Show-IntunerHeader -View 'Reports -> Scripts -> Remediation failures -> Windows'
 	try {
 		$data = Invoke-WithSpinner -Action {
 			$packages = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/beta/deviceManagement/deviceHealthScripts?$select=id,displayName,deviceHealthScriptType' | Where-Object { $_.deviceHealthScriptType -ne 'managedInstallerScript' })
@@ -135,7 +135,7 @@ function Show-PlatformScriptsOverviewReport {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	if (-not (Test-GraphAccess -RequiredScopes $script:scriptReportScopes)) { return }
-	Show-IntunerHeader -View 'Reports -> Script Reports -> Platform scripts -> Windows'
+	Show-IntunerHeader -View 'Reports -> Scripts -> Platform scripts -> Windows'
 	try {
 		$data = Invoke-WithSpinner -Action {
 			$entries = @(Get-IntunerAssignedObjects -CollectionUri 'https://graph.microsoft.com/beta/deviceManagement/deviceManagementScripts')
@@ -186,7 +186,7 @@ function Show-AppReportsMenu {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	while ($true) {
-			Show-IntunerHeader -View 'Reports -> Application Reports'
+			Show-IntunerHeader -View 'Reports -> Applications'
 		Write-IntunerMenuOption -Key '1' -Text 'Deployment Health'
 
 		Write-IntunerMenuOption -Key '2' -Text 'App overview and assignment audit'
@@ -266,11 +266,11 @@ function Show-IntunerAppReport {
 		[object]$reportData
 	)
 
-	$requiredScopes = @($script:appReportScopes + $script:deviceReportScopes)
+	$requiredScopes = if ($kind -eq 'Deployment') { @($script:appReportScopes) } else { @($script:appReportScopes + $script:deviceReportScopes) }
 	if ($kind -eq 'Audit') { $requiredScopes += $script:appAuditScopes + $script:policyReportScopes }
 	if ($kind -eq 'Audit') {
 		if ($null -eq $reportData -or $selectedPlatforms.Count -eq 0) { throw 'Assignment audit requires the loaded overview data and selected platforms.' }
-		Show-IntunerHeader -View 'Reports -> Application Reports -> App overview and assignment audit -> Assignment audit'
+		Show-IntunerHeader -View 'Reports -> Applications -> App overview and assignment audit -> Assignment audit'
 	}
 	if (-not (Test-GraphAccess -RequiredScopes $requiredScopes)) { return }
 	$view = switch ($kind) { 'Overview' { 'App overview and assignment audit' }; 'Deployment' { 'Deployment Health' }; 'Audit' { 'App assignment audit' } }
@@ -282,7 +282,7 @@ function Show-IntunerAppReport {
 	}
 	elseif ($kind -eq 'Audit') { $platforms = @($selectedPlatforms) }
 	$viewPath = if ($kind -eq 'Audit') { 'App overview and assignment audit -> Assignment audit' } else { $view }
-	Show-IntunerHeader -View ('Reports -> Application Reports -> {0} -> {1}' -f $viewPath, ($platforms -join ', '))
+	Show-IntunerHeader -View ('Reports -> Applications -> {0} -> {1}' -f $viewPath, ($platforms -join ', '))
 	$data = $null
 	$irOverviewRows = [System.Collections.Generic.List[object]]::new()
 	try {
@@ -292,7 +292,7 @@ function Show-IntunerAppReport {
 				$entries = @($reportData.Entries)
 			}
 			else {
-				$devices = @(Get-IntunerReportDevices -Platforms $platforms -Select 'id,operatingSystem')
+				$devices = if ($kind -eq 'Deployment') { @() } else { @(Get-IntunerReportDevices -Platforms $platforms -Select 'id,operatingSystem') }
 				$entries = @(Get-IntunerAssignedObjects -CollectionUri 'https://graph.microsoft.com/beta/deviceAppManagement/mobileApps' -Platforms $platforms)
 			}
 			$deployments = @{}
@@ -353,11 +353,15 @@ function Show-IntunerAppReport {
 		}
 		foreach ($platform in $platforms) {
 			$platformEntries = @($data.Entries | Where-Object { $platform -in @(Get-IntunerAppPlatforms -App $_.Item) })
-			$deviceCount = @($data.Devices | Where-Object { $_.operatingSystem -eq $platform }).Count
-			Write-IntunerReportCount -Label ('Overall {0} devices' -f $platform) -Count $deviceCount -Total $deviceCount -Bold
 			$total = $platformEntries.Count
-			Write-IntunerCountHeader -ItemName 'apps'
-			Write-IntunerReportCount -Label $(if ($kind -eq 'Overview') { '[1] Apps overall' } else { 'Apps overall' }) -Count $total -Total $total -Bold
+			if ($kind -ne 'Deployment') {
+				if ($kind -ne 'Overview') {
+					$deviceCount = @($data.Devices | Where-Object { $_.operatingSystem -eq $platform }).Count
+					Write-IntunerReportCount -Label ('Overall {0} devices' -f $platform) -Count $deviceCount -Total $deviceCount -Bold
+				}
+				Write-IntunerCountHeader -ItemName $(if ($kind -eq 'Overview') { $platform } else { 'apps' })
+				Write-IntunerReportCount -Label $(if ($kind -eq 'Overview') { '[1] Apps overall' } else { 'Apps overall' }) -Count $total -Total $total -Bold
+			}
 			if ($kind -eq 'Overview') {
 				$linked = @($platformEntries | Where-Object { -not $_.Error -and $_.Assignments.Count -gt 0 }).Count
 				$unlinked = @($platformEntries | Where-Object { -not $_.Error -and $_.Assignments.Count -eq 0 }).Count
@@ -369,7 +373,6 @@ function Show-IntunerAppReport {
 			}
 			elseif ($kind -eq 'Deployment') {
 				$requiredEntries = @($platformEntries | Where-Object { -not $_.Error -and @($_.Assignments | Where-Object { $_.intent -eq 'required' -and $_.target.'@odata.type' -notmatch 'exclusion' }).Count -gt 0 })
-				Write-IntunerReportCount -Label 'Apps with required assignments' -Count $requiredEntries.Count -Total $total
 				$rows = @(foreach ($entry in $requiredEntries) {
 					$summary = $data.Deployments[[string]$entry.Item.id]
 					[pscustomobject]@{ Name = $entry.Item.displayName; Summary = $summary; Failed = if ($null -ne $summary) { $summary.Failed } else { -1 }; Pending = if ($null -ne $summary) { $summary.Pending } else { -1 }; Successful = if ($null -ne $summary) { $summary.Successful } else { -1 } }
@@ -378,7 +381,7 @@ function Show-IntunerAppReport {
 					if ($null -eq $row.Summary) { [pscustomobject]@{ Application = $row.Name; Failed = 'Unavailable'; Pending = '-'; Success = '-'; Other = '-'; Devices = '-'; Errors = '-' }; continue }
 					[pscustomobject]@{ Application = $row.Name; Failed = $row.Failed; Pending = $row.Pending; Success = $row.Successful; Other = $row.Summary.Other; Devices = $row.Summary.Devices; Errors = 'Unavailable' }
 				}
-				Write-IntunerTable -Rows @($deploymentRows) -Property @('Application', 'Failed', 'Pending', 'Success', 'Other', 'Devices', 'Errors')
+				Write-IntunerTable -Rows @($deploymentRows) -Property @('Application', 'Failed', 'Pending', 'Success', 'Other', 'Devices', 'Errors') -TabTitle ('{0} ({1} apps)' -f $platform, $requiredEntries.Count)
 			}
 			else {
 				Write-IntunerReportCount -Label 'Unassigned apps' -Count @($platformEntries | Where-Object { -not $_.Error -and $_.Assignments.Count -eq 0 }).Count -Total $total -Color Yellow
@@ -448,7 +451,7 @@ function Show-IntunerAppReport {
 			if ($irChoice -notin @('1', '2', '3', '4')) { continue }
 			$irListName = switch ($irChoice) { '1' { 'Apps overall' }; '2' { 'Apps linked' }; '3' { 'Apps unlinked' }; '4' { 'Assignments unavailable' } }
 			$irSelectedRows = @($irOverviewRows | Where-Object { $irChoice -eq '1' -or ($irChoice -eq '2' -and $_.Assignment -eq 'Linked') -or ($irChoice -eq '3' -and $_.Assignment -eq 'Unlinked') -or ($irChoice -eq '4' -and $_.Assignment -eq 'Unavailable') } | Sort-Object @{ Expression = { [string]$_.Platform } }, @{ Expression = { [string]$_.Application } }, @{ Expression = { [string]$_.Id } })
-			Show-IntunerReportList -View ('Reports -> Application Reports -> App overview and assignment audit -> {0} -> {1}' -f ($platforms -join ', '), $irListName) -Rows $irSelectedRows -Property @('Platform', 'Application', 'Assignment', 'Id')
+			Show-IntunerReportList -View ('Reports -> Applications -> App overview and assignment audit -> {0} -> {1}' -f ($platforms -join ', '), $irListName) -Rows $irSelectedRows -Property @('Platform', 'Application', 'Assignment', 'Id')
 		}
 	}
 	Wait-IntunerReport -ReturnMenu 'Application Reports'
@@ -555,7 +558,7 @@ function Show-CompliancePoliciesReport {
 		return
 	}
 
-	Show-IntunerHeader -View ('Reports -> Policy Reports -> Compliance Policies -> {0}' -f ($platforms -join ', '))
+	Show-IntunerHeader -View ('Reports -> Policies -> Compliance Policies -> {0}' -f ($platforms -join ', '))
 	foreach ($platform in $platforms) {
 		$platformPolicies = @($reportData.Policies | Where-Object { (Get-CompliancePolicyPlatform -Policy $_) -eq $platform })
 		$deviceTotal = @($reportData.Devices | Where-Object { $_.operatingSystem -eq $platform }).Count

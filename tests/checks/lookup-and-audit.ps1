@@ -45,13 +45,18 @@ try {
 		}
 		function Show-IntunerHeader { param($View) }
 		function Write-IntunerMenuOption { param($Key, $Text) Write-Host ("[$Key] $Text") }
-		function Read-IntunerMenuSelection { param($Prompt, $ChoiceCount, [switch]$NoAll) $irProbe.Prompt = $Prompt; return 'ESC' }
+		function Read-IntunerMenuSelection { param($Prompt, $ChoiceCount) $irProbe.Prompt = $Prompt; return 'ESC' }
+		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $irProbe.Prompt = $Prompt; return 'ESC' }
 		foreach ($irMenu in @('Show-IntunerGlobalSearch', 'Show-IntunerHygieneMenu')) {
 			$irProbe.Lines.Clear()
 			& $irMenu
 			$irAllIndex = $irProbe.Lines.FindIndex([Predicate[string]]{ param($irText) $irText -match '^\[0\]' })
 			if (($irMenu -eq 'Show-IntunerGlobalSearch' -and ($irAllIndex -le 0 -or $irProbe.Lines[$irAllIndex - 1] -ne '')) -or ($irMenu -eq 'Show-IntunerHygieneMenu' -and $irAllIndex -ge 0) -or @($irProbe.Lines | Where-Object { $_ -match '^\[[1-9A-G]\] \d+ - ' }).Count) { throw 'Search and Hygiene menus must show the correct All option and omit duplicate numbers.' }
-			if ($irMenu -eq 'Show-IntunerHygieneMenu' -and $irProbe.Prompt -ne 'Select queries: ') { throw 'Hygiene prompt must remain concise.' }
+			if ($irMenu -eq 'Show-IntunerHygieneMenu') {
+				$unusedIndex = $irProbe.Lines.FindIndex([Predicate[string]]{ param($irText) $irText -eq '# Unused objects' })
+				$suspiciousIndex = $irProbe.Lines.FindIndex([Predicate[string]]{ param($irText) $irText -eq '# Suspicious configurations' })
+				if ($irProbe.Prompt -ne 'Select query: ' -or $unusedIndex -ne 0 -or $suspiciousIndex -le $unusedIndex -or $irProbe.Lines[$suspiciousIndex - 1] -ne '' -or @($irProbe.Lines | Where-Object { $_ -match '^\[M\]' }).Count) { throw 'Hygiene must omit the initial heading gap and multiple-query action while retaining its section separator.' }
+			}
 		}
 		function Test-GraphAccess { param($RequiredScopes) return $true }
 		function Get-MgContext { return @{ AuthType = 'Delegated'; Account = 'user' } }
@@ -217,21 +222,25 @@ try {
 		function Write-Host { param($Object, $ForegroundColor) }
 		function Write-IntunerTable { param($Rows, $Property, [switch]$ColorResult) if (-not $ColorResult) { throw 'Remote-action Result colors are disabled.' }; $irState.Tables.Add(@($Rows)) }
 		function Wait-IntunerReport { param($ReturnMenu) }
-		Show-IntunerAuditHistory -Mode 8
+		Show-IntunerAuditHistory -Mode 7
 		if ($irState.Requests -ne 1 -or (($irState.Tables | ForEach-Object { $_.Count }) -join ',') -ne '7,1,1,1,1,1,1,1,7' -or ((1..7 | ForEach-Object { $irState.Tables[$_][0].Activity }) -join ',') -ne 'syncDevice,retire,wipe,reboot,shutDown,remoteLock,locateDevice' -or (($irState.Actions | ForEach-Object Key) -join ',') -ne '1,2,3,4,5,6,7,8') { throw 'Remote-action keys must filter cached events exclusively, reset, and expose every action.' }
-		$irState.Tables.Clear(); $irState.Answers.Enqueue('10')
+		$irState.Tables.Clear(); $irState.Answers.Enqueue('10'); $irState.Answers.Enqueue('C')
 		function Write-IntunerTable { param($Rows, $Property, [switch]$ColorResult) $irState.Tables.Add(@($Rows)) }
-		Show-IntunerAuditHistory -Mode 2
+		Show-IntunerAuditHistory -Mode 1
 		if ($irState.Tables.Count -ne 1 -or $irState.Tables[0].Count -ne 4 -or 'syncDevice' -notin $irState.Tables[0].Activity) { throw 'The configurable lookback must render its matching audit events, not just their count.' }
+		$irState.Tables.Clear(); $irState.Answers.Enqueue('10'); $irState.Answers.Enqueue('A')
+		Show-IntunerAuditHistory -Mode 1
+		if ($irState.Tables.Count -ne 1 -or $irState.Tables[0].Count -ne 7) { throw 'Activity-by-date must switch between all activity and likely changes.' }
 		$irState.Columns = [collections.generic.list[object]]::new(); $irState.ResultColors = [collections.generic.list[bool]]::new()
 		function Write-IntunerTable { param($Rows, $Property, [switch]$ColorResult) $irState.Columns.Add(@($Property)); $irState.ResultColors.Add([bool]$ColorResult) }
-		foreach ($irMode in 1..9) {
-			if ($irMode -ne 1) { $irState.Answers.Enqueue('30') }
-			if ($irMode -in @(4, 9)) { $irState.Answers.Enqueue('test') }
-			if ($irMode -eq 8) { $irState.Answers.Enqueue('ESC') }
+		foreach ($irMode in 1..8) {
+			$irState.Answers.Enqueue('30')
+			if ($irMode -eq 1) { $irState.Answers.Enqueue('A') }
+			if ($irMode -in @(3, 8)) { $irState.Answers.Enqueue('test') }
+			if ($irMode -eq 7) { $irState.Answers.Enqueue('ESC') }
 			Show-IntunerAuditHistory -Mode $irMode
 			$irHasChangedFields = 'ChangedFields' -in $irState.Columns[$irMode - 1]
-			if ($irHasChangedFields -ne ($irMode -in @(1, 3, 8)) -or $irState.ResultColors[$irMode - 1] -ne ($irMode -in @(2, 4, 5, 6, 7, 8, 9)) -or 'EventId' -notin $irState.Columns[$irMode - 1]) { throw "Audit columns or result colors are incorrect for mode $irMode." }
+			if ($irHasChangedFields -ne ($irMode -in @(1, 2, 7)) -or $irState.ResultColors[$irMode - 1] -ne ($irMode -in @(3, 4, 5, 6, 7, 8)) -or 'EventId' -notin $irState.Columns[$irMode - 1]) { throw "Audit columns or result colors are incorrect for mode $irMode." }
 		}
 	}
 }
@@ -258,9 +267,13 @@ try {
 		function Write-Host { param($Object, $ForegroundColor) if ($Object) { $probe.Messages.Add([string]$Object) } }
 		function Wait-IntunerReport { param($ReturnMenu) }
 		function Get-GraphErrorDetail { param($ErrorRecord) $ErrorRecord.Exception.Message }
+		$probe.Answers = [collections.generic.queue[string]]::new()
+		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $probe.Answers.Dequeue() }
+		$probe.Answers.Enqueue('30'); $probe.Answers.Enqueue('A')
 		Show-IntunerAuditHistory -Mode 1
 		if ($probe.Rows.Count -ne 2) { throw 'Audit streaming must preserve all complete pages.' }
 		$probe.Rows = @(); $probe.Messages.Clear(); $probe.FailNext = $true
+		$probe.Answers.Enqueue('30'); $probe.Answers.Enqueue('A')
 		Show-IntunerAuditHistory -Mode 1
 		if ($probe.Rows.Count -ne 0 -or ($probe.Messages -join ' ') -notmatch 'Mock audit page failure') { throw 'Audit must not display staged rows after a later page fails.' }
 	}
@@ -269,7 +282,7 @@ catch { $failures.Add(('Audit page streaming core regression: {0}' -f $_.Excepti
 
 try {
 	& {
-		foreach ($irName in @('Get-IntunerUserDevices', 'Get-IntunerSearchCategories', 'Get-IntunerHygieneChecks', 'Show-IntunerHygieneMenu', 'Read-IntunerMenuSelection')) {
+		foreach ($irName in @('Get-IntunerUserDevices', 'Get-IntunerSearchCategories', 'Get-IntunerHygieneChecks', 'Show-IntunerHygieneMenu')) {
 			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		function Get-MgContext { return @{ Scopes = @('Device.Read.All', 'DeviceManagementManagedDevices.Read.All') } }
@@ -286,17 +299,17 @@ try {
 		function Get-GraphCollection { param($Uri) if ($Uri -match '/users/user/managedDevices') { throw '404' }; return @() }
 		$irDevices = Get-IntunerUserDevices -User @{ id = 'user'; userPrincipalName = 'person@example.com' }
 		if ($irDevices.Rows.Count -ne 0 -or $irDevices.Warnings.Count -ne 1 -or $irDevices.Warnings[0] -notmatch 'relationship not found.*incomplete' -or $irDevices.Warnings[0] -match 'internal response') { throw 'A missing relationship is incomplete coverage, not a confirmed empty inventory or raw backend output.' }
-		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Scans = [collections.generic.list[string]]::new(); Prompts = [collections.generic.list[string]]::new() }
-		foreach ($irAnswer in @('0', 'M', 'ALL', 'M', '1,2', 'ESC')) { $irState.Answers.Enqueue($irAnswer) }
+		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Scans = [collections.generic.list[string]]::new(); Prompts = [collections.generic.list[string]]::new(); Options = [collections.generic.list[string]]::new(); SingleKeys = [collections.generic.list[bool]]::new() }
+		foreach ($irAnswer in @('0', 'M', 'A', '1', 'ESC')) { $irState.Answers.Enqueue($irAnswer) }
 		function Show-IntunerHeader { param($View) }
-		function Write-IntunerMenuOption { param($Key, $Text) }
+		function Write-IntunerMenuOption { param($Key, $Text) $irState.Options.Add([string]$Key) }
 		function Write-IntunerBold { param($Text, $ForegroundColor) }
 		function Write-Host { param($Object, $ForegroundColor) }
-		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $irState.Prompts.Add($Prompt); return $irState.Answers.Dequeue() }
+		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $irState.Prompts.Add($Prompt); $irState.SingleKeys.Add([bool]$SingleKey); return $irState.Answers.Dequeue() }
 		function Invoke-IntunerReport { param($Action) & $Action }
 		function Show-IntunerHygieneScan { param($Checks) $irState.Scans.Add(($Checks.Id -join ',')) }
 		Show-IntunerHygieneMenu
-		if (($irState.Scans -join '|') -ne '1,2' -or @($irState.Prompts | Where-Object { $_ -match '^Enter selection' -and $_ -match 'ALL' }).Count) { throw 'Hygiene must reject 0 and ALL, while retaining multiple explicit selections.' }
+		if (($irState.Scans -join '|') -ne '10|1' -or $irState.Options -contains 'M' -or ($irState.Prompts -join '|') -ne 'Select query: |Select query: |Select query: |Select query: |Select query: ' -or @($irState.SingleKeys | Where-Object { -not $_ }).Count -gt 0) { throw 'Hygiene must reject multi-selection and run one immediate check at a time.' }
 	}
 }
 catch { $failures.Add(('User device order and Hygiene selection core regression: {0}' -f $_.Exception.Message)) }
@@ -323,7 +336,7 @@ catch { $failures.Add(('User device inventory reuse core regression: {0}' -f $_.
 try {
 	& {
 		foreach ($irName in @('Show-IntunerAppReport', 'Show-WindowsPrimaryUserReport', 'Show-DuplicatedDevicesReport', 'Get-IntunerReportSyncSortTime', 'Get-IntunerAppPlatforms')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
-		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Lists = [collections.generic.list[object]]::new(); Tables = [collections.generic.list[object]]::new(); Inputs = [collections.generic.list[object]]::new(); FilterResponse = ''; Select = ''; Requests = 0 }
+		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Lists = [collections.generic.list[object]]::new(); Tables = [collections.generic.list[object]]::new(); Counts = [collections.generic.list[string]]::new(); Inputs = [collections.generic.list[object]]::new(); FilterResponse = ''; Select = ''; Requests = 0 }
 		function Test-GraphAccess { param($RequiredScopes) return $true }
 		function Read-IntunerPlatformSelection { param($ReportName, $ReturnMenu) return @('Windows', 'iOS') }
 		function Show-IntunerHeader { param($View) }
@@ -340,7 +353,7 @@ try {
 			@{ id = '7'; deviceName = 'Other 2'; operatingSystem = 'Windows'; serialNumber = 'xyz'; lastSyncDateTime = '2026-03-01T00:00:00Z'; userDisplayName = 'Person' }
 		) }
 		function Get-IntunerAssignedObjects { param($CollectionUri) return @(@{ Item = @{ id = 'a'; displayName = 'Linked'; '@odata.type' = '#microsoft.graph.win32LobApp' }; Assignments = @(@{ id = 'assignment' }) }, @{ Item = @{ id = 'b'; displayName = 'Unlinked'; '@odata.type' = '#microsoft.graph.iosLobApp' }; Assignments = @() }) }
-		function Write-IntunerReportCount { param($Label, $Count, $Total, $Color, [switch]$Bold) }
+		function Write-IntunerReportCount { param($Label, $Count, $Total, $Color, [switch]$Bold) $irState.Counts.Add([string]$Label) }
 		function Write-IntunerCountHeader { param($ItemName) }
 		function Write-IntunerBold { param($Text, $ForegroundColor) }
 		function Write-Host { param($Object, $ForegroundColor) }
@@ -360,7 +373,7 @@ try {
 		function Show-IntunerReportList { param($View, $Rows, $Property) $irState.Lists.Add(@($Rows)) }
 		foreach ($irAnswer in @('1', '2', '3', 'ESC')) { $irState.Answers.Enqueue($irAnswer) }
 		Show-IntunerAppReport -Kind Overview
-		if ($irState.Requests -ne 1 -or (($irState.Lists | ForEach-Object Count) -join ',') -ne '2,1,1' -or $irState.Lists[1][0].Application -ne 'Linked' -or $irState.Lists[2][0].Application -ne 'Unlinked') { throw ('App drill-downs returned requests={0}, counts={1}.' -f $irState.Requests, (($irState.Lists | ForEach-Object Count) -join ',')) }
+		if ($irState.Requests -ne 1 -or (($irState.Lists | ForEach-Object Count) -join ',') -ne '2,1,1' -or $irState.Lists[1][0].Application -ne 'Linked' -or $irState.Lists[2][0].Application -ne 'Unlinked' -or @($irState.Counts | Where-Object { $_ -like 'Overall * devices' }).Count -gt 0) { throw ('App overview must omit device-count tabs and retain drill-downs; requests={0}, counts={1}.' -f $irState.Requests, (($irState.Lists | ForEach-Object Count) -join ',')) }
 		$irState.Lists.Clear(); $irState.Tables.Clear(); $irState.Requests = 0
 		$irState.FilterResponse = 'Latest'
 		Show-WindowsPrimaryUserReport
@@ -491,6 +504,7 @@ try {
 	& {
 		foreach ($name in @('Show-HardwareModelsReport', 'Show-OsVersionsReport')) { $irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$irOutput = [collections.generic.list[string]]::new()
+		$irTabTitles = [collections.generic.list[string]]::new()
 		function Test-GraphAccess { param($RequiredScopes) return $true }
 		function Read-IntunerPlatformSelection { param($ReportName) return 'Windows' }
 		function New-ManagedDeviceCollectionUri { param($Platforms, $Select) return 'devices' }
@@ -503,6 +517,7 @@ try {
 		function Write-IntunerReportCount { param($Label, $Count, $Total, $Color, [switch]$Bold) $irOutput.Add($Label) }
 		function Write-IntunerTable {
 			param($Rows, $Property, $TabTitle)
+			$irTabTitles.Add([string]$TabTitle)
 			$irOutput.Add(($Property -join ' '))
 			foreach ($row in $Rows) { $irOutput.Add(('{0} {1}' -f $row.Vendor, $row.Model)) }
 		}
@@ -510,13 +525,14 @@ try {
 		function Wait-IntunerReport { param($ReturnMenu) }
 		Show-HardwareModelsReport
 		if (($irOutput -join ' ') -notmatch 'Vendor Model Devices Percent' -or @($irOutput | Where-Object { $_ -match 'Vendor A.*Model X' }).Count -ne 1 -or @($irOutput | Where-Object { $_ -match 'Vendor B.*Model X' }).Count -ne 1 -or 'Overall devices' -in $irOutput) { throw 'Hardware models must group by vendor and model without a separate overall count.' }
-		$irOutput.Clear()
+		if ($irTabTitles.Count -ne 1 -or $irTabTitles[0] -ne 'Windows (2)') { throw 'Hardware tabs must identify their platform and device count.' }
+		$irOutput.Clear(); $irTabTitles.Clear()
 		function Read-IntunerPlatformSelection { param($ReportName, [switch]$AllowMultiple) return @('Windows', 'iOS') }
-		function Get-GraphCollection { param($Uri) return @(@{ operatingSystem = 'Windows'; osVersion = '10' }, @{ operatingSystem = 'Windows'; osVersion = '10' }, @{ operatingSystem = 'iOS'; osVersion = '17' }) }
+		function Get-GraphCollection { param($Uri) return @(@{ operatingSystem = 'Windows'; osVersion = '10' }, @{ operatingSystem = 'Windows'; osVersion = '10' }, @{ operatingSystem = 'Windows'; osVersion = '11' }, @{ operatingSystem = 'iOS'; osVersion = '17' }) }
 		function Get-OsVersionLabel { param($OperatingSystem, $Version) return $Version }
-		function Write-IntunerTable { param($Rows, $Property, $TabTitle) $irOutput.Add($TabTitle); foreach ($row in $Rows) { $irOutput.Add(('{0}:{1}:{2}' -f $row.Platform, $row.Version, $row.Devices)) } }
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle) $irTabTitles.Add([string]$TabTitle); $irOutput.Add($TabTitle); foreach ($row in $Rows) { $irOutput.Add(('{0}:{1}:{2}' -f $row.Platform, $row.Version, $row.Devices)) } }
 		Show-OsVersionsReport
-		if (($irOutput -join '|') -ne 'OS Versions|Windows:Overall devices:2|Windows:10:2|iOS:Overall devices:1|iOS:17:1') { throw 'OS Versions must combine the selected platforms and their version counts in one named table.' }
+		if (($irOutput -join '|') -ne 'Windows (2)|Windows:Overall devices:3|Windows:10:2|Windows:11:1|iOS (1)|iOS:Overall devices:1|iOS:17:1' -or ($irTabTitles -join '|') -ne 'Windows (2)|iOS (1)') { throw 'OS Versions must render one platform-specific table with the distinct OS-version count in its title.' }
 	}
 }
 catch { $failures.Add(('Hardware vendor core regression: {0}' -f $_.Exception.Message)) }
@@ -647,8 +663,8 @@ try {
 		function Start-Process { param($FilePath, $ErrorAction) $irState.Urls.Add($FilePath); if ($irState.Fail) { throw 'Browser launch failed' } }
 		function Exit-Intuner { }
 		foreach ($irLink in @(
-			@{ Key = 'P'; Label = "What's new: Production"; Url = 'https://learn.microsoft.com/en-us/intune/whats-new/' }
-			@{ Key = 'D'; Label = "What's new: Development"; Url = 'https://learn.microsoft.com/en-us/intune/whats-new/in-development' }
+			@{ Key = 'P'; Label = "Microsoft - What's new in Production"; Url = 'https://learn.microsoft.com/en-us/intune/whats-new/' }
+			@{ Key = 'D'; Label = "Microsoft - What's new in Development"; Url = 'https://learn.microsoft.com/en-us/intune/whats-new/in-development' }
 		)) {
 			foreach ($irFail in @($false, $true)) {
 				$irState.Fail = $irFail; $irState.Options.Clear(); $irState.Urls.Clear(); $irState.Messages.Clear(); $irState.Answers.Clear()
@@ -685,7 +701,7 @@ try {
 		if ($irMembershipIndex -lt 0 -or $irSnapshotIndex -le $irMembershipIndex) { throw 'Device and user memberships must be refreshed before assignment inventories are reused.' }
 		if ($functionBodies['Invoke-DeviceLookup'] -match 'userExperienceAnalyticsDeviceScores|Write-EndpointAnalyticsScore') { throw 'Endpoint Analytics must not load in the basic Device Lookup view.' }
 		$irAuditViews = @(Get-IntunerAuditViews)
-		if ($irAuditViews.Count -ne 9 -or $irAuditViews[1] -ne 'Changes by date' -or $functionBodies['Show-IntunerAuditHistory'] -notmatch 'Enter audit lookback days \(1-365') { throw 'Audit must expose one configurable lookback option for changes.' }
+		if ($irAuditViews.Count -ne 8 -or $irAuditViews[0] -ne 'Intune activity by date' -or $functionBodies['Show-IntunerAuditHistory'] -notmatch 'Enter audit lookback days \(1-365' -or $functionBodies['Show-IntunerAuditHistory'] -notmatch 'Changes only') { throw 'Audit must expose a configurable lookback and all-activity/changes-only choice.' }
 	}
 }
 catch { $failures.Add(('Batched query and configurable audit core regression: {0}' -f $_.Exception.Message)) }

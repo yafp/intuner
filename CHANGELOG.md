@@ -58,6 +58,9 @@
   - [#40](https://github.com/yafp/intuner/issues/40) - Show info URL for each scope
 
 - **General/Misc:**
+  - [#58](https://github.com/yafp/intuner/issues/58) - Show tray notifications for CSV exports
+  - [#59](https://github.com/yafp/intuner/issues/59) - Settings - New tab "Notifications"
+  - [#60](https://github.com/yafp/intuner/issues/60) - Notifications - On Intune Service Health issues
   - [#56](https://github.com/yafp/intuner/issues/56) - Introduce in-app popups via SCACE in all tables
   - [#52](https://github.com/yafp/intuner/issues/52) - Themes - Introducing storing user-selected themes
   - [#39](https://github.com/yafp/intuner/issues/39) - Introducing basic support for themes within "Settings"

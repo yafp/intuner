@@ -620,7 +620,7 @@ function Write-IntunerScreen {
 			if ($pageCount -gt 1) { 'Page {0}/{1} | PgUp/PgDn | ESC | ENTER new search' -f ($page + 1), $pageCount } else { 'ESC to return | ENTER for new search' }
 		} elseif ($pageCount -gt 1) { 'Page {0}/{1} | PgUp | PgDn | ESC to return' -f ($page + 1), $pageCount } else { 'ESC to return' }
 	}
-	$menuViews = @('Main Menu', 'Global Search', 'Device Lookup', 'Device Lookup (only Intune-managed devices)', 'User Lookup', 'Reports -> Report Categories', 'Reports -> Application Reports', 'Reports -> Device Reports', 'Reports -> Policy Reports', 'Reports -> Script Reports', 'Audit & Change History', 'Hygiene Scanner')
+	$menuViews = @('Main Menu', 'Global Search', 'Settings Catalog Lookup', 'Device Lookup', 'Device Lookup (only Intune-managed devices)', 'User Lookup', 'Reports -> Report Categories', 'Reports -> Applications', 'Reports -> Devices', 'Reports -> Policies', 'Reports -> Scripts', 'Audit & Change History', 'Hygiene Scanner')
 	$loadTime = ''
 	if ($null -ne $script:irUiLastLoadDurationSeconds -and $script:irUiLastLoadView -eq $script:irUiView -and $script:irUiView -notin $menuViews) {
 		$loadTime = '{0:0.##} sec' -f $script:irUiLastLoadDurationSeconds

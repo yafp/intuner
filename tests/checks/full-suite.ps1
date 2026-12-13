@@ -30,19 +30,19 @@ $mainMenuOptions = @(foreach ($command in $mainMenuCommands) {
 	'{0}:{1}' -f $key, $text
 })
 $expectedMainMenuOptions = @(
-	'1:Global Search', '2:Device Lookup', '3:User Lookup', '4:Reports',
-	'5:Audit & Change History', '6:Hygiene Scanner', 'A:About Intuner',
-	'S:Settings', 'H:Intune Service Health', "P:What's new: Production", "D:What's new: Development",
+	'1:Global Search', '2:Device Lookup', '3:User Lookup', '4:Settings Catalog Lookup',
+	'5:Reports', '6:Audit & Change History', '7:Hygiene Scanner', 'A:About Intuner',
+	'S:Settings', 'H:Intune Service Health', "P:Microsoft - What's new in Production", "D:Microsoft - What's new in Development",
 	'E:Exit Intuner'
 )
 if (($mainMenuOptions -join '|') -ne ($expectedMainMenuOptions -join '|')) {
 	$failures.Add('Main Menu options must match the requested entries and order.')
 }
-if ($mainMenuText -notmatch "(?s)Write-IntunerMenuOption -Key '6'.*?Write-IntunerMenuSpacer.*?Write-IntunerMenuOption -Key 'A'" -or
+if ($mainMenuText -notmatch "(?s)Write-IntunerMenuOption -Key '7'.*?Write-IntunerMenuSpacer.*?Write-IntunerMenuOption -Key 'A'" -or
 	$mainMenuText -notmatch "(?s)Write-IntunerMenuOption -Key 'D'.*?Write-IntunerMenuSpacer.*?Write-IntunerMenuOption -Key 'E'") {
 	$failures.Add('Main Menu must separate the About and Exit groups with blank lines.')
 }
-foreach ($menuFunction in @('Show-IntunerGlobalSearch', 'Show-DeviceLookupMenu', 'Show-UserLookupMenu', 'Show-ReportCategoriesMenu', 'Show-IntunerAuditMenu', 'Show-IntunerHygieneMenu', 'Show-IntuneServiceHealthReport')) {
+foreach ($menuFunction in @('Show-IntunerGlobalSearch', 'Show-IntunerCatalogSettingsLookup', 'Show-DeviceLookupMenu', 'Show-UserLookupMenu', 'Show-ReportCategoriesMenu', 'Show-IntunerAuditMenu', 'Show-IntunerHygieneMenu', 'Show-IntuneServiceHealthReport')) {
 	if ($mainMenuText -notmatch [regex]::Escape($menuFunction)) {
 		$failures.Add(('Main Menu must route to {0}.' -f $menuFunction))
 	}

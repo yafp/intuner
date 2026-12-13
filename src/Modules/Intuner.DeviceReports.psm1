@@ -37,7 +37,7 @@ function Show-DeviceComplianceReport {
 		return
 	}
 
-	Show-IntunerHeader -View ('Reports -> Device Reports -> Device Compliance -> {0}' -f ($platforms -join ', '))
+	Show-IntunerHeader -View ('Reports -> Devices -> Device Compliance -> {0}' -f ($platforms -join ', '))
 	if ('Windows' -in $platforms) { $script:irUiActions.Add([pscustomobject]@{ Key = 'L'; Text = 'Noncompliant setting reasons' }) }
 	foreach ($platform in $platforms) {
 		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
@@ -73,7 +73,7 @@ function Show-DeviceComplianceReport {
 			'Only Windows-specific settings are included; cross-platform settings are omitted. Counts can overlap.'
 		)
 		if ($result.UnavailableCounts -gt 0) { $notices += ('{0} Windows setting summaries had unavailable counts and were omitted.' -f $result.UnavailableCounts) }
-		Show-IntunerReportList -View 'Reports -> Device Reports -> Device Compliance -> Windows -> Noncompliant setting reasons' -Rows $result.Rows -Property @('Setting', 'Devices', 'Platform') -Notices $notices
+		Show-IntunerReportList -View 'Reports -> Devices -> Device Compliance -> Windows -> Noncompliant setting reasons' -Rows $result.Rows -Property @('Setting', 'Devices', 'Platform') -Notices $notices
 	}
 }
 
@@ -110,21 +110,20 @@ function Show-OsVersionsReport {
 		return
 	}
 
-	Show-IntunerHeader -View ('Reports -> Device Reports -> OS Versions -> {0}' -f ($platforms -join ', '))
-	$displayRows = [collections.generic.list[object]]::new()
+	Show-IntunerHeader -View ('Reports -> Devices -> OS Versions -> {0}' -f ($platforms -join ', '))
 	foreach ($platform in $platforms) {
 		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
 		$total = $platformDevices.Count
-		$displayRows.Add([pscustomobject]@{ Platform = $platform; Version = 'Overall devices'; Devices = $total; Percent = if ($total -gt 0) { '100.00%' } else { '0.00%' } })
-
 		$versionRows = @($platformDevices | ForEach-Object {
 			Get-OsVersionLabel -OperatingSystem $_.operatingSystem -Version $_.osVersion
 		} | Group-Object | Sort-Object @{ Expression = 'Count'; Descending = $true }, @{ Expression = 'Name'; Descending = $false })
+		$displayRows = [collections.generic.list[object]]::new()
+		$displayRows.Add([pscustomobject]@{ Platform = $platform; Version = 'Overall devices'; Devices = $total; Percent = if ($total -gt 0) { '100.00%' } else { '0.00%' } })
 		foreach ($versionRow in $versionRows) {
 			$displayRows.Add([pscustomobject]@{ Platform = $platform; Version = $versionRow.Name; Devices = $versionRow.Count; Percent = if ($total -gt 0) { '{0:N2}%' -f (100.0 * $versionRow.Count / $total) } else { '0.00%' } })
 		}
+		Write-IntunerTable -Rows $displayRows.ToArray() -Property @('Platform', 'Version', 'Devices', 'Percent') -TabTitle ('{0} ({1})' -f $platform, $versionRows.Count)
 	}
-	Write-IntunerTable -Rows $displayRows.ToArray() -Property @('Platform', 'Version', 'Devices', 'Percent') -TabTitle 'OS Versions'
 	Wait-IntunerReport -ReturnMenu 'Device Reports'
 }
 
@@ -161,7 +160,7 @@ function Show-HardwareModelsReport {
 		return
 	}
 
-	Show-IntunerHeader -View ('Reports -> Device Reports -> Hardware Models -> {0}' -f ($platforms -join ', '))
+	Show-IntunerHeader -View ('Reports -> Devices -> Hardware Models -> {0}' -f ($platforms -join ', '))
 	foreach ($platform in $platforms) {
 		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
 		$total = $platformDevices.Count
@@ -173,7 +172,7 @@ function Show-HardwareModelsReport {
 		$modelDisplayRows = @($modelRows | ForEach-Object {
 			[pscustomobject]@{ Vendor = $_.Group[0].Vendor; Model = $_.Group[0].Model; Devices = $_.Count; Percent = if ($total -gt 0) { '{0:N2}%' -f (100.0 * $_.Count / $total) } else { '0.00%' } }
 		})
-		Write-IntunerTable -Rows $modelDisplayRows -Property @('Vendor', 'Model', 'Devices', 'Percent') -TabTitle 'Hardware Models'
+		Write-IntunerTable -Rows $modelDisplayRows -Property @('Vendor', 'Model', 'Devices', 'Percent') -TabTitle ('{0} ({1})' -f $platform, $total)
 		Write-Host
 	}
 
@@ -207,7 +206,7 @@ function Show-DeviceSyncAgeReport {
 	$thresholdKey = 'deviceSyncAgeThreshold'
 	$mode = if ($null -ne $script:reportSelections) { $script:reportSelections[$modeKey] }
 	if (-not $mode) {
-		Show-IntunerHeader -View ('Reports -> Device Reports -> Device Sync Age -> {0} -> View selection' -f ($platforms -join ', '))
+		Show-IntunerHeader -View ('Reports -> Devices -> Device Sync Age -> {0} -> View selection' -f ($platforms -join ', '))
 		Write-IntunerMenuOption -Key '1' -Text 'Default view'
 		Write-IntunerMenuOption -Key '2' -Text 'Custom threshold in days'
 		do {
@@ -243,7 +242,7 @@ function Show-DeviceSyncAgeReport {
 	}
 
 	$now = [DateTimeOffset](Get-Date).ToUniversalTime()
-	Show-IntunerHeader -View ('Reports -> Device Reports -> Device Sync Age -> {0}' -f ($platforms -join ', '))
+	Show-IntunerHeader -View ('Reports -> Devices -> Device Sync Age -> {0}' -f ($platforms -join ', '))
 	foreach ($platform in $platforms) {
 		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
 		$total = $platformDevices.Count
@@ -348,7 +347,7 @@ function Show-DeviceLifecycleReport {
 	$twoYearsAgo = $now.AddYears(-2)
 	$threeYearsAgo = $now.AddYears(-3)
 	$fourYearsAgo = $now.AddYears(-4)
-	Show-IntunerHeader -View ('Reports -> Device Reports -> Enrollment-Age -> {0}' -f ($platforms -join ', '))
+	Show-IntunerHeader -View ('Reports -> Devices -> Enrollment-Age -> {0}' -f ($platforms -join ', '))
 	foreach ($platform in $platforms) {
 		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
 		$total = $platformDevices.Count
@@ -460,7 +459,7 @@ function Show-DuplicatedDevicesReport {
 		return
 	}
 
-	Show-IntunerHeader -View ('Reports -> Device Reports -> Duplicated devices -> {0}' -f ($platforms -join ', '))
+	Show-IntunerHeader -View ('Reports -> Devices -> Duplicated devices -> {0}' -f ($platforms -join ', '))
 	$groups = @($devices | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.serialNumber) } |
 		Group-Object -Property { ([string]$_.serialNumber).Trim() } | Where-Object { $_.Count -gt 1 } | Sort-Object Name)
 	$rows = @(foreach ($group in $groups) {
@@ -487,7 +486,7 @@ function Show-WindowsBatteryReport {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	Show-IntunerHeader -View 'Reports -> Device Reports -> Battery -> Windows'
+	Show-IntunerHeader -View 'Reports -> Devices -> Battery -> Windows'
 	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
 		return
 	}
@@ -557,7 +556,7 @@ function Show-WindowsBatteryReport {
 		}
 	}
 
-	Show-IntunerHeader -View 'Reports -> Device Reports -> Battery -> Windows'
+	Show-IntunerHeader -View 'Reports -> Devices -> Battery -> Windows'
 	Write-IntunerCountHeader -ItemName 'Windows devices'
 	Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
 	Write-IntunerReportCount -Label ('Above {0}' -f $threshold) -Count $aboveThreshold -Total $total -Color Green
@@ -589,7 +588,7 @@ function Show-WindowsPrimaryUserReport {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	Show-IntunerHeader -View 'Reports -> Device Reports -> No primary user -> Windows'
+	Show-IntunerHeader -View 'Reports -> Devices -> No primary user -> Windows'
 	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
 		return
 	}
@@ -605,7 +604,7 @@ function Show-WindowsPrimaryUserReport {
 		return
 	}
 
-	Show-IntunerHeader -View 'Reports -> Device Reports -> No primary user -> Windows'
+	Show-IntunerHeader -View 'Reports -> Devices -> No primary user -> Windows'
 	$irDeviceRowsWithoutUser = @($devices | Where-Object {
 		$_.operatingSystem -ieq 'Windows' -and
 		[string]::IsNullOrWhiteSpace([string]$_.userId) -and
@@ -619,7 +618,7 @@ function Show-WindowsPrimaryUserReport {
 	$editFilter = $true
 	while ($true) {
 		if ($editFilter) {
-			Show-IntunerHeader -View 'Reports -> Device Reports -> No primary user -> Windows'
+			Show-IntunerHeader -View 'Reports -> Devices -> No primary user -> Windows'
 			Write-IntunerTable -Rows $irDeviceRowsWithoutUser -Property $properties -ColorCompliance -TabTitle 'Devices without primary user'
 			$enteredFilter = Read-IntunerInput -Prompt 'Filter loaded devices (type to filter; ENTER to confirm): ' -LiveFilter -InitialInputText $filterText
 			if ($enteredFilter -ne 'ESC') { $filterText = $enteredFilter }
@@ -634,7 +633,7 @@ function Show-WindowsPrimaryUserReport {
 				@($properties | Where-Object { ([string]$row.$_).IndexOf($filterText, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -gt 0
 			})
 		}
-		Show-IntunerHeader -View 'Reports -> Device Reports -> No primary user -> Windows'
+		Show-IntunerHeader -View 'Reports -> Devices -> No primary user -> Windows'
 		Write-IntunerTable -Rows $visibleRows -Property $properties -ColorCompliance -TabTitle 'Devices without primary user'
 		$script:irReportTables.Clear()
 		$script:irReportTables.Add([pscustomobject]@{
@@ -670,7 +669,7 @@ function Show-PrimaryUserNotEqualLastLoggedInReport {
 	.LINK
 	    https://learn.microsoft.com/graph/api/resources/intune-devices-manageddevice?view=graph-rest-beta
 	#>
-	Show-IntunerHeader -View 'Reports -> Device Reports -> Primary user mismatch'
+	Show-IntunerHeader -View 'Reports -> Devices -> Primary user mismatch'
 	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
 		return
 	}

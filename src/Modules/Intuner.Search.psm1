@@ -9,7 +9,7 @@ function Get-IntunerSearchCategories {
 	.SYNOPSIS
 	    Defines the category menu for Global-search.
 	.DESCRIPTION
-	    Covers common Intune inventories, including legacy and modern configuration policies and available settings catalog definitions. Searches object names and catalog-setting metadata, not configured policy instances, script contents, assignments, or Entra objects.
+	    Covers common Intune inventories, including legacy and modern configuration policies. Searches object names only; catalog setting definitions are available separately. Configured policy instances, script contents, assignments, and Entra objects are not searched.
 	.EXAMPLE
 	    Get-IntunerSearchCategories
 	.EXAMPLE
@@ -28,11 +28,28 @@ function Get-IntunerSearchCategories {
 		@{ Group = 'DEVICES & ENROLLMENT'; Name = 'Enrollment Configurations'; Scopes = $script:serviceConfigScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceEnrollmentConfigurations'; Property = 'displayName' }) }
 		@{ Group = 'POLICIES & CONFIGURATION'; Name = 'Configuration Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceConfigurations'; Property = 'displayName' }, @{ Path = 'deviceManagement/configurationPolicies'; Property = 'name' }, @{ Path = 'deviceManagement/groupPolicyConfigurations'; Property = 'displayName' }) }
 		@{ Group = 'POLICIES & CONFIGURATION'; Name = 'Compliance Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceCompliancePolicies'; Property = 'displayName' }) }
-		@{ Group = 'POLICIES & CONFIGURATION'; Name = 'Available Catalog Settings'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/configurationSettings'; Property = 'displayName'; SearchProperties = @('name', 'displayName', 'description', 'helpText', 'keywords'); AllowPartialMatches = $true }) }
 		@{ Group = 'POLICIES & CONFIGURATION'; Name = 'Windows Update Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/windowsFeatureUpdateProfiles'; Property = 'displayName' }, @{ Path = 'deviceManagement/windowsQualityUpdateProfiles'; Property = 'displayName' }, @{ Path = 'deviceManagement/windowsDriverUpdateProfiles'; Property = 'displayName' }) }
 		@{ Group = 'SCRIPTS & REMEDIATIONS'; Name = 'Scripts'; Scopes = $script:scriptReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceManagementScripts'; Property = 'displayName' }, @{ Path = 'deviceManagement/deviceShellScripts'; Property = 'displayName' }) }
 		@{ Group = 'SCRIPTS & REMEDIATIONS'; Name = 'Remediations'; Scopes = $script:scriptReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceHealthScripts'; Property = 'displayName' }) }
 	)
+}
+
+function Get-IntunerCatalogSettingsCategory {
+	<#
+	.SYNOPSIS
+	    Defines the Settings Catalog reference lookup.
+	.DESCRIPTION
+	    Searches available setting definitions, category names, and metadata, not configured policy instances.
+	.EXAMPLE
+	    Get-IntunerCatalogSettingsCategory
+	.EXAMPLE
+	    Get-Help Get-IntunerCatalogSettingsCategory -Full
+	.NOTES
+	    Uses the Settings Catalog Graph definition and category collections and policy read scope.
+	.LINK
+	    https://learn.microsoft.com/graph/api/resources/intune-deviceconfig-devicemanagementconfigurationsettingdefinition?view=graph-rest-beta
+	#>
+	@{ Group = 'POLICIES & CONFIGURATION'; Name = 'Available Catalog Settings'; Scopes = $script:policyReportScopes; CategoryEndpoint = 'deviceManagement/configurationCategories'; Endpoints = @(@{ Path = 'deviceManagement/configurationSettings'; Property = 'displayName'; CategoryIdProperty = 'categoryId'; SearchProperties = @('name', 'displayName', 'description', 'helpText', 'keywords'); AllowPartialMatches = $true }) }
 }
 
 function ConvertFrom-IntunerSearchQuery {
@@ -184,6 +201,23 @@ function Get-IntunerSearchResults {
 	if ($irSearchQueryTerms.Count -eq 0) { throw 'Enter at least one search word or quoted phrase.' }
 	$irSearchResults = @($categories | ForEach-Object { [pscustomobject]@{ Category = $_.Name; Matches = [System.Collections.Generic.List[object]]::new(); Errors = [System.Collections.Generic.List[string]]::new(); Seen = @{} } })
 	if ($null -eq $script:irSearchInventoryCache) { $script:irSearchInventoryCache = @{} }
+	$irCatalogCategoryNames = @{}
+	$irFailedCategoryLookups = @{}
+	for ($categoryIndex = 0; $categoryIndex -lt $categories.Count; $categoryIndex++) {
+		if (-not $categories[$categoryIndex].CategoryEndpoint) { continue }
+		try {
+			$categoryUri = 'https://graph.microsoft.com/beta/{0}?$select=id,displayName' -f $categories[$categoryIndex].CategoryEndpoint
+			foreach ($catalogCategory in @(Get-GraphCollection -Uri $categoryUri)) {
+				if (-not [string]::IsNullOrWhiteSpace([string]$catalogCategory.id) -and -not [string]::IsNullOrWhiteSpace([string]$catalogCategory.displayName)) {
+					$irCatalogCategoryNames[[string]$catalogCategory.id] = [string]$catalogCategory.displayName
+				}
+			}
+		}
+		catch {
+			$irSearchResults[$categoryIndex].Errors.Add(('Settings Catalog categories: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)))
+			$irFailedCategoryLookups[$categoryIndex] = $true
+		}
+	}
 	$irSearchIdentity = $script:irGraphCacheIdentity
 	$irSearchCacheAllowed = -not [string]::IsNullOrWhiteSpace([string]$irSearchIdentity)
 	$irSearchCacheLimit = 32MB
@@ -219,6 +253,12 @@ function Get-IntunerSearchResults {
 			$name = [string]$item.($page.Property)
 			if ([string]::IsNullOrWhiteSpace($name) -and $page.SearchProperties -contains 'name') { $name = [string]$item.name }
 			$searchText = @($page.SearchProperties | ForEach-Object { @($item.($_)) -join ' ' }) -join ' '
+			$categoryName = ''
+			if ($page.CategoryIdProperty) {
+				$categoryId = [string]$item.($page.CategoryIdProperty)
+				if ($irCatalogCategoryNames.ContainsKey($categoryId)) { $categoryName = [string]$irCatalogCategoryNames[$categoryId] }
+				if ($categoryName) { $searchText = '{0} {1}' -f $searchText, $categoryName }
+			}
 			$itemKey = '{0}/{1}' -f $page.Endpoint, $item.id
 			$rank = Get-IntunerSearchRank -Name $name -SearchableText $searchText -QueryTerms $irSearchQueryTerms -AllowPartialMatches:$page.AllowPartialMatches
 			if ($rank -gt 0 -and -not $result.Seen.ContainsKey($itemKey)) {
@@ -226,15 +266,18 @@ function Get-IntunerSearchResults {
 				$description = [string]$item.description
 				if ([string]::IsNullOrWhiteSpace($description)) { $description = [string]$item.helpText }
 				if ($page.AllowPartialMatches) { $description = Format-IntunerCatalogDescription -Description $description }
-				$result.Matches.Add([pscustomobject]@{ Rank = $rank; Name = $name; Id = $item.id; Type = $page.Endpoint.Split('/')[-1]; Description = $description })
+				$categoryDisplayName = if ($page.CategoryIdProperty) { if ($categoryName) { $categoryName } else { 'Uncategorized' } } else { '' }
+				$result.Matches.Add([pscustomobject]@{ Rank = $rank; Name = $name; Category = $categoryDisplayName; Id = $item.id; Type = $page.Endpoint.Split('/')[-1]; Description = $description })
 			}
 		}
 	}
 	for ($categoryIndex = 0; $categoryIndex -lt $categories.Count; $categoryIndex++) {
+		if ($irFailedCategoryLookups.ContainsKey($categoryIndex)) { continue }
 		foreach ($endpoint in $categories[$categoryIndex].Endpoints) {
 			$searchProperties = if ($endpoint.SearchProperties) { @($endpoint.SearchProperties) } else { @($endpoint.Property) }
 			$selectProperties = @('id') + @($searchProperties | Select-Object -Unique)
-			$page = @{ CategoryIndex = $categoryIndex; Endpoint = $endpoint.Path; Property = $endpoint.Property; SearchProperties = $searchProperties; AllowPartialMatches = [bool]$endpoint.AllowPartialMatches; Url = ('/{0}?$select={1}' -f $endpoint.Path, ($selectProperties -join ',')); Stage = @{ Cacheable = $irSearchCacheAllowed; StartedAtUtc = [datetime]::UtcNow; SizeBytes = 0; Items = [System.Collections.Generic.List[object]]::new() } }
+			if ($endpoint.CategoryIdProperty) { $selectProperties += [string]$endpoint.CategoryIdProperty }
+			$page = @{ CategoryIndex = $categoryIndex; Endpoint = $endpoint.Path; Property = $endpoint.Property; SearchProperties = $searchProperties; CategoryIdProperty = [string]$endpoint.CategoryIdProperty; AllowPartialMatches = [bool]$endpoint.AllowPartialMatches; Url = ('/{0}?$select={1}' -f $endpoint.Path, ($selectProperties -join ',')); Stage = @{ Cacheable = $irSearchCacheAllowed; StartedAtUtc = [datetime]::UtcNow; SizeBytes = 0; Items = [System.Collections.Generic.List[object]]::new() } }
 			$cached = if ($irSearchCacheAllowed) { $script:irSearchInventoryCache[$page.Url] } else { $null }
 			if ($null -ne $cached) {
 				$page.Stage.Cacheable = $false
@@ -256,11 +299,11 @@ function Get-IntunerSearchResults {
 function Write-IntunerCatalogSearchResults {
 	<#
 	.SYNOPSIS
-	    Displays available catalog settings as full-width result blocks.
+	    Displays catalog settings with rank, name, category, and identifier; full metadata remains available in record details.
 	.DESCRIPTION
 	    Shows rank and name, with endpoint type only when multiple types are present, followed by wrapped description and ID lines. Every matching query term is highlighted in descriptions.
 	.PARAMETER rows
-	    Ranked catalog-setting matches containing name, description, and ID.
+	    Ranked catalog-setting matches containing name, category, type, description, and ID.
 	.PARAMETER queryTerms
 	    Parsed words and quoted phrases to highlight in descriptions.
 	.EXAMPLE
@@ -268,7 +311,7 @@ function Write-IntunerCatalogSearchResults {
 	.EXAMPLE
 	    Get-Help Write-IntunerCatalogSearchResults -Full
 	.NOTES
-	    Graph configuration-setting definitions do not expose a category property.
+	    Category names are resolved from each setting definition's categoryId.
 	.LINK
 	    https://learn.microsoft.com/graph/api/overview?view=graph-rest-beta
 	#>
@@ -284,11 +327,10 @@ function Write-IntunerCatalogSearchResults {
 	if ($script:irUiRenderingTable) { $script:irUiCurrentItemId = ('{0}:record:0' -f $script:irUiTableRecordPrefix) }
 	$layout = Get-IntunerLayout -Width $Host.UI.RawUI.WindowSize.Width -Height $Host.UI.RawUI.WindowSize.Height
 	$width = if ($script:irUiRenderingTable) { $script:irUiTableWidth } else { [math]::Max(20, $layout.ContentWidth - 2) }
-	$types = @($rows | ForEach-Object { [string]$_.Type } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
-	$showType = $types.Count -gt 1 -and $width -ge 52
-	$nameWidth = [math]::Max(8, $width - 6 - $(if ($showType) { 22 } else { 0 }))
-	$columnFormat = if ($showType) { '{0,-6} {1,-' + $nameWidth + '} {2,-20}' } else { '{0,-6} {1,-' + $nameWidth + '}' }
-	$header = if ($showType) { $columnFormat -f 'Rank', 'Name', 'Type' } else { $columnFormat -f 'Rank', 'Name' }
+	$categoryWidth = 20
+	$nameWidth = [math]::Max(8, $width - 6 - $categoryWidth - 2)
+	$columnFormat = '{0,-6} {1,-' + $nameWidth + '} {2,-' + $categoryWidth + '}'
+	$header = $columnFormat -f 'Rank', 'Name', 'Category'
 	Write-IntunerBold -Text $header.TrimEnd() -ForegroundColor Cyan
 	Write-Host ('-' * $width) -ForegroundColor Cyan
 
@@ -316,43 +358,19 @@ function Write-IntunerCatalogSearchResults {
 			$offset = $nextMatch.Index + $nextMatch.Length
 		}
 	}
-	$writeWrapped = {
-		param([string]$label, [string]$text, [switch]$highlight)
-		$prefix = '  {0}: ' -f $label
-		$continuation = ' ' * $prefix.Length
-		$remaining = [string]$text
-		$firstLine = $true
-		while ($firstLine -or $remaining.Length -gt 0) {
-			$linePrefix = if ($firstLine) { $prefix } else { $continuation }
-			$available = [math]::Max(1, $width - $linePrefix.Length)
-			$take = [math]::Min($available, $remaining.Length)
-			if ($remaining.Length -gt $available) {
-				$spaceIndex = $remaining.LastIndexOf(' ', $available - 1, $available)
-				if ($spaceIndex -gt 0) { $take = $spaceIndex }
-			}
-			Write-Host $linePrefix -NoNewline
-			$lineText = $remaining.Substring(0, $take)
-			if ($highlight) { & $writeHighlighted $lineText }
-			else { Write-Host $lineText -ForegroundColor White -NoNewline }
-			Write-Host
-			$remaining = $remaining.Substring($take).TrimStart()
-			$firstLine = $false
-		}
-	}
-
 	$rowIndex = 0
 	foreach ($row in $rows) {
 		if ($script:irUiRenderingTable) { $script:irUiCurrentItemId = ('{0}:record:{1}' -f $script:irUiTableRecordPrefix, $rowIndex) }
 		$name = [string]$row.Name
 		if ($name.Length -gt $nameWidth) { $name = $name.Substring(0, $nameWidth - 3) + '...' }
-		if ($showType) {
-			$type = [string]$row.Type
-			if ($type.Length -gt 20) { $type = $type.Substring(0, 17) + '...' }
-			Write-Host (($columnFormat -f $row.Rank, $name, $type).TrimEnd()) -ForegroundColor White
-		}
-		else { Write-Host (($columnFormat -f $row.Rank, $name).TrimEnd()) -ForegroundColor White }
-		& $writeWrapped 'Description' ([string]$row.Description) -Highlight
-		& $writeWrapped 'ID' ([string]$row.Id)
+		$category = [string]$row.Category
+		if ($category.Length -gt $categoryWidth) { $category = $category.Substring(0, $categoryWidth - 3) + '...' }
+		Write-Host ('{0,-6} ' -f $row.Rank) -ForegroundColor White -NoNewline
+		& $writeHighlighted $name
+		Write-Host ' ' -NoNewline
+		& $writeHighlighted $category
+		Write-Host
+		Write-Host ('  ID: {0}' -f $row.Id) -ForegroundColor White
 		Write-Host
 		$rowIndex++
 	}
@@ -361,50 +379,65 @@ function Write-IntunerCatalogSearchResults {
 function Show-IntunerGlobalSearch {
 	<#
 	.SYNOPSIS
-	    Runs the main-menu Global-search workflow.
+	    Runs the Global Search or Settings Catalog Lookup workflow.
 	.DESCRIPTION
-	    Accepts immediate category shortcuts, 0 for ALL or M for comma-separated numbers, then a query of words and quoted phrases. Checks only selected read scopes, uses the shared spinner, and ranks matches within each category. Numbered actions reload with the same scope and term or start a new search. N remains supported.
+	    Global Search accepts immediate category shortcuts, 0 for ALL or M for comma-separated numbers. Selecting only Devices opens Device Lookup directly. CatalogOnly searches the Settings Catalog reference category. Both search workflows accept words and quoted phrases, check only required read scopes, use the shared spinner, and rank matches.
+	.PARAMETER catalogOnly
+	    Search only available Settings Catalog definitions instead of showing the Global Search category menu.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-IntunerGlobalSearch }
 	.EXAMPLE
+	    Show-IntunerGlobalSearch -CatalogOnly
+	.EXAMPLE
 	    Get-Help Show-IntunerGlobalSearch -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Names only; coverage is the displayed category list, not every Graph resource.
+	    PowerShell 5.1 or newer. Global Search searches names only; catalog lookup searches setting-definition metadata.
 	.LINK
 	    https://learn.microsoft.com/graph/api/overview?view=graph-rest-beta
 	#>
-	Show-IntunerHeader -View 'Global Search'
-	$categories = @(Get-IntunerSearchCategories)
-	$group = ''
-	for ($categoryIndex = 0; $categoryIndex -lt $categories.Count; $categoryIndex++) {
-		if ($categories[$categoryIndex].Group -and $categories[$categoryIndex].Group -ne $group) {
-			if ($categoryIndex -gt 0) { Write-Host }
-			$group = $categories[$categoryIndex].Group
-			Write-IntunerBold -Text $group -ForegroundColor Cyan
-		}
-		$irKey = if ($categoryIndex -lt 9) { [string]($categoryIndex + 1) } else { [string][char](65 + $categoryIndex - 9) }
-		Write-IntunerMenuOption -Key $irKey -Text $categories[$categoryIndex].Name
+	param([switch]$catalogOnly)
+	$searchView = if ($catalogOnly) { 'Settings Catalog Lookup' } else { 'Global Search' }
+	Show-IntunerHeader -View $searchView
+	if ($catalogOnly) {
+		$selectedCategories = @(Get-IntunerCatalogSettingsCategory)
 	}
-	Write-Host
-	Write-IntunerMenuOption -Key '0' -Text 'All categories'
-	Write-IntunerMenuOption -Key 'M' -Text 'Select multiple categories'
-	$irSelectionPrompt = 'Select search categories (press a listed key, 0 for All, M for multiple): '
-	while ($true) {
-		$selection = Read-IntunerMenuSelection -Prompt $irSelectionPrompt -ChoiceCount $categories.Count
-		if ([string]::IsNullOrWhiteSpace($selection) -or $selection -eq 'ESC') { return }
-		if ($selection.Trim() -ieq 'ALL') { $selectedCategories = $categories; break }
-		$selectedNumbers = @($selection.Split(',') | ForEach-Object { $_.Trim() })
-		$invalid = @($selectedNumbers | Where-Object { $_ -notmatch '^\d{1,2}$' -or [int]$_ -lt 1 -or [int]$_ -gt $categories.Count })
-		if ($invalid.Count -eq 0) {
-			$selectedCategories = @($selectedNumbers | ForEach-Object { [int]$_ - 1 } | Sort-Object -Unique | ForEach-Object { $categories[$_] })
-			break
+	else {
+		$categories = @(Get-IntunerSearchCategories)
+		$group = ''
+		for ($categoryIndex = 0; $categoryIndex -lt $categories.Count; $categoryIndex++) {
+			if ($categories[$categoryIndex].Group -and $categories[$categoryIndex].Group -ne $group) {
+				if ($categoryIndex -gt 0) { Write-Host }
+				$group = $categories[$categoryIndex].Group
+				Write-IntunerBold -Text $group -ForegroundColor Cyan
+			}
+			$irKey = if ($categoryIndex -lt 9) { [string]($categoryIndex + 1) } else { [string][char](65 + $categoryIndex - 9) }
+			Write-IntunerMenuOption -Key $irKey -Text $categories[$categoryIndex].Name
 		}
-		if ($null -ne $script:reportSelections) { $script:reportSelections.Remove($irSelectionPrompt) }
-		Write-Host 'Enter valid category numbers separated by commas, or ALL.' -ForegroundColor Yellow
+		Write-Host
+		Write-IntunerMenuOption -Key '0' -Text 'All categories'
+		Write-IntunerMenuOption -Key 'M' -Text 'Select multiple categories'
+		$irSelectionPrompt = 'Select search categories (press a listed key, 0 for All, M for multiple): '
+		while ($true) {
+			$selection = Read-IntunerMenuSelection -Prompt $irSelectionPrompt -ChoiceCount $categories.Count
+			if ([string]::IsNullOrWhiteSpace($selection) -or $selection -eq 'ESC') { return }
+			if ($selection.Trim() -ieq 'ALL') { $selectedCategories = $categories; break }
+			$selectedNumbers = @($selection.Split(',') | ForEach-Object { $_.Trim() })
+			$invalid = @($selectedNumbers | Where-Object { $_ -notmatch '^\d{1,2}$' -or [int]$_ -lt 1 -or [int]$_ -gt $categories.Count })
+			if ($invalid.Count -eq 0) {
+				$selectedCategories = @($selectedNumbers | ForEach-Object { [int]$_ - 1 } | Sort-Object -Unique | ForEach-Object { $categories[$_] })
+				break
+			}
+			if ($null -ne $script:reportSelections) { $script:reportSelections.Remove($irSelectionPrompt) }
+			Write-Host 'Enter valid category numbers separated by commas, or ALL.' -ForegroundColor Yellow
+		}
+	}
+	if (-not $catalogOnly -and $selectedCategories.Count -eq 1 -and $selectedCategories[0].Name -eq 'Devices') {
+		Show-DeviceLookupMenu
+		return
 	}
 	$requiredScopes = @($selectedCategories | ForEach-Object { $_.Scopes } | Sort-Object -Unique)
 	$scopePath = @($selectedCategories | ForEach-Object { $_.Name }) -join ', '
-	Show-IntunerHeader -View ('Global Search -> {0}' -f $scopePath)
+	Show-IntunerHeader -View ('{0} -> {1}' -f $searchView, $scopePath)
 	if (-not (Test-GraphAccess -RequiredScopes $requiredScopes)) { return }
 	$searchTerm = Read-IntunerInput -Prompt 'Search with words or double-quoted phrases (* = all records): '
 	if ([string]::IsNullOrWhiteSpace($searchTerm) -or $searchTerm -eq 'ESC') { return }
@@ -413,13 +446,13 @@ function Show-IntunerGlobalSearch {
 	$highlightTerm = ($queryTerms | ForEach-Object { [string]$_.Text }) -join ' '
 	try { $results = @(Invoke-WithSpinner -Action { Get-IntunerSearchResults -Categories $selectedCategories -SearchTerm $searchTerm.Trim() }) }
 	catch {
-		Write-Host ('Global-search failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red
+		Write-Host ('{0} failed: {1}' -f $(if ($catalogOnly) { 'Settings Catalog Lookup' } else { 'Global Search' }), (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red
 		$irNavigationChoice = ''
 		Wait-IntunerReport -ReturnMenu 'Main Menu' -AllowNextSearch -NavigationChoice ([ref]$irNavigationChoice)
 		if ($irNavigationChoice -eq 'R') { $script:irSearchInventoryCache = @{} }
 		return
 	}
-	Show-IntunerHeader -View ('Global Search -> {0} -> {1}' -f $scopePath, $searchTerm.Trim())
+	Show-IntunerHeader -View ('{0} -> {1} -> {2}' -f $searchView, $scopePath, $searchTerm.Trim())
 	Write-IntunerBold -Text ('Results for: {0}' -f $searchTerm.Trim()) -ForegroundColor Cyan
 	Write-Host
 	foreach ($result in $results) {
@@ -443,6 +476,24 @@ function Show-IntunerGlobalSearch {
 	$irNavigationChoice = ''
 	Wait-IntunerReport -ReturnMenu 'Main Menu' -AllowNextSearch -NavigationChoice ([ref]$irNavigationChoice)
 	if ($irNavigationChoice -eq 'R') { $script:irSearchInventoryCache = @{} }
+}
+
+function Show-IntunerCatalogSettingsLookup {
+	<#
+	.SYNOPSIS
+	    Searches available Settings Catalog definitions.
+	.DESCRIPTION
+	    Opens the reference-only catalog lookup from the Main Menu without searching tenant policy instances.
+	.EXAMPLE
+	    Show-IntunerCatalogSettingsLookup
+	.EXAMPLE
+	    Get-Help Show-IntunerCatalogSettingsLookup -Full
+	.NOTES
+	    Uses the shared Global Search query, ranking, and result workflow.
+	.LINK
+	    https://learn.microsoft.com/graph/api/resources/intune-deviceconfig-devicemanagementconfigurationsettingdefinition?view=graph-rest-beta
+	#>
+	Show-IntunerGlobalSearch -CatalogOnly
 }
 
 function Get-IntunerBatchCollections {

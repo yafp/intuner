@@ -81,6 +81,7 @@ namespace Intuner.TerminalGui
         public string Title;
         public string EmptyMessage;
         public DataTable Data;
+        public DataTable DetailData;
         public bool ActivateNumber;
         public bool ActivateMenu;
         public bool SkipMenuLabels;
@@ -772,9 +773,10 @@ namespace Intuner.TerminalGui
 
         private static string FormatRecordDetails(Grid grid, int rowIndex)
         {
-            var row = grid.Data.Rows[rowIndex];
+            var detailData = grid.DetailData ?? grid.Data;
+            var row = detailData.Rows[rowIndex];
             var details = new StringBuilder();
-            foreach (DataColumn column in grid.Data.Columns)
+            foreach (DataColumn column in detailData.Columns)
             {
                 if (details.Length > 0) details.AppendLine().AppendLine();
                 details.Append(column.ColumnName).AppendLine(":");

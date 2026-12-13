@@ -96,12 +96,78 @@ function Get-IntunerTimingPreference {
 	}
 }
 
+function Get-IntunerNotificationPreferences {
+	<#
+	.SYNOPSIS
+	    Loads the current user's desktop-notification preferences.
+	.DESCRIPTION
+	    Reads the app-wide notification setting and the CSV-export and service-health section settings. Update notifications remain disabled until supported.
+	.EXAMPLE
+	    Get-IntunerNotificationPreferences
+	.EXAMPLE
+	    $preferences = Get-IntunerNotificationPreferences
+	.NOTES
+	    Missing fields use safe defaults for settings files created by older Intuner versions.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/convertfrom-json
+	#>
+	$preferences = @{ Enabled = $false; CsvExport = $true; ServiceHealth = $true }
+	if (-not $script:irThemePreferencePath -or -not [System.IO.File]::Exists($script:irThemePreferencePath)) { return $preferences }
+	try {
+		$settings = Get-Content -LiteralPath $script:irThemePreferencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+		if ($null -eq $settings.Notifications) { return $preferences }
+		foreach ($name in @('Enabled', 'CsvExport', 'ServiceHealth')) {
+			$value = $settings.Notifications.$name
+			if ($null -ne $value) {
+				if ($value -isnot [bool]) { throw ('Notifications.{0} must be a Boolean.' -f $name) }
+				$preferences[$name] = $value
+			}
+		}
+	}
+	catch {
+		$script:irThemePreferenceWarning = 'Saved notification preferences could not be loaded: {0}' -f $_.Exception.Message
+	}
+	return $preferences
+}
+
+function Get-IntunerServiceHealthStates {
+	<#
+	.SYNOPSIS
+	    Loads previously observed service-health states keyed by a tenant hash.
+	.DESCRIPTION
+	    Restores only healthy/issues state markers and never stores a plaintext tenant identifier.
+	.EXAMPLE
+	    Get-IntunerServiceHealthStates
+	.EXAMPLE
+	    $states = Get-IntunerServiceHealthStates
+	.NOTES
+	    Internal notification-state helper.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/convertfrom-json
+	#>
+	$states = @{}
+	if (-not $script:irThemePreferencePath -or -not [System.IO.File]::Exists($script:irThemePreferencePath)) { return $states }
+	try {
+		$settings = Get-Content -LiteralPath $script:irThemePreferencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+		if ($null -eq $settings.ServiceHealthStates) { return $states }
+		foreach ($property in $settings.ServiceHealthStates.PSObject.Properties) {
+			if ($property.Name -match '^[A-Fa-f0-9]{64}$' -and [string]$property.Value -in @('Healthy', 'Issues')) {
+				$states[$property.Name] = [string]$property.Value
+			}
+		}
+	}
+	catch {
+		$script:irThemePreferenceWarning = 'Saved service-health notification state could not be loaded: {0}' -f $_.Exception.Message
+	}
+	return $states
+}
+
 function Save-IntunerThemePreference {
 	<#
 	.SYNOPSIS
-	    Saves the selected theme preference.
+	    Saves the current user's application preferences.
 	.DESCRIPTION
-	    Atomically writes the validated theme and timing preference to the current user's INTUNER settings file.
+	    Atomically writes the validated theme, timing, notification, and service-health state preferences to the current user's INTUNER settings file.
 	.PARAMETER Theme
 	    Theme name to persist.
 	.EXAMPLE
@@ -125,7 +191,16 @@ function Save-IntunerThemePreference {
 	$tempPath = '{0}.{1}.tmp' -f $script:irThemePreferencePath, [guid]::NewGuid().ToString('N')
 	$backupPath = $tempPath + '.bak'
 	try {
-		$json = ConvertTo-Json -InputObject @{ Theme = $Theme; ShowTimings = [bool]$script:irShowTimings } -Compress
+		$json = ConvertTo-Json -InputObject @{
+			Theme = $Theme
+			ShowTimings = [bool]$script:irShowTimings
+			Notifications = @{
+				Enabled = [bool]$script:irNotificationsEnabled
+				CsvExport = [bool]$script:irCsvExportNotificationsEnabled
+				ServiceHealth = [bool]$script:irServiceHealthNotificationsEnabled
+			}
+			ServiceHealthStates = $script:irServiceHealthStates
+		} -Depth 5 -Compress
 		[System.IO.File]::WriteAllText($tempPath, $json, [System.Text.UTF8Encoding]::new($false))
 		if ([System.IO.File]::Exists($script:irThemePreferencePath)) {
 			[System.IO.File]::Replace($tempPath, $script:irThemePreferencePath, $backupPath)
@@ -153,10 +228,15 @@ $script:irThemePreferencePath = if ([string]::IsNullOrWhiteSpace($irAppDataPath)
 $script:irThemePreferenceWarning = ''
 $script:irTheme = Get-IntunerThemePreference
 $script:irShowTimings = Get-IntunerTimingPreference
+$irNotificationPreferences = Get-IntunerNotificationPreferences
+$script:irNotificationsEnabled = [bool]$irNotificationPreferences.Enabled
+$script:irCsvExportNotificationsEnabled = [bool]$irNotificationPreferences.CsvExport
+$script:irServiceHealthNotificationsEnabled = [bool]$irNotificationPreferences.ServiceHealth
+$script:irServiceHealthStates = Get-IntunerServiceHealthStates
 Import-Module -Name (Join-Path $PSScriptRoot 'Modules\Intuner.AppUpdateData.psm1') -Scope Local -ErrorAction Stop
 
 $script:irFeatureGroups = @{
-	Core = @('Modules\Intuner.UI.psm1', 'Modules\Intuner.Graph.psm1', 'Modules\Intuner.Core.psm1', 'Modules\Intuner.TerminalGui.psm1')
+	Core = @('Modules\Intuner.UI.psm1', 'Modules\Intuner.Graph.psm1', 'Modules\Intuner.Core.psm1', 'Modules\Intuner.Notifications.psm1', 'Modules\Intuner.TerminalGui.psm1')
 	Reports = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1')
 	ReportViews = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.DeviceReports.psm1', 'Modules\Intuner.WorkloadReports.psm1')
 	Shared = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1')
@@ -164,7 +244,7 @@ $script:irFeatureGroups = @{
 	Audit = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Audit.psm1')
 	Hygiene = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.Hygiene.psm1')
 	AppUpdates = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.AppUpdates.psm1')
-	ServiceHealth = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.ServiceHealth.psm1')
+	ServiceHealth = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Notifications.psm1', 'Modules\Intuner.ServiceHealth.psm1')
 }
 $script:irLoadedFeatureFiles = @{}
 
@@ -273,16 +353,17 @@ function Start-Intuner {
 		Write-IntunerMenuOption -Key '1' -Text 'Global Search'
 		Write-IntunerMenuOption -Key '2' -Text 'Device Lookup'
 		Write-IntunerMenuOption -Key '3' -Text 'User Lookup'
-		Write-IntunerMenuOption -Key '4' -Text 'Reports'
-		Write-IntunerMenuOption -Key '5' -Text 'Audit & Change History'
-		Write-IntunerMenuOption -Key '6' -Text 'Hygiene Scanner'
+		Write-IntunerMenuOption -Key '4' -Text 'Settings Catalog Lookup'
+		Write-IntunerMenuOption -Key '5' -Text 'Reports'
+		Write-IntunerMenuOption -Key '6' -Text 'Audit & Change History'
+		Write-IntunerMenuOption -Key '7' -Text 'Hygiene Scanner'
 		Write-IntunerMenuSpacer
 		Write-IntunerMenuOption -Key 'A' -Text 'About Intuner'
 		Write-IntunerMenuOption -Key 'S' -Text 'Settings'
 		Write-IntunerMenuOption -Key 'H' -Text 'Intune Service Health' -Alert $irHealthAlert
 		if ($irHealthError) { Write-Host $irHealthError -ForegroundColor Yellow }
-		Write-IntunerMenuOption -Key 'P' -Text "What's new: Production"
-		Write-IntunerMenuOption -Key 'D' -Text "What's new: Development"
+		Write-IntunerMenuOption -Key 'P' -Text "Microsoft - What's new in Production"
+		Write-IntunerMenuOption -Key 'D' -Text "Microsoft - What's new in Development"
 		Write-IntunerMenuSpacer
 		Write-IntunerMenuOption -Key 'E' -Text 'Exit Intuner'
 		$idleTimeoutSeconds = if ($irStartupGraphPromptPending) {
@@ -312,12 +393,22 @@ function Start-Intuner {
 					continue
 				}
 				try {
-					$irHealthData = @(Invoke-WithSpinner -Action {
+					$irHealthData = Invoke-WithSpinner -Action {
 						$irOverview = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/admin/serviceAnnouncement/healthOverviews' | Where-Object { $_.service -match '(?i)\bIntune\b' -or $_.id -ieq 'Intune' })
 						$irIssues = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/admin/serviceAnnouncement/issues' | Where-Object { $_.service -match '(?i)\bIntune\b' })
-						@($irOverview | Where-Object { (Get-IntunerServiceHealthColor -Status $_.status) -eq 'Red' }) + @($irIssues | Where-Object { $_.isResolved -eq $false -or ($null -eq $_.isResolved -and (Get-IntunerServiceHealthColor -Status $_.status) -eq 'Red') })
-					})
-					if ($irHealthData.Count -gt 0) { $irHealthAlert = '(current issues reported)' }
+						$irActiveIssues = @($irIssues | Where-Object { $_.isResolved -eq $false -or ($null -eq $_.isResolved -and (Get-IntunerServiceHealthColor -Status $_.status) -eq 'Red') })
+						$irIssueState = @($irOverview | Where-Object { (Get-IntunerServiceHealthColor -Status $_.status) -eq 'Red' }).Count -gt 0 -or $irActiveIssues.Count -gt 0
+						$irKnownHealthy = $irOverview.Count -gt 0 -and @($irOverview | Where-Object { (Get-IntunerServiceHealthColor -Status $_.status) -ne 'Green' }).Count -eq 0
+						[pscustomobject]@{
+							State = if ($irIssueState) { 'Issues' } elseif ($irKnownHealthy) { 'Healthy' } else { 'Unknown' }
+							IssueCount = $irActiveIssues.Count
+						}
+					}
+					if ($irHealthData.State -eq 'Issues') { $irHealthAlert = '(current issues reported)' }
+					if ($irHealthData.State -in @('Healthy', 'Issues')) {
+						try { [void](Update-IntunerServiceHealthNotificationState -State $irHealthData.State) }
+						catch { $irHealthError = 'Service-health notification state could not be updated: {0}' -f $_.Exception.Message }
+					}
 				}
 				catch { $irHealthError = 'Intune health check failed; open Intune Service Health for details.' }
 			}
@@ -338,15 +429,20 @@ function Start-Intuner {
 			}
 			'4' {
 				if (-not (& $ensureGraphConnection)) { continue }
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Shared })
+				Invoke-IntunerReport -Action { Show-IntunerCatalogSettingsLookup }
+			}
+			'5' {
+				if (-not (& $ensureGraphConnection)) { continue }
 				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group ReportViews })
 				Show-ReportCategoriesMenu
 			}
-			'5' {
+			'6' {
 				if (-not (& $ensureGraphConnection)) { continue }
 				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Audit })
 				Show-IntunerAuditMenu
 			}
-			'6' {
+			'7' {
 				if (-not (& $ensureGraphConnection)) { continue }
 				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Hygiene })
 				Show-IntunerHygieneMenu
@@ -387,11 +483,16 @@ function Start-Intuner {
 	}
 	}
 	finally {
-		$script:irTerminalGuiActive = $false
-		$script:irUiActive = $false
-		if ($null -ne $script:irTerminalGuiSession) {
-			try { $script:irTerminalGuiSession.Dispose() }
-			finally { $script:irTerminalGuiSession = $null }
+		try {
+			if (Get-Command Close-IntunerDesktopNotifications -ErrorAction SilentlyContinue) { Close-IntunerDesktopNotifications }
+		}
+		finally {
+			$script:irTerminalGuiActive = $false
+			$script:irUiActive = $false
+			if ($null -ne $script:irTerminalGuiSession) {
+				try { $script:irTerminalGuiSession.Dispose() }
+				finally { $script:irTerminalGuiSession = $null }
+			}
 		}
 	}
 }
@@ -399,9 +500,9 @@ function Start-Intuner {
 function Show-IntunerSettings {
 	<#
 	.SYNOPSIS
-	    Selects the active terminal theme and timing preference.
+	    Selects the active terminal theme and user preferences.
 	.DESCRIPTION
-	    Displays the available themes and preferences and applies selections immediately, saving them for the next launch.
+	    Displays themes, operation timing, and desktop-notification preferences. Selections apply immediately and are saved for the next launch.
 	.EXAMPLE
 	    Show-IntunerSettings
 	.EXAMPLE
@@ -421,12 +522,32 @@ function Show-IntunerSettings {
 		Write-IntunerTable -Rows $rows -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
 		$preferenceRows = @([pscustomobject]@{ Number = $themes.Count + 1; Preference = 'Show operation timings'; Value = if ($script:irShowTimings) { 'On' } else { 'Off' } })
 		Write-IntunerTable -Rows $preferenceRows -Property @('Number', 'Preference', 'Value') -TabTitle 'Preferences'
+		$notificationRows = @(
+			[pscustomobject]@{ Number = $themes.Count + 2; Preference = 'App notifications'; Value = if ($script:irNotificationsEnabled) { 'On' } else { 'Off' } }
+			[pscustomobject]@{ Number = $themes.Count + 3; Preference = 'CSV export'; Value = if ($script:irCsvExportNotificationsEnabled) { 'On' } else { 'Off' } }
+			[pscustomobject]@{ Number = $themes.Count + 4; Preference = 'Intune Service Health'; Value = if ($script:irServiceHealthNotificationsEnabled) { 'On' } else { 'Off' } }
+			[pscustomobject]@{ Number = $themes.Count + 5; Preference = 'Update check'; Value = 'Unavailable' }
+		)
+		Write-IntunerTable -Rows $notificationRows -Property @('Number', 'Preference', 'Value') -TabTitle 'Notifications'
 		$choice = Read-IntunerInput -Prompt 'Select a theme or preference with ENTER: ' -SingleKey
 		if ($choice -in @('', 'ESC')) { return }
 		$selected = 0
-		if ([int]::TryParse($choice, [ref]$selected) -and $selected -ge 1 -and $selected -le ($themes.Count + 1)) {
+		if ([int]::TryParse($choice, [ref]$selected) -and $selected -ge 1 -and $selected -le ($themes.Count + 5)) {
 			if ($selected -le $themes.Count) { $script:irTheme = $themes[$selected - 1] }
-			else { $script:irShowTimings = -not $script:irShowTimings }
+			elseif ($selected -eq ($themes.Count + 1)) { $script:irShowTimings = -not $script:irShowTimings }
+			elseif ($selected -eq ($themes.Count + 2)) { $script:irNotificationsEnabled = -not $script:irNotificationsEnabled }
+			elseif ($selected -eq ($themes.Count + 3) -or $selected -eq ($themes.Count + 4)) {
+				if (-not $script:irNotificationsEnabled) {
+					Write-Host 'Enable App notifications before changing section preferences.' -ForegroundColor Yellow
+					continue
+				}
+				if ($selected -eq ($themes.Count + 3)) { $script:irCsvExportNotificationsEnabled = -not $script:irCsvExportNotificationsEnabled }
+				else { $script:irServiceHealthNotificationsEnabled = -not $script:irServiceHealthNotificationsEnabled }
+			}
+			else {
+				Write-Host 'Update check notifications are not available yet.' -ForegroundColor Yellow
+				continue
+			}
 			try {
 				Save-IntunerThemePreference -Theme $script:irTheme
 				$script:irThemePreferenceWarning = ''

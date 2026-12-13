@@ -207,7 +207,7 @@ $tables = @(
 	[pscustomobject]@{ Rows = @([pscustomobject]@{ Name = 'Device, One'; Status = 'Ready' }); Property = @('Name', 'Status') }
 	[pscustomobject]@{ Rows = @([pscustomobject]@{ Label = 'Compliant'; Count = 2; Total = 4; Percent = 50 }); Property = @('Label', 'Count', 'Total', 'Percent') }
 )
-Export-IntunerReportCsv -Tables $tables -View 'Reports -> Device Reports' -ExportDirectory $directory -WarningAction Stop
+Export-IntunerReportCsv -Tables $tables -View 'Reports -> Devices' -ExportDirectory $directory -WarningAction Stop
 '@)
 		$irCsvPaths = @(& $moduleInfo.NewBoundScriptBlock($irCsvProbe) $irCsvTestDirectory)
 		if ($irCsvPaths.Count -ne 2) { throw 'CSV export must create one file for each report table.' }
@@ -246,6 +246,7 @@ $script:irWaitAnswers.Enqueue('C')
 $script:irWaitAnswers.Enqueue('ESC')
 $script:irWaitAnswers.Enqueue('ESC')
 $script:irExportResultText = [System.Collections.Generic.List[string]]::new()
+$script:irNotificationCalls = [System.Collections.Generic.List[string]]::new()
 $script:irUiView = 'Reports -> Test Report'
 $script:irUiActive = $true
 $script:irUiRenderingTable = $false
@@ -268,6 +269,11 @@ function Export-IntunerReportCsv {
 	$script:irWaitExportTables = @($Tables)
 	return 'test.csv'
 }
+function Show-IntunerDesktopNotification {
+	param($Section, $Message)
+	$script:irNotificationCalls.Add(('{0}:{1}' -f $Section, $Message))
+	return $true
+}
 Invoke-IntunerReport -Action {
 	Write-IntunerReportCount -Label 'Compliant' -Count 2 -Total 4
 	Write-IntunerTable -Rows @([pscustomobject]@{ Device = 'PC-1'; Status = 'Ready' }) -Property @('Device', 'Status')
@@ -280,6 +286,7 @@ $script:irExportShouldFail = $true
 $script:irWaitAnswers.Enqueue('ESC')
 Invoke-IntunerReportCsvExport -Tables @([pscustomobject]@{ Rows = @(); Property = @('Name') }) -View 'Reports -> Test Report'
 if ($script:irExportResultText.Count -ne 2 -or $script:irExportResultText[0] -notmatch 'CSV export complete: 1 file\(s\)' -or $script:irExportResultText[0] -notmatch 'test.csv' -or $script:irExportResultText[1] -notmatch 'CSV export failed: Test export access denied') { throw 'Export results must visibly show saved paths and errors before returning.' }
+if ($script:irNotificationCalls.Count -ne 1 -or $script:irNotificationCalls[0] -ne 'CsvExport:test.csv') { throw 'Successful CSV exports must notify with the exported file path; failed exports must not notify.' }
 [pscustomobject]@{ Prompts = @($script:irWaitPrompts.ToArray()); View = $script:irWaitExportView; Tables = @($script:irWaitExportTables) }
 '@)
 	$irReportExportResults = @(& $moduleInfo.NewBoundScriptBlock($irReportExportProbe))
@@ -399,7 +406,7 @@ try {
 			if ([regex]::Matches($irFrameText, 'Reports').Count -ne 1 -or $irFrameText -match 'ACTIONS|Use Sidebar actions|ESC to return' -or $irFrameText -notmatch 'E to exit') { throw 'Main Menu must retain content without mirroring options into the Sidebar or advertising return navigation.' }
 			$irLayout = Get-IntunerLayout -Width $Host.UI.RawUI.WindowSize.Width -Height $Host.UI.RawUI.WindowSize.Height
 			if ($irLayout.HasSidebar -and -not $irFrameText.Contains(("{0}[6;{1}H{0}[0;90m|" -f $irEscape, (2 + $irLayout.ContentWidth)))) { throw 'An empty Main Menu Sidebar must retain its template divider.' }
-			foreach ($irMenuView in @('Global Search', 'Device Lookup', 'User Lookup', 'Reports -> Report Categories', 'Reports -> Device Reports', 'Audit & Change History', 'Hygiene Scanner')) {
+			foreach ($irMenuView in @('Global Search', 'Settings Catalog Lookup', 'Device Lookup', 'User Lookup', 'Reports -> Report Categories', 'Reports -> Devices', 'Audit & Change History', 'Hygiene Scanner')) {
 				[void]$irCapture.GetStringBuilder().Clear()
 				Show-IntunerHeader -View $irMenuView
 				Write-IntunerMenuOption -Key '1' -Text 'Menu item'
@@ -524,7 +531,7 @@ try {
 			Write-IntunerPrompt -Prompt ('Press {0}: ' -f ($irNavigationKeys -join ', '))
 			$irHighlightedKeys = @($script:irUiPromptSegments | Where-Object { $_.Color -eq 'Magenta' -and $_.Bold } | ForEach-Object { $_.Text })
 			if (($irHighlightedKeys -join '|') -ne ($irNavigationKeys -join '|')) { throw 'Navigation keys must be individually highlighted in bold magenta.' }
-			Show-IntunerHeader -View 'Reports -> Device Reports -> OS Versions -> Windows'
+			Show-IntunerHeader -View 'Reports -> Devices -> OS Versions -> Windows'
 			Write-IntunerPrompt -Prompt 'Press R to reload, or ENTER to return to Device Reports: '
 			if ($script:irUiPromptSegments.Count -eq 0 -or $script:irUiCapturingPrompt -or ($script:irUiActions.Key -join ',') -ne 'R') { throw 'OS Versions must retain its prompt and Reload action for responsive rendering.' }
 			[void]$irCapture.GetStringBuilder().Clear()

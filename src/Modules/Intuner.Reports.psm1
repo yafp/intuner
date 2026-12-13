@@ -18,7 +18,7 @@ function Show-DeviceReportsMenu {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	while ($true) {
-			Show-IntunerHeader -View 'Reports -> Device Reports'
+			Show-IntunerHeader -View 'Reports -> Devices'
 		Write-IntunerMenuOption -Key '1' -Text 'Device Compliance'
 
 		Write-IntunerMenuOption -Key '2' -Text 'OS Versions'
@@ -31,11 +31,11 @@ function Show-DeviceReportsMenu {
 
 		Write-IntunerMenuOption -Key '6' -Text 'Duplicated devices'
 
-		Write-IntunerMenuOption -Key '7' -Text 'Battery Capacity (Windows)'
+		Write-IntunerMenuOption -Key '7' -Text 'Battery Capacity'
 
-		Write-IntunerMenuOption -Key '8' -Text 'No primary user'
+		Write-IntunerMenuOption -Key '8' -Text 'Primary user - none'
 
-		Write-IntunerMenuOption -Key '9' -Text 'Primary user mismatch'
+		Write-IntunerMenuOption -Key '9' -Text 'Primary user - mismatches'
 
 		Write-Host
 		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
@@ -72,7 +72,7 @@ function Show-PolicyReportsMenu {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	while ($true) {
-			Show-IntunerHeader -View 'Reports -> Policy Reports'
+			Show-IntunerHeader -View 'Reports -> Policies'
 		Write-IntunerMenuOption -Key '1' -Text 'Compliance policies'
 
 		Write-Host
@@ -102,7 +102,7 @@ function Show-ScriptReportsMenu {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	while ($true) {
-			Show-IntunerHeader -View 'Reports -> Script Reports'
+			Show-IntunerHeader -View 'Reports -> Scripts'
 		Write-IntunerBold -Text 'Windows only' -ForegroundColor Cyan
 		Write-IntunerMenuOption -Key '1' -Text 'Remediations'
 		Write-IntunerMenuOption -Key '2' -Text 'Remediation failures'

@@ -102,7 +102,7 @@ function Show-IntunerAppUpdateReport {
 	.LINK
 	    https://learn.microsoft.com/intune/app-management/discovered-apps
 	#>
-	Show-IntunerHeader -View 'Reports -> Application Reports -> App updates -> Windows'
+	Show-IntunerHeader -View 'Reports -> Applications -> App updates -> Windows'
 	if (-not (Test-GraphAccess -RequiredScopes @($script:appReportScopes + $script:deviceReportScopes | Sort-Object -Unique))) { return }
 	try {
 		$mappings = @(Get-IntunerAppUpdateMappings -Path $script:irAppUpdateMappingPath)

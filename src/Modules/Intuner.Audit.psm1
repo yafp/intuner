@@ -7,7 +7,7 @@ function Get-IntunerAuditViews {
 	.SYNOPSIS
 	    Defines the Audit & Change History menu.
 	.DESCRIPTION
-	    Keeps view names and numeric choices shared by navigation and report headings; configurable lookback replaces the fixed 24-hour and 7-day views.
+	    Keeps view names and numeric choices shared by navigation and report headings.
 	.EXAMPLE
 	    Get-IntunerAuditViews
 	.EXAMPLE
@@ -17,7 +17,7 @@ function Get-IntunerAuditViews {
 	.LINK
 	    https://learn.microsoft.com/graph/api/intune-auditing-auditevent-list
 	#>
-	'Recent Intune activity', 'Changes by date', 'Failed administrative operations', 'Changes by administrator', 'Changes to policies', 'Changes to applications', 'Deleted objects', 'Remote device actions', 'Search audit log'
+	'Intune activity by date', 'Failed administrative operations', 'Changes by administrator', 'Changes to policies', 'Changes to applications', 'Deleted objects', 'Remote device actions', 'Search audit log'
 }
 
 function Select-IntunerAuditRows {
@@ -29,7 +29,9 @@ function Select-IntunerAuditRows {
 	.PARAMETER events
 	    Retrieved Intune audit events.
 	.PARAMETER mode
-	    Audit view number 1 through 9; the menu maps 1 to search (view 9).
+	    Audit view number 1 through 8; the menu maps 1 to search (view 8).
+	.PARAMETER changesOnly
+	    For the activity-by-date view, show only likely changes instead of all activity.
 	.PARAMETER term
 	    Administrator identity substring or audit-search substring.
 	.PARAMETER since
@@ -43,7 +45,7 @@ function Select-IntunerAuditRows {
 	.LINK
 	    https://learn.microsoft.com/graph/api/resources/intune-auditing-auditevent
 	#>
-	param([object[]]$events = @(), [ValidateRange(1, 9)][int]$mode = 1, [string]$term = '', [Parameter(Mandatory)][datetimeoffset]$since)
+	param([object[]]$events = @(), [ValidateRange(1, 8)][int]$mode = 1, [string]$term = '', [Parameter(Mandatory)][datetimeoffset]$since, [switch]$changesOnly)
 	$rows = foreach ($event in $events) {
 		$time = [datetimeoffset]::MinValue
 		if (-not [datetimeoffset]::TryParse([string]$event.activityDateTime, [ref]$time) -or $time -lt $since -or $time -gt [datetimeoffset]::UtcNow) { continue }
@@ -52,15 +54,14 @@ function Select-IntunerAuditRows {
 		$operation = '{0} {1} {2}' -f $event.activityType, $event.activityOperationType, $event.activity
 		$isChange = $operation -match '(?i)create|update|delete|assign|patch|put|post|remove|set|sync|wipe|retire|reboot|reset'
 		$keep = switch ($mode) {
-			1 { $true }
-			2 { $isChange }
-			3 { [string]$event.activityResult -match '(?i)fail|error|denied' }
-			4 { $isChange -and $actor.IndexOf($term, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
-			5 { $isChange -and ('{0} {1}' -f $event.category, $resourceTypes) -match '(?i)policy|configuration|compliance|template' }
-			6 { $isChange -and ('{0} {1}' -f $event.category, $resourceTypes) -match '(?i)application|mobileApp|managedApp' }
-			7 { $operation -match '(?i)delete|remove' }
-			8 { $operation -match '(?i)syncDevice|sync device|wipe|retire|reboot|remote.?lock|reset.?passcode|locate.?device|collect.?diagnostic|rotate.?bitlocker|clean.?windows|shut.?down|remote.?action' }
-			9 {
+			1 { -not $changesOnly -or $isChange }
+			2 { [string]$event.activityResult -match '(?i)fail|error|denied' }
+			3 { $isChange -and $actor.IndexOf($term, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
+			4 { $isChange -and ('{0} {1}' -f $event.category, $resourceTypes) -match '(?i)policy|configuration|compliance|template' }
+			5 { $isChange -and ('{0} {1}' -f $event.category, $resourceTypes) -match '(?i)application|mobileApp|managedApp' }
+			6 { $operation -match '(?i)delete|remove' }
+			7 { $operation -match '(?i)syncDevice|sync device|wipe|retire|reboot|remote.?lock|reset.?passcode|locate.?device|collect.?diagnostic|rotate.?bitlocker|clean.?windows|shut.?down|remote.?action' }
+			8 {
 				$text = @($actor, $event.activity, $event.displayName, $event.category, $event.id, $event.correlationId, $event.activityResult, $resourceTypes, @($event.resources | ForEach-Object { $_.displayName; $_.resourceId }) -join ' ') -join ' '
 				$text.IndexOf($term, [StringComparison]::OrdinalIgnoreCase) -ge 0
 			}
@@ -90,25 +91,32 @@ function Show-IntunerAuditHistory {
 	.PARAMETER mode
 	    Menu choice from Get-IntunerAuditViews.
 	.EXAMPLE
-	    Invoke-IntunerReport -Action { Show-IntunerAuditHistory -Mode 2 }
+	    Invoke-IntunerReport -Action { Show-IntunerAuditHistory -Mode 1 }
 	.EXAMPLE
 	    Get-Help Show-IntunerAuditHistory -Full
 	.NOTES
-	    Recent activity defaults to 7 days. Other non-fixed views accept a lookback of 1-365 days; actual tenant retention may be shorter.
+	    All views accept a lookback of 1-365 days; the activity view also distinguishes all activity from likely changes. Actual tenant retention may be shorter.
 	.LINK
 	    https://learn.microsoft.com/graph/api/intune-auditing-auditevent-list
 	#>
-	param([ValidateRange(1, 9)][int]$mode = 1)
+	param([ValidateRange(1, 8)][int]$mode = 1)
 	Show-IntunerHeader -View ('Audit & Change History -> {0}' -f @(Get-IntunerAuditViews)[$mode - 1])
 	if (-not (Test-GraphAccess -RequiredScopes $script:auditHistoryScopes)) { return }
-	$days = if ($mode -eq 1) { 7 } else { 30 }
-	if ($mode -ne 1) {
-		$inputDays = Read-IntunerInput -Prompt 'Enter audit lookback days (1-365): '
-		if ($inputDays -in @('', 'ESC')) { return }
-		if (-not [int]::TryParse($inputDays, [ref]$days) -or $days -lt 1 -or $days -gt 365) { Write-Host 'Enter 1-365 days.' -ForegroundColor Yellow; return }
+	$days = 30
+	$inputDays = Read-IntunerInput -Prompt 'Enter audit lookback days (1-365): '
+	if ($inputDays -in @('', 'ESC')) { return }
+	if (-not [int]::TryParse($inputDays, [ref]$days) -or $days -lt 1 -or $days -gt 365) { Write-Host 'Enter 1-365 days.' -ForegroundColor Yellow; return }
+	$changesOnly = $false
+	if ($mode -eq 1) {
+		while ($true) {
+			$activityChoice = Read-IntunerInput -Prompt 'Show [A]ll activity or [C]hanges only: ' -SingleKey
+			if ([string]::IsNullOrWhiteSpace($activityChoice) -or $activityChoice -eq 'ESC') { return }
+			if ($activityChoice -match '^[AC]$') { $changesOnly = $activityChoice.ToUpperInvariant() -eq 'C'; break }
+			Write-Host 'Enter A for all activity or C for changes only.' -ForegroundColor Yellow
+		}
 	}
 	$term = ''
-	if ($mode -in @(4, 9)) {
+	if ($mode -in @(3, 8)) {
 		$term = Read-IntunerInput -Prompt 'Enter audit search text or administrator: '
 		if ([string]::IsNullOrWhiteSpace($term) -or $term -eq 'ESC') { return }
 		$term = $term.Trim()
@@ -120,7 +128,7 @@ function Show-IntunerAuditHistory {
 		Invoke-WithSpinner -Action {
 			Get-GraphCollection -Uri ('https://graph.microsoft.com/v1.0/deviceManagement/auditEvents?$filter={0}' -f $filter) -OnPage {
 				param($events)
-				foreach ($row in @(Select-IntunerAuditRows -Events $events -Mode $mode -Term $term -Since $since)) { $stagedRows.Add($row) }
+				foreach ($row in @(Select-IntunerAuditRows -Events $events -Mode $mode -Term $term -Since $since -ChangesOnly:$changesOnly)) { $stagedRows.Add($row) }
 			}
 		}
 		$rows = @($stagedRows.ToArray() | Sort-Object UTC -Descending)
@@ -128,20 +136,21 @@ function Show-IntunerAuditHistory {
 		do {
 			Show-IntunerHeader -View ('Audit & Change History -> {0}' -f @(Get-IntunerAuditViews)[$mode - 1])
 			$patterns = @{ '2' = 'sync'; '3' = 'retire'; '4' = 'wipe'; '5' = 'reboot'; '6' = 'shut.?down'; '7' = 'lock'; '8' = 'locate' }
-			$visibleRows = if ($mode -eq 8 -and $patterns.ContainsKey($filterKey)) { @($rows | Where-Object { $_.Operation -match $patterns[$filterKey] }) } else { @($rows) }
-			if ($mode -eq 8) {
+			$visibleRows = if ($mode -eq 7 -and $patterns.ContainsKey($filterKey)) { @($rows | Where-Object { $_.Operation -match $patterns[$filterKey] }) } else { @($rows) }
+			if ($mode -eq 7) {
 				foreach ($action in @(@('1', 'Unset Filters'), @('2', 'Filter Sync'), @('3', 'Filter Retire'), @('4', 'Filter Wipe'), @('5', 'Filter Reboot'), @('6', 'Filter Shutdown'), @('7', 'Filter Lock'), @('8', 'Filter Locate'))) {
 					$script:irUiActions.Add([pscustomobject]@{ Key = $action[0]; Text = $action[1] })
 				}
 			}
 			Write-Host ('UTC period: {0} to {1}; {2} matching events' -f $since.ToString('u'), [datetimeoffset]::UtcNow.ToString('u'), $visibleRows.Count) -ForegroundColor White
-			if ($mode -eq 8 -and $filterKey -ne '1') { Write-Host ('Filter: {0}' -f $patterns[$filterKey].Replace('.?', '')) -ForegroundColor White }
+			if ($mode -eq 7 -and $filterKey -ne '1') { Write-Host ('Filter: {0}' -f $patterns[$filterKey].Replace('.?', '')) -ForegroundColor White }
 			$columns = @('UTC', 'Administrator', 'Activity', 'Result', 'Resources')
-			if ($mode -notin @(2, 4, 5, 6, 7, 9)) { $columns += 'ChangedFields' }
+			if ($mode -in @(1, 2, 7)) { $columns += 'ChangedFields' }
 			$columns += 'EventId'
-			Write-IntunerTable -Rows $visibleRows -Property $columns -ColorResult:($mode -in @(2, 4, 5, 6, 7, 8, 9))
+			$colorResult = if ($mode -eq 1) { $changesOnly } else { $mode -in @(3, 4, 5, 6, 7, 8) }
+			Write-IntunerTable -Rows $visibleRows -Property $columns -ColorResult:$colorResult
 			Write-Host 'Coverage is limited by audit retention/RBAC. Changed values are intentionally not displayed.' -ForegroundColor Yellow
-			if ($mode -ne 8) { break }
+			if ($mode -ne 7) { break }
 			$choice = Read-IntunerInput -Prompt 'Press R to reload: ' -SingleKey
 			if ($choice -eq 'R') { $script:reloadReport = $true; return }
 			if ($choice -in @('', 'ESC')) { return }
@@ -157,7 +166,7 @@ function Show-IntunerAuditMenu {
 	.SYNOPSIS
 	    Offers the Audit & Change History menu.
 	.DESCRIPTION
-	    Displays nine audit queries in the requested order. Search is available on key 1; ENTER/ESC returns to Main Menu.
+	    Displays eight audit queries in the requested order. Search is available on key 1; ENTER/ESC returns to Main Menu.
 	.EXAMPLE
 	    Show-IntunerAuditMenu
 	.EXAMPLE
@@ -170,8 +179,8 @@ function Show-IntunerAuditMenu {
 	while ($true) {
 		Show-IntunerHeader -View 'Audit & Change History'
 		$views = @(Get-IntunerAuditViews)
-		Write-IntunerMenuOption -Key '1' -Text $views[8]
-		for ($index = 0; $index -lt 8; $index++) {
+		Write-IntunerMenuOption -Key '1' -Text $views[7]
+		for ($index = 0; $index -lt 7; $index++) {
 			$key = [string]($index + 2)
 			Write-IntunerMenuOption -Key $key -Text $views[$index]
 		}
@@ -179,9 +188,9 @@ function Show-IntunerAuditMenu {
 		$choice = Read-IntunerInput -Prompt 'Select an audit query: ' -SingleKey
 		if ($choice -in @('', 'ESC')) { return }
 		$mode = 0
-		if ($choice -eq '1') { $mode = 9 }
-		elseif ([int]::TryParse($choice, [ref]$mode) -and $mode -ge 2 -and $mode -le 9) { $mode-- }
-		else { $mode = 0; Write-Host 'Enter a query number from 1 to 9.' -ForegroundColor Yellow }
-		if ($mode -ge 1 -and $mode -le 9) { Invoke-IntunerReport -Action { Show-IntunerAuditHistory -Mode $mode } }
+		if ($choice -eq '1') { $mode = 8 }
+		elseif ([int]::TryParse($choice, [ref]$mode) -and $mode -ge 2 -and $mode -le 8) { $mode-- }
+		else { $mode = 0; Write-Host 'Enter a query number from 1 to 8.' -ForegroundColor Yellow }
+		if ($mode -ge 1 -and $mode -le 8) { Invoke-IntunerReport -Action { Show-IntunerAuditHistory -Mode $mode } }
 	}
 }

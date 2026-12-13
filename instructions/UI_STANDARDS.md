@@ -74,10 +74,12 @@ The following elements are global and must always be controlled by the UI layer:
 
 Examples:
 
-- `VIEW: Reports > Device Reports > Hardware Models > App Platforms`
-- `VIEW: Reports > Device Reports > Hardware Models > Windows`
+- `VIEW: Reports > Devices > Hardware Models > App Platforms`
+- `VIEW: Reports > Devices > Hardware Models > Windows`
 - `VIEW: Device Lookup`
 - `VIEW: Hygiene Scanner > Unassigned Applications`
+
+Report category breadcrumbs use the category labels shown in the Reports menu: `Applications`, `Devices`, `Policies`, and `Scripts`.
 
 ### CONTENT AREA
 
@@ -91,6 +93,7 @@ Examples:
 - Present structured tables in native tabs and retain all loaded rows and configured columns.
 - Pad tab names with one space on each side. Use the standard tab style for inactive tabs and the theme's active/focus style for the active tab.
 - Give tabs meaningful names such as Results or Profile; when a view contains a structured profile, show warnings and errors in a separate Diagnostics tab. Do not create an empty Diagnostics tab. Show a notice when warnings or errors are present.
+- Intune result tabs use a meaningful, unique name followed by the relevant count, in the form `Name (COUNT)`. When a view creates one table per platform, include the platform and its relevant result count in each tab name. Never use duplicate tab names within a view.
 - Give editable input fields a high-contrast background and a clearly visible focus border using the theme's input style. Do not show an empty input border for single-key or busy views.
 - Use native scrolling and table selection rather than the old record pagination.
 
@@ -98,6 +101,7 @@ Examples:
 
 - Separate the Hygiene Scanner from About Intuner with a blank row.
 - Separate the final menu action from the `[E] Exit Intuner` option with a blank row.
+- Keep `[4] Settings Catalog Lookup` as a dedicated Main Menu entry, separate from Global Search.
 - Highlight the entire selected menu row using the theme's high-contrast selection style.
 - Wrap Up from the first menu action to the last and Down from the last to the first, skipping non-actionable headings and spacers at the boundaries.
 - Hide the actions sidebar entirely on Main Menu and use the available width for content. Settings selects Dracula, Transylvania, Old-School, Monokai or Redmondish for the current session. See [THEMES.md](THEMES.md) for theme names and their semantic color mappings.
@@ -310,10 +314,10 @@ The following requirements define report-view-specific export behavior in additi
 
 Present report categories in the following order:
 
-1. `Application Reports`
-2. `Device Reports`
-3. `Policy Reports`
-4. `Script Reports`
+1. `Applications`
+2. `Devices`
+3. `Policies`
+4. `Scripts`
 5. Navigation options
 
 Do not change the category order unless explicitly requested.

@@ -19,7 +19,7 @@ function Get-IntunerHygieneChecks {
 	#>
 	$policyCategories = @('Compliance Policies', 'Configuration Policies', 'App Configuration Policies', 'App Protection Policies', 'Enrollment Configurations', 'Autopilot Profiles')
 	$scriptCategories = @('Scripts', 'Remediations')
-	$allCategories = @(Get-IntunerSearchCategories | Where-Object { $_.Name -notin @('Devices', 'Available Catalog Settings') } | ForEach-Object { $_.Name })
+	$allCategories = @(Get-IntunerSearchCategories | Where-Object { $_.Name -ne 'Devices' } | ForEach-Object { $_.Name })
 	@(
 		@{ Id = 1; Section = 'Unused objects'; Name = 'Applications'; Categories = @('Apps') }
 		@{ Id = 2; Section = 'Unused objects'; Name = 'Policies'; Categories = $policyCategories }
@@ -352,33 +352,35 @@ function Show-IntunerHygieneMenu {
 	.SYNOPSIS
 	    Offers the grouped Hygiene Scanner menu.
 	.DESCRIPTION
-	    Accepts immediate numbered/letter shortcuts or M for comma-separated query numbers. Keeps Unused objects and Suspicious configuration sections; ENTER/ESC returns to Main Menu.
+	    Accepts one immediate numbered/letter shortcut. Keeps Unused objects and Suspicious configuration sections; ENTER/ESC returns to Main Menu.
 	.EXAMPLE
 	    Show-IntunerHygieneMenu
 	.EXAMPLE
 	    Get-Help Show-IntunerHygieneMenu -Full
 	.NOTES
-	    A-G select checks 10-16 immediately; M enables editable combined scans.
+	    A-G select checks 10-16 immediately.
 	.LINK
 	    https://learn.microsoft.com/intune/intune-service/fundamentals/reports
 	#>
 	while ($true) {
-			Show-IntunerHeader -View 'Hygiene Scanner'
+		Show-IntunerHeader -View 'Hygiene Scanner'
 		$checks = @(Get-IntunerHygieneChecks); $section = ''
 		foreach ($check in $checks) {
-			if ($check.Section -ne $section) { $section = $check.Section; Write-Host; Write-IntunerBold -Text ('# {0}' -f $section) -ForegroundColor Cyan }
+			if ($check.Section -ne $section) {
+				if ($section) { Write-Host }
+				$section = $check.Section
+				Write-IntunerBold -Text ('# {0}' -f $section) -ForegroundColor Cyan
+			}
 			$irKey = if ($check.Id -le 9) { [string]$check.Id } else { [string][char](65 + $check.Id - 10) }
 			Write-IntunerMenuOption -Key $irKey -Text $check.Name
 		}
-		Write-Host
-		Write-IntunerMenuOption -Key 'M' -Text 'Multiple queries'
-		Write-Host
-		$choice = Read-IntunerMenuSelection -Prompt 'Select queries: ' -ChoiceCount $checks.Count -NoAll
+		$choice = Read-IntunerInput -Prompt 'Select query: ' -SingleKey
 		if ([string]::IsNullOrWhiteSpace($choice) -or $choice -eq 'ESC') { return }
-		$numbers = @($choice.Split(',') | ForEach-Object { $_.Trim() })
-		if (@($numbers | Where-Object { $_ -notmatch '^\d{1,2}$' -or [int]$_ -lt 1 -or [int]$_ -gt $checks.Count }).Count) { Write-Host ('Enter query numbers 1-{0}.' -f $checks.Count) -ForegroundColor Yellow; continue }
-		$ids = @($numbers | ForEach-Object { [int]$_ } | Sort-Object -Unique)
-		$selected = @($checks | Where-Object { $_.Id -in $ids })
+		$checkId = 0
+		if ($choice -match '^[A-G]$') { $checkId = [int][char]$choice.ToUpperInvariant() - [int][char]'A' + 10 }
+		elseif ($choice -match '^\d{1,2}$') { $checkId = [int]$choice }
+		if ($checkId -lt 1 -or $checkId -gt $checks.Count) { Write-Host ('Enter a query number 1-{0} or its letter shortcut.' -f $checks.Count) -ForegroundColor Yellow; continue }
+		$selected = @($checks | Where-Object { $_.Id -eq $checkId })
 		Invoke-IntunerReport -Action { Show-IntunerHygieneScan -Checks $selected }
 	}
 }

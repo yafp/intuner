@@ -212,21 +212,22 @@ catch { $failures.Add(('Search streaming and inventory cache core regression: {0
 try {
 	& {
 		$irParsedFunction = ($functions | Where-Object Name -eq 'Show-IntunerGlobalSearch' | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
-		$irProbe = @{ Choice = ''; Fail = $false }
+		$irProbe = @{ Choice = ''; Fail = $false; Category = 'Apps'; Routed = 0; InputReads = 0 }
 		function Show-IntunerHeader { param($View) }
-		function Get-IntunerSearchCategories { return @{ Name = 'Devices'; Scopes = @('read') } }
+		function Get-IntunerSearchCategories { return @{ Name = $irProbe.Category; Scopes = @('read') } }
+		function Show-DeviceLookupMenu { $irProbe.Routed++ }
 		function Write-IntunerMenuOption { param($Key, $Text) }
 		function Write-Host { param($Object, $ForegroundColor, [switch]$NoNewline) }
 		function Write-IntunerBold { param($Text, $ForegroundColor, [switch]$NoNewline) }
 		function Read-IntunerMenuSelection { param($Prompt, $ChoiceCount) return '1' }
 		function Test-GraphAccess { param($RequiredScopes) return $true }
-		function Read-IntunerInput { param($Prompt) return 'Alpha' }
+		function Read-IntunerInput { param($Prompt) $irProbe.InputReads++; return 'Alpha' }
 		function ConvertFrom-IntunerSearchQuery { param($SearchTerm) return @{ Text = 'Alpha' } }
 		function Invoke-WithSpinner { param($Action) & $Action }
 		function Get-IntunerSearchResults {
 			param($Categories, $SearchTerm)
 			if ($irProbe.Fail) { throw 'Search failed' }
-			return [pscustomobject]@{ Category = 'Devices'; Matches = [collections.generic.list[object]]::new(); Errors = [collections.generic.list[string]]::new() }
+			return [pscustomobject]@{ Category = 'Apps'; Matches = [collections.generic.list[object]]::new(); Errors = [collections.generic.list[string]]::new() }
 		}
 		function Get-GraphErrorDetail { param($ErrorRecord) return $ErrorRecord.Exception.Message }
 		function Wait-IntunerReport { param($ReturnMenu, [switch]$AllowNextSearch, [ref]$NavigationChoice) $NavigationChoice.Value = $irProbe.Choice }
@@ -235,6 +236,10 @@ try {
 			Show-IntunerGlobalSearch
 			if ([bool]$script:irSearchInventoryCache.Count -ne $irCase.Retained) { throw 'R must clear search inventories after success or failure; S must retain them.' }
 		}
+		$irProbe.Category = 'Devices'
+		$readsBeforeDeviceRoute = $irProbe.InputReads
+		Show-IntunerGlobalSearch
+		if ($irProbe.Routed -ne 1 -or $irProbe.InputReads -ne $readsBeforeDeviceRoute) { throw 'Selecting only Devices must open Device Lookup without starting Global Search.' }
 	}
 }
 catch { $failures.Add(('Search refresh navigation core regression: {0}' -f $_.Exception.Message)) }
@@ -244,25 +249,31 @@ try {
 		foreach ($name in @('Get-IntunerSearchCategories', 'Show-IntunerGlobalSearch', 'Read-IntunerMenuSelection', 'ConvertFrom-IntunerSearchQuery')) {
 			$irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
-		$probe = @{ Inputs = [collections.generic.queue[string]]::new(); Options = [collections.generic.list[string]]::new(); Headings = [collections.generic.list[string]]::new(); Selected = @(); Scopes = @() }
+		$probe = @{ Inputs = [collections.generic.queue[string]]::new(); Options = [collections.generic.list[string]]::new(); Headings = [collections.generic.list[string]]::new(); Selected = @(); Scopes = @(); DeviceLookupOpens = 0 }
 		function Show-IntunerHeader { param($View) }
 		function Write-IntunerMenuOption { param($Key, $Text) $probe.Options.Add("$Key`:$Text") }
 		function Write-IntunerBold { param($Text, $ForegroundColor, [switch]$NoNewline) $probe.Headings.Add($Text) }
 		function Write-Host { param($Object, $ForegroundColor) }
+		function Show-DeviceLookupMenu { $probe.DeviceLookupOpens++ }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $probe.Inputs.Dequeue() }
 		function Test-GraphAccess { param($RequiredScopes) $probe.Scopes = @($RequiredScopes); $true }
 		function Invoke-WithSpinner { param($Action) & $Action }
 		function Get-IntunerSearchResults { param($Categories, $SearchTerm) $probe.Selected = @($Categories | ForEach-Object Name) }
 		function Wait-IntunerReport { param($ReturnMenu, [switch]$AllowNextSearch, [ref]$NavigationChoice) }
-		$expectedNames = @('Apps', 'App Configuration Policies', 'App Protection Policies', 'Devices', 'Autopilot Profiles', 'Enrollment Configurations', 'Configuration Policies', 'Compliance Policies', 'Available Catalog Settings', 'Windows Update Policies', 'Scripts', 'Remediations')
-		$keys = @('1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C')
+		$expectedNames = @('Apps', 'App Configuration Policies', 'App Protection Policies', 'Devices', 'Autopilot Profiles', 'Enrollment Configurations', 'Configuration Policies', 'Compliance Policies', 'Windows Update Policies', 'Scripts', 'Remediations')
+		$keys = @('1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B')
 		$previousSelections = $script:reportSelections
 		try {
 			$script:reportSelections = @{}
-			foreach ($index in 0..11) {
+			foreach ($index in 0..10) {
 				$probe.Options.Clear(); $probe.Headings.Clear()
-				$probe.Inputs.Enqueue($keys[$index]); $probe.Inputs.Enqueue('test')
+				$probe.Inputs.Enqueue($keys[$index])
+				if ($index -ne 3) { $probe.Inputs.Enqueue('test') }
 				Show-IntunerGlobalSearch
+				if ($index -eq 3) {
+					if ($probe.DeviceLookupOpens -ne 1) { throw 'Selecting the Devices category must open Device Lookup.' }
+					continue
+				}
 				if (($probe.Selected -join ',') -ne $expectedNames[$index]) { throw "Shortcut $($keys[$index]) selected the wrong category." }
 				if ($index -eq 0) {
 					$expectedOptions = @(for ($i = 0; $i -lt $keys.Count; $i++) { "$($keys[$i]):$($expectedNames[$i])" }) + @('0:All categories', 'M:Select multiple categories')
@@ -271,8 +282,8 @@ try {
 			}
 			$probe.Inputs.Enqueue('0'); $probe.Inputs.Enqueue('test')
 			Show-IntunerGlobalSearch
-			if (($probe.Selected -join '|') -ne ($expectedNames -join '|')) { throw 'All must search every displayed category in menu order.' }
-			$probe.Inputs.Enqueue('M'); $probe.Inputs.Enqueue('1,10,12'); $probe.Inputs.Enqueue('test')
+			if (($probe.Selected -join '|') -ne ($expectedNames -join '|')) { throw 'All must search every displayed Global Search category in menu order.' }
+			$probe.Inputs.Enqueue('M'); $probe.Inputs.Enqueue('1,9,11'); $probe.Inputs.Enqueue('test')
 			Show-IntunerGlobalSearch
 			if (($probe.Selected -join '|') -ne 'Apps|Windows Update Policies|Remediations') { throw 'Multiple selection must map numbers to the displayed categories.' }
 		}
@@ -590,7 +601,7 @@ try {
 		$probe.Answers.Enqueue('ESC')
 		Show-DeviceReportsMenu
 
-		if ('9|Primary user mismatch' -notin $probe.Menu -or
+		if ('9|Primary user - mismatches' -notin $probe.Menu -or
 			$probe.Uri -ne 'https://graph.microsoft.com/beta/deviceManagement/managedDevices?$select=id,deviceName,operatingSystem,userId,userPrincipalName,userDisplayName,usersLoggedOn' -or
 			($probe.Scopes -join ',') -ne 'DeviceManagementManagedDevices.Read.All') {
 			throw 'The new report must be routed from Device Reports and query the beta logged-on-user data with the existing managed-device scope.'

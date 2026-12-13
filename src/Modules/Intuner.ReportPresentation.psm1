@@ -380,7 +380,7 @@ function Export-IntunerReportCsv {
 	.PARAMETER exportDirectory
 	    Optional output directory; defaults to the user's configured Downloads folder.
 	.EXAMPLE
-	    Export-IntunerReportCsv -Tables $tables -View 'Reports -> Device Reports'
+	    Export-IntunerReportCsv -Tables $tables -View 'Reports -> Devices'
 	.EXAMPLE
 	    Get-Help Export-IntunerReportCsv -Full
 	.NOTES
@@ -447,7 +447,7 @@ function Invoke-IntunerReportCsvExport {
 	.PARAMETER view
 	    Report breadcrumb used for the export name and result view.
 	.EXAMPLE
-	    Invoke-IntunerReportCsvExport -Tables $tables -View 'Reports -> Device Reports'
+	    Invoke-IntunerReportCsvExport -Tables $tables -View 'Reports -> Devices'
 	.EXAMPLE
 	    Get-Help Invoke-IntunerReportCsvExport -Full
 	.NOTES
@@ -470,6 +470,12 @@ function Invoke-IntunerReportCsvExport {
 			foreach ($irPath in $irPaths) {
 				Write-Host
 				Write-Host $irPath -ForegroundColor White
+				try {
+					[void](Show-IntunerDesktopNotification -Section CsvExport -Message $irPath)
+				}
+				catch {
+					Write-Host ('Desktop notification could not be shown: {0}' -f $_.Exception.Message) -ForegroundColor Yellow
+				}
 			}
 		}
 		catch { Write-Host ('CSV export failed: {0}' -f $_.Exception.Message) -ForegroundColor Red }
