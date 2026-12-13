@@ -189,7 +189,8 @@ namespace Intuner.TerminalGui.Tests
                 var approved = type.GetMethod("IsApprovedLink", BindingFlags.NonPublic | BindingFlags.Static);
                 foreach (var url in new[] { "https://github.com/yafp/intuner", "https://github.com/yafp/intuner/", "https://learn.microsoft.com/test" })
                     if (!(bool)approved.Invoke(null, new object[] { url })) throw new Exception("Approved links must remain usable.");
-                foreach (var url in new[] { "http://github.com/yafp/intuner", "https://github.com/yafp/intuner/issues", "https://github.com/yafp/other", "https://github.com/yafp/intuner?test=1", "https://example.com/" })
+                var insecureRepository = new UriBuilder("https://github.com/yafp/intuner") { Scheme = Uri.UriSchemeHttp, Port = 80 }.Uri.AbsoluteUri;
+                foreach (var url in new[] { insecureRepository, "https://github.com/yafp/intuner/issues", "https://github.com/yafp/other", "https://github.com/yafp/intuner?test=1", "https://example.com/" })
                     if ((bool)approved.Invoke(null, new object[] { url })) throw new Exception("Unapproved links must remain blocked.");
                 string result = Read(selection, () =>
                 {
@@ -438,6 +439,28 @@ namespace Intuner.TerminalGui.Tests
                         !Painted(" to exit", driver.MakeAttribute(Color.White, Color.Black).Value) ||
                         Painted("[ESC]", driver.MakeAttribute(Color.BrightMagenta, Color.Black).Value))
                         throw new Exception("The main menu must highlight the entire selected row and omit a return action.");
+                    driver.SendKeys('\0', ConsoleKey.F1, false, false, false);
+                    var help = (FrameView)Field("menuHelpPopup");
+                    if (help == null || !Descendants(help).OfType<TextView>().Single().Text.ToString().Contains("categories selected"))
+                        throw new Exception("F1 must show local help for the selected menu action.");
+                    driver.SendKeys('2', ConsoleKey.D2, false, false, false);
+                    if (!(bool)Field("waiting") || Field("menuHelpPopup") == null)
+                        throw new Exception("Menu shortcuts must not activate actions while help is open.");
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                    if (Field("menuHelpPopup") != null || !table.HasFocus || table.SelectedRow != 0)
+                        throw new Exception("Closing help must restore menu focus and selection without invoking the action.");
+                    driver.SendKeys('\0', ConsoleKey.F1, false, false, false);
+                    var originalFrame = window.Frame;
+                    window.Frame = new Rect(0, 0, originalFrame.Width, 9);
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    if (Field("menuHelpPopup") != null || !((View)Field("sizeWarning")).Visible)
+                        throw new Exception("An undersized terminal must replace menu help with the size warning.");
+                    window.Frame = originalFrame;
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    if (((View)Field("sizeWarning")).Visible || table.SelectedRow != 0)
+                        throw new Exception("Restoring the terminal must retain the menu selection.");
                     driver.SendKeys('\0', ConsoleKey.UpArrow, false, false, false);
                     if (table.SelectedRow != 2) throw new Exception("Main menu Up must wrap to the last action.");
                     driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
@@ -461,6 +484,12 @@ namespace Intuner.TerminalGui.Tests
                     var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
                     table.SetFocus();
                     table.SetSelection(0, 0, false);
+                    driver.SendKeys('\0', ConsoleKey.F1, false, false, false);
+                    var localHelp = Descendants((FrameView)Field("menuHelpPopup")).OfType<TextView>().Single().Text.ToString();
+                    if (!localHelp.Contains("No authentication") || localHelp.Contains("Graph scopes:"))
+                        throw new Exception("Help for a local action must omit Graph scope details.");
+                    driver.SendKeys('\0', ConsoleKey.F1, false, false, false);
+                    if (Field("menuHelpPopup") != null) throw new Exception("F1 must close menu help.");
                     window.LayoutSubviews();
                     window.Redraw(window.Bounds);
                     if (!PaintedWithForeground("current issues reported", Color.BrightRed))
@@ -635,6 +664,13 @@ namespace Intuner.TerminalGui.Tests
                         if (keys[second] == "A" &&
                             table.Style.GetOrCreateColumnStyle(table.Table.Columns["Option"]).MaxWidth <= 55)
                             throw new Exception("Long hygiene choices must remain available through horizontal scrolling.");
+                        driver.SendKeys('\0', ConsoleKey.F1, false, false, false);
+                        var help = (FrameView)Field("menuHelpPopup");
+                        if (help == null || !Descendants(help).OfType<TextView>().Single().Text.ToString().Contains("Second option"))
+                            throw new Exception("Submenu help must follow the selected action.");
+                        driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                        if (Field("menuHelpPopup") != null || table.SelectedRow != second)
+                            throw new Exception("Closing submenu help must preserve the selected action.");
                         driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                     });
                     if (result != keys[second]) throw new Exception("Menu Enter must invoke the highlighted action.");
@@ -1404,6 +1440,26 @@ namespace Intuner.TerminalGui.Tests
                     if (tabs.Tabs.Any(t => t.Text.ToString().Trim() == "Actions")) throw new Exception("The redundant Actions tab must stay removed.");
                     if (tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single().Table.Rows.Count != 200)
                         throw new Exception("Resize must not discard table rows.");
+                    var resizedTable = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    resizedTable.SetSelection(0, 7, false);
+                    int oldBodyHeight = ((View)Field("body")).Frame.Height;
+                    window.Frame = new Rect(0, 0, 64, 24);
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    if ((int)Field("lastHeight") != window.Bounds.Height || ((View)Field("body")).Frame.Height <= oldBodyHeight)
+                        throw new Exception("Height-only resize must recalculate the content viewport.");
+                    if (resizedTable.Table.Rows.Count != 200 || resizedTable.SelectedRow != 7)
+                        throw new Exception("Height-only resize must preserve table rows and selection.");
+                    window.Frame = new Rect(0, 0, 64, 9);
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    if (!((View)Field("sizeWarning")).Visible)
+                        throw new Exception("A height-only reduction below the minimum must show the warning.");
+                    window.Frame = new Rect(0, 0, 64, 24);
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    if (((View)Field("sizeWarning")).Visible || resizedTable.SelectedRow != 7)
+                        throw new Exception("Restoring height must dismiss the warning and retain the selection.");
                     window.Frame = new Rect(0, 0, 120, 35);
                     window.LayoutSubviews();
                     type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);

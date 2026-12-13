@@ -252,7 +252,7 @@ catch { $failures.Add(('Windows app update report regression: {0}' -f $_.Excepti
 
 try {
 	& {
-		foreach ($irName in @('Get-GraphErrorDetail', 'Get-IntunerServiceHealthColor', 'Show-IntunerDesktopNotification', 'Update-IntunerServiceHealthNotificationState', 'Show-IntuneServiceHealthReport')) {
+		foreach ($irName in @('Get-GraphErrorDetail', 'Get-IntunerServiceHealthColor', 'ConvertTo-IntunerServiceHealthIssueRows', 'Show-IntunerDesktopNotification', 'Update-IntunerServiceHealthNotificationState', 'Show-IntuneServiceHealthReport')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
 			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
@@ -277,6 +277,15 @@ try {
 		}
 		foreach ($irStatus in @('unknownFutureValue', 'newStatus', '')) {
 			if ((Get-IntunerServiceHealthColor -Status $irStatus) -ne 'Yellow') { throw "Wrong unknown color: $irStatus" }
+		}
+		$irBuiltRows = @(ConvertTo-IntunerServiceHealthIssueRows -Service @{ id = 'Intune'; service = 'Microsoft Intune' } -Issues @(
+			@{ id = 'IT bad'; service = 'Intune'; lastModifiedDateTime = 'invalid' }
+			@{ id = 'IT2'; service = 'Microsoft Intune'; lastModifiedDateTime = '2026-11-02T00:00:00Z' }
+			@{ id = 'EX1'; service = 'Exchange'; lastModifiedDateTime = '2026-12-01T00:00:00Z' }
+		))
+		if ($irBuiltRows.Count -ne 2 -or $irBuiltRows[0].ID -ne 'IT2' -or
+			$irBuiltRows[1].Updated -ne 'Unavailable' -or $irBuiltRows[1].Url -notmatch 'IT%20bad$') {
+			throw 'Service-health row building must filter, sort, preserve unavailable dates, and escape issue links.'
 		}
 		$script:irServiceHealthStates = @{}
 		$script:irTheme = 'Dracula'

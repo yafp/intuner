@@ -152,6 +152,7 @@ namespace Intuner.TerminalGui
         public bool SkipMenuLabels;
         public string[] MenuKeys;
         public string[] MenuTextColors;
+        public string[] MenuHelp;
         public string AlertColumn;
         public string LinkColumn;
         public string[] LinkUrls;
@@ -599,6 +600,9 @@ namespace Intuner.TerminalGui
         private Grid recordDetailsGrid;
         private TextView recordDetailsText;
         private Label recordDetailsCopyHint;
+        private FrameView menuHelpPopup;
+        private View menuHelpBackdrop;
+        private TableView menuHelpTable;
         private Screen screen;
         private bool waiting;
         private bool loading;
@@ -608,6 +612,7 @@ namespace Intuner.TerminalGui
         private string timingText;
         private int frame;
         private int lastWidth = -1;
+        private int lastHeight = -1;
         private object[][][] liveFilterRows;
         private string[][] liveFilterLinks;
         private string[][] liveFilterDetailLinks;
@@ -657,7 +662,7 @@ namespace Intuner.TerminalGui
                     if (loading && activity != null)
                         activity.Text = "... fetching data ... " + "|/-\\"[(frame++) % 4];
                     Resize();
-                    if (waiting && screen.IdleTimeoutSeconds > 0)
+                    if (waiting && menuHelpPopup == null && screen.IdleTimeoutSeconds > 0)
                     {
                         if (window.Bounds.Width < 54 || window.Bounds.Height < 10) lastInput = DateTime.UtcNow;
                         else if ((DateTime.UtcNow - lastInput).TotalSeconds >= screen.IdleTimeoutSeconds) Complete("IDLE");
@@ -778,8 +783,24 @@ namespace Intuner.TerminalGui
         private void HandleKey(View.KeyEventEventArgs args)
         {
             if (!waiting) { args.Handled = true; return; }
+            if (menuHelpPopup != null) { args.Handled = true; return; }
             lastInput = DateTime.UtcNow;
             var key = args.KeyEvent.Key;
+            if (key == Key.F1)
+            {
+                if (window.Bounds.Width < 54 || window.Bounds.Height < 10) { args.Handled = true; return; }
+                for (int i = 0; i < tables.Count && i < screen.Grids.Length; i++)
+                {
+                    var grid = screen.Grids[i];
+                    var table = tables[i];
+                    if (!table.HasFocus || !grid.ActivateMenu || grid.MenuHelp == null ||
+                        table.SelectedRow < 0 || table.SelectedRow >= grid.MenuHelp.Length ||
+                        String.IsNullOrWhiteSpace(grid.MenuHelp[table.SelectedRow])) continue;
+                    ShowMenuHelp(table, grid.MenuHelp[table.SelectedRow]);
+                    args.Handled = true;
+                    return;
+                }
+            }
             if (key == Key.Esc) { Complete("ESC"); args.Handled = true; return; }
             if (screen.EditableReload && key == (Key.CtrlMask | Key.R))
             {
@@ -828,6 +849,47 @@ namespace Intuner.TerminalGui
         private static bool IsSpaceKey(Key key)
         {
             return (char)(key & Key.CharMask) == ' ';
+        }
+
+        private void ShowMenuHelp(TableView table, string help)
+        {
+            var text = new TextView
+            {
+                X = 1, Y = 1, Width = Dim.Fill(2), Height = Dim.Fill(2),
+                ReadOnly = true, WordWrap = true, Text = help, ColorScheme = ColorsFor(Color.White)
+            };
+            text.KeyPress += args =>
+            {
+                if (args.KeyEvent.Key != Key.Esc && args.KeyEvent.Key != Key.F1) return;
+                CloseMenuHelp();
+                args.Handled = true;
+            };
+            menuHelpPopup = new FrameView("Help | F1/ESC close")
+            {
+                X = Pos.Center(), Y = Pos.Center(), Width = Dim.Percent(90), Height = Dim.Percent(90),
+                ColorScheme = ColorsFor(Color.White)
+            };
+            menuHelpPopup.Add(text);
+            menuHelpTable = table;
+            menuHelpBackdrop = new DimmedBackdrop { Width = Dim.Fill(), Height = Dim.Fill() };
+            window.Add(menuHelpBackdrop, menuHelpPopup);
+            text.SetFocus();
+            window.SetNeedsDisplay();
+        }
+
+        private void CloseMenuHelp()
+        {
+            if (menuHelpPopup == null) return;
+            window.Remove(menuHelpPopup);
+            menuHelpPopup.Dispose();
+            menuHelpPopup = null;
+            window.Remove(menuHelpBackdrop);
+            menuHelpBackdrop.Dispose();
+            menuHelpBackdrop = null;
+            menuHelpTable.SetFocus();
+            menuHelpTable = null;
+            lastInput = DateTime.UtcNow;
+            window.SetNeedsDisplay();
         }
 
         private static string GetRecordDocumentationUrl(Grid grid, int rowIndex)
@@ -981,6 +1043,9 @@ namespace Intuner.TerminalGui
             recordDetailsGrid = null;
             recordDetailsText = null;
             recordDetailsCopyHint = null;
+            menuHelpPopup = null;
+            menuHelpBackdrop = null;
+            menuHelpTable = null;
             screen = value;
             filterInput = null;
             filterBorder = null;
@@ -1334,16 +1399,19 @@ namespace Intuner.TerminalGui
             }
             activity = new Label(busy ? "... fetching data ... |" : "") { X = 0, Y = Pos.AnchorEnd(2), Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(busy ? Color.BrightMagenta : Color.Gray) };
             string footerText = value.View == "Main Menu"
-                ? "E to exit | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll"
+                ? "E to exit | F1: help | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll"
                 : value.View != "Settings" && value.Grids.Any(grid => !grid.ActivateMenu)
                     ? "Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | SPACE: details | ESC: return"
-                    : "Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | Enter: select | ESC: return";
+                    : value.Grids.Any(grid => grid.ActivateMenu)
+                        ? "F1: help | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | Enter: select | ESC: return"
+                        : "Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | Enter: select | ESC: return";
             var footer = CreateKeyLegend(footerText);
             footer.Y = Pos.AnchorEnd(1);
             sizeWarning = new Label("Terminal too small. Resize to at least 56 columns x 12 rows.")
                 { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), Visible = false, ColorScheme = CellColors("unavailable") };
             window.Add(breadcrumb, notice, body, actions, prompt, inputContainer, activity, footer, sizeWarning);
             lastWidth = -1;
+            lastHeight = -1;
             Resize();
             window.LayoutSubviews();
             if (value.View == "About Intuner" && tables.Count > 0) tables[0].EnsureSelectedCellIsVisible();
@@ -1379,7 +1447,7 @@ namespace Intuner.TerminalGui
             var view = new View { X = 0, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White) };
             text = text ?? "";
             int offset = 0;
-            var pattern = IsHostnamePrompt(text) ? @"\*" : @"\b(ENTER|ESC|SPACE|Tab|Arrows|PgUp|PgDn|[YN]|(?-i:[A-Z0-9])(?=\s+(?:to|for)\b))\b";
+            var pattern = IsHostnamePrompt(text) ? @"\*" : @"\b(ENTER|ESC|SPACE|F1|Tab|Arrows|PgUp|PgDn|[YN]|(?-i:[A-Z0-9])(?=\s+(?:to|for)\b))\b";
             foreach (Match match in Regex.Matches(text, pattern, RegexOptions.IgnoreCase))
             {
                 if (match.Index > offset)
@@ -1524,11 +1592,14 @@ namespace Intuner.TerminalGui
         {
             if (screen == null || body == null) return;
             int width = window.Bounds.Width;
-            bool tooSmall = width < 54 || window.Bounds.Height < 10;
+            int height = window.Bounds.Height;
+            bool tooSmall = width < 54 || height < 10;
+            if (tooSmall) CloseMenuHelp();
             sizeWarning.Visible = tooSmall;
-            sizeWarning.Text = String.Format("Terminal too small: {0} x {1}. Required: 56 x 12. Resize to resume.", width + 2, window.Bounds.Height + 2);
-            if (lastWidth == width) return;
+            sizeWarning.Text = String.Format("Terminal too small: {0} x {1}. Required: 56 x 12. Resize to resume.", width + 2, height + 2);
+            if (lastWidth == width && lastHeight == height) return;
             lastWidth = width;
+            lastHeight = height;
             bool sidebar = width >= 54 && screen.View != "Main Menu";
             actions.Visible = sidebar;
             body.Width = sidebar ? Dim.Fill(25) : Dim.Fill();
@@ -1536,6 +1607,8 @@ namespace Intuner.TerminalGui
             {
                 activity.Text = timingText;
             }
+            window.LayoutSubviews();
+            window.SetNeedsDisplay();
         }
 
         public void Dispose()

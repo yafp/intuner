@@ -70,6 +70,47 @@ function Update-IntunerServiceHealthNotificationState {
 	return [pscustomobject]@{ State = $state; Changed = $stateChanged; NotificationShown = $notificationShown }
 }
 
+function ConvertTo-IntunerServiceHealthIssueRows {
+	<#
+	.SYNOPSIS
+	    Builds ordered service-health issue rows.
+	.DESCRIPTION
+	    Selects issues for the service and prepares their display values and links without Graph or UI operations.
+	.PARAMETER issues
+	    Retrieved service-health issues.
+	.PARAMETER service
+	    Intune service overview used to select matching issues.
+	.EXAMPLE
+	    ConvertTo-IntunerServiceHealthIssueRows -Issues @() -Service @{ id = 'Intune'; service = 'Microsoft Intune' }
+
+	    Returns no rows for an empty issue collection.
+	.EXAMPLE
+	    Get-Help ConvertTo-IntunerServiceHealthIssueRows -Full
+
+	    Shows the row-building helper documentation.
+	.NOTES
+	    Invalid modification dates sort last and display as unavailable.
+	.LINK
+	    https://learn.microsoft.com/graph/api/resources/servicehealthissue
+	#>
+	param([object[]]$issues = @(), [Parameter(Mandatory)]$service)
+
+	$selected = @($issues | Where-Object { $_.service -ieq $service.service -or ($service.id -ieq 'Intune' -and $_.service -match '(?i)\bIntune\b') })
+	$sorted = @($selected | Sort-Object @{ Expression = {
+		$modified = [DateTimeOffset]::MinValue
+		if ([DateTimeOffset]::TryParse([string]$_.lastModifiedDateTime, [ref]$modified)) { $modified }
+		else { [DateTimeOffset]::MinValue }
+	}; Descending = $true }, @{ Expression = { [string]$_.id } })
+	foreach ($issue in $sorted) {
+		$modified = [DateTimeOffset]::MinValue
+		$updated = if ([DateTimeOffset]::TryParse([string]$issue.lastModifiedDateTime, [ref]$modified)) { $modified.ToLocalTime().ToString('yyyy-MM-dd HH:mm') } else { 'Unavailable' }
+		[pscustomobject]@{
+			Updated = $updated; ID = $issue.id; Status = $issue.status; Resolved = $issue.isResolved; Title = $issue.title
+			Url = 'https://admin.microsoft.com/Adminportal/Home#/servicehealth/:/alerts/{0}' -f [uri]::EscapeDataString([string]$issue.id)
+		}
+	}
+}
+
 function Show-IntuneServiceHealthReport {
 	<#
 	.SYNOPSIS
@@ -121,21 +162,8 @@ function Show-IntuneServiceHealthReport {
 				Write-Host
 				Write-Host
 				Write-IntunerBold -Text 'Intune cases (including resolved)' -ForegroundColor Cyan
-				$issues = @($allIssues | Where-Object { $_.service -ieq $service.service -or ($service.id -ieq 'Intune' -and $_.service -match '(?i)\bIntune\b') })
-				$irSortedIssues = @($issues | Sort-Object @{ Expression = {
-					$irModified = [DateTimeOffset]::MinValue
-					if ([DateTimeOffset]::TryParse([string]$_.lastModifiedDateTime, [ref]$irModified)) { $irModified }
-					else { [DateTimeOffset]::MinValue }
-				}; Descending = $true }, @{ Expression = { [string]$_.id } })
-				$irIssueRows = @($irSortedIssues | ForEach-Object {
-					$irModified = [DateTimeOffset]::MinValue
-					$irUpdated = if ([DateTimeOffset]::TryParse([string]$_.lastModifiedDateTime, [ref]$irModified)) { $irModified.ToLocalTime().ToString('yyyy-MM-dd HH:mm') } else { 'Unavailable' }
-					[pscustomobject]@{ Updated = $irUpdated; ID = $_.id; Status = $_.status; Resolved = $_.isResolved; Title = $_.title }
-				})
-				$irIssueUrls = @($irSortedIssues | ForEach-Object {
-					'https://admin.microsoft.com/Adminportal/Home#/servicehealth/:/alerts/{0}' -f [uri]::EscapeDataString([string]$_.id)
-				})
-				Write-IntunerTable -Rows $irIssueRows -Property @('ID', 'Status', 'Updated', 'Resolved', 'Title') -TabTitle 'Recent issues' -LinkColumn 'ID' -LinkUrls $irIssueUrls
+				$irIssueRows = @(ConvertTo-IntunerServiceHealthIssueRows -Issues $allIssues -Service $service)
+				Write-IntunerTable -Rows $irIssueRows -Property @('ID', 'Status', 'Updated', 'Resolved', 'Title') -TabTitle 'Recent issues' -LinkColumn 'ID' -LinkUrls @($irIssueRows | ForEach-Object { $_.Url })
 			}
 			else {
 				Write-Host ('Intune issue details unavailable: {0}' -f $issueLoadError) -ForegroundColor Yellow

@@ -104,6 +104,7 @@ Report category breadcrumbs use the category labels shown in the Reports menu: `
 - Keep `[4] Settings Catalog Lookup` as a dedicated Main Menu entry, separate from Global Search.
 - Highlight the entire selected menu row using the theme's high-contrast selection style.
 - Wrap Up from the first menu action to the last and Down from the last to the first, skipping non-actionable headings and spacers at the boundaries.
+- Pressing F1 on a selected menu action opens local contextual help with its purpose, authentication and tenant requirements, relevant Graph scopes, and shortcut. Hide scope details for actions that do not access Graph; F1 or ESC closes help without activating the action.
 - Hide the actions sidebar entirely on Main Menu and use the available width for content. Settings selects Dracula, Transylvania, Old-School, Monokai or Redmondish for the current session. See [THEMES.md](THEMES.md) for theme names and their semantic color mappings.
 
 ### SIDEBAR

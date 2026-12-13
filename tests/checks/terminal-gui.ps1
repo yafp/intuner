@@ -544,6 +544,18 @@ if ($TerminalGuiSmokeTest) {
 				$mainMenuScreen.Grids[0].Data.Rows[1].Key -ne '') {
 				throw 'Main Menu options must be projected as an interactive native table.'
 			}
+			$searchHelp = $mainMenuScreen.Grids[0].MenuHelp[0]
+			$deviceHelp = $mainMenuScreen.Grids[0].MenuHelp[2]
+			$settingsHelp = Get-IntunerMenuHelp -View 'Main Menu' -Option @{ Key = 'S'; Text = 'Settings' }
+			$hygieneHelp = Get-IntunerMenuHelp -View 'Hygiene Scanner' -Option @{ Key = '5'; Text = 'Empty groups targeted' }
+			$platformHelp = Get-IntunerMenuHelp -View 'Reports -> Policy Reports -> Compliance policies -> Platform selection' -Option @{ Key = '1'; Text = 'Windows' }
+			if ($searchHelp -notmatch 'live tenant' -or $searchHelp -notmatch 'categories selected' -or
+				$deviceHelp -notmatch 'DeviceManagementManagedDevices.Read.All' -or
+				$settingsHelp -notmatch 'No authentication' -or $settingsHelp -match 'Graph scopes:' -or
+				$hygieneHelp -notmatch 'Group.Read.All' -or $platformHelp -notmatch 'DeviceManagementConfiguration.Read.All' -or
+				$platformHelp -notmatch 'DeviceManagementManagedDevices.Read.All' -or $mainMenuScreen.Grids[0].MenuHelp[1]) {
+				throw 'Menu help must provide local, option-specific requirements and omit scopes for local actions and spacers.'
+			}
 			$script:irTerminalGuiActive = $true
 			Show-IntunerHeader -View 'Main Menu'
 			Write-IntunerMenuOption -Key 'E' -Text 'Exit Intuner'

@@ -138,6 +138,139 @@ function ConvertTo-IntunerTerminalGuiTable {
 	return ,$table
 }
 
+function Get-IntunerMenuHelp {
+	<#
+	.SYNOPSIS
+		Builds local contextual help for a menu option.
+	.DESCRIPTION
+		Describes the selected workflow and its Graph requirements without connecting to Graph.
+	.PARAMETER view
+		Current menu breadcrumb.
+	.PARAMETER option
+		Structured menu option with a key and label.
+	.EXAMPLE
+		Get-IntunerMenuHelp -View 'Main Menu' -Option @{ Key = 'S'; Text = 'Settings' }
+
+		Describes the local settings menu.
+	.EXAMPLE
+		Get-Help Get-IntunerMenuHelp -Full
+
+		Shows the helper documentation.
+	.NOTES
+		Scopes for category-dependent workflows are derived from their local definitions.
+	.LINK
+		https://learn.microsoft.com/graph/permissions-reference
+	#>
+	param([Parameter(Mandatory)][string]$view, [Parameter(Mandatory)]$option)
+
+	$text = [string]$option.Text
+	$description = ''
+	$requirement = 'No authentication or live tenant is required.'
+	$scopes = @()
+	$scopeNote = ''
+	if ($view -eq 'Main Menu') {
+		switch ([string]$option.Key) {
+			'1' { $description = 'Search Intune inventory by category and name.'; $scopeNote = 'Depend on the categories selected.' }
+			'2' { $description = 'Find a managed device and inspect its details, policies and assignments.'; $scopes = $script:deviceLookupScopes; $scopeNote = 'Additional actions may require configuration, directory, app or script permissions.' }
+			'3' { $description = 'Find a user and inspect the profile and related data.'; $scopes = $script:userLookupScopes; $scopeNote = 'Related device data may require additional device permissions.' }
+			'4' { $description = 'Search available Settings Catalog definitions and their metadata.'; $scopes = $script:policyReportScopes }
+			'5' { $description = 'Browse application, device, policy and script reports.'; $scopeNote = 'Depend on the report selected.' }
+			'6' { $description = 'Explore Intune audit events and administrative changes.'; $scopes = $script:auditHistoryScopes }
+			'7' { $description = 'Review potentially unused objects and suspicious Intune configurations without modifying them.'; $scopeNote = 'Depend on the check selected.' }
+			'A' { $description = 'View application information and Graph permissions. Optional permission and reconnect actions require authentication.' }
+			'S' { $description = 'Change the theme, timing display and notification preferences.' }
+			'H' { $description = 'View the Intune service health overview and issues.'; $scopes = $script:serviceHealthScopes; $scopeNote = 'An authorized service-health role is also required.' }
+			'P' { $description = 'Open Microsoft Intune production news in a browser.' }
+			'D' { $description = 'Open Microsoft Intune features in development in a browser.' }
+			'E' { $description = 'Exit Intuner, with an option to disconnect an existing Graph session.' }
+		}
+		if ([string]$option.Key -in @('1', '2', '3', '4', '5', '6', '7', 'H')) { $requirement = 'Authentication and a live tenant are required.' }
+	}
+	elseif ($view -eq 'Global Search') {
+		$description = if ($option.Key -eq 'M') { 'Choose multiple inventory categories to search.' } elseif ($option.Key -eq '0') { 'Search all available inventory categories.' } else { 'Search the selected Intune inventory category by name.' }
+		$categories = @(Get-IntunerSearchCategories)
+		if ($option.Key -eq 'M') { $scopeNote = 'Depend on the categories selected.' }
+		else { $scopes = @($categories | Where-Object { $option.Key -eq '0' -or $_.Name -eq $text } | ForEach-Object { $_.Scopes } | Sort-Object -Unique) }
+		$requirement = 'Authentication and a live tenant are required for the search.'
+	}
+	elseif ($view -eq 'Hygiene Scanner') {
+		$description = 'Review findings for {0}. The scan does not modify or delete objects.' -f $text.ToLowerInvariant()
+		$check = @(Get-IntunerHygieneChecks | Where-Object { $_.Name -eq $text } | Select-Object -First 1)
+		if ($check.Count) {
+			$scopes = @(Get-IntunerSearchCategories | Where-Object { $_.Name -in $check[0].Categories } | ForEach-Object { $_.Scopes })
+			if ($check[0].Id -eq 5) { $scopes += $script:appAuditScopes }
+			$scopes = @($scopes | Sort-Object -Unique)
+		}
+		$requirement = 'Authentication and a live tenant are required for the scan.'
+	}
+	elseif ($view -eq 'Audit & Change History') {
+		$description = 'Query Intune audit events for {0}. Results depend on retention and RBAC.' -f $text.ToLowerInvariant()
+		$scopes = $script:auditHistoryScopes
+		$requirement = 'Authentication and a live tenant are required for the query.'
+	}
+	elseif ($view -like 'Reports -> *') {
+		$requirement = 'Authentication and a live tenant are required for reports.'
+		if ($view -eq 'Reports -> Report Categories') {
+			$description = 'Browse {0} reports.' -f $text.ToLowerInvariant()
+			$scopeNote = 'Depend on the report selected.'
+		}
+		elseif ($view -like '*Platform selection') {
+			$description = if ($text -eq 'Multiple platforms') { 'Choose multiple platforms for this report.' } else { 'Run this report for {0}.' -f $text }
+			if ($view -like '*App overview and assignment audit*') { $scopes = @($script:appReportScopes + $script:deviceReportScopes) }
+			elseif ($view -like '*Compliance policies*') { $scopes = @($script:policyReportScopes + $script:deviceReportScopes) }
+			else { $scopes = $script:deviceReportScopes }
+		}
+		elseif ($view -like '*View selection') {
+			$description = if ($text -eq 'Default view') { 'Show the standard sync-age buckets.' } else { 'Show devices older than a chosen sync-age threshold.' }
+			$scopes = $script:deviceReportScopes
+		}
+		elseif ($view -eq 'Reports -> Devices') {
+			$descriptions = @{
+				'Device Compliance' = 'Summarize device compliance and optionally inspect policy causes.'
+				'OS Versions' = 'Summarize managed-device operating system versions.'
+				'Hardware Models' = 'Summarize managed devices by manufacturer and model.'
+				'Device Sync Age' = 'Group devices by last sync age or use a custom threshold.'
+				'Enrollment-Age' = 'Summarize device enrollment age by platform.'
+				'Duplicated devices' = 'Find devices sharing a serial number.'
+				'Battery Capacity' = 'Review Windows device battery capacity.'
+				'Primary user - none' = 'Find Windows devices without a primary user.'
+				'Primary user - mismatches' = 'Find devices whose primary user differs from the last signed-in user.'
+			}
+			$description = $descriptions[$text]
+			$scopes = $script:deviceReportScopes
+			if ($text -eq 'Device Compliance') { $scopeNote = 'The policy drill-down also requires DeviceManagementConfiguration.Read.All.' }
+		}
+		elseif ($view -eq 'Reports -> Policies') {
+			$description = 'Review compliance policies and their device status.'
+			$scopes = @($script:policyReportScopes + $script:deviceReportScopes)
+		}
+		elseif ($view -eq 'Reports -> Scripts') {
+			$description = switch ($text) {
+				'Remediations' { 'Review Windows remediation assignments and execution results.' }
+				'Remediation failures' { 'Review failed Windows remediation results.' }
+				'Platform scripts' { 'Review Windows platform script assignments and results.' }
+			}
+			$scopes = $script:scriptReportScopes
+		}
+		elseif ($view -eq 'Reports -> Applications') {
+			$description = switch ($text) {
+				'Deployment Health' { 'Review application deployment health.' }
+				'App overview and assignment audit' { 'Review applications by platform and optionally audit assignments.' }
+				'App updates - Windows only' { 'Review available Windows application updates.' }
+			}
+			$scopes = @($script:appReportScopes)
+			if ($text -ne 'Deployment Health') { $scopes += $script:deviceReportScopes }
+			if ($text -eq 'App overview and assignment audit') { $scopeNote = 'Assignment audit additionally requires Group.Read.All and DeviceManagementConfiguration.Read.All.' }
+		}
+	}
+	if (-not $description) { $description = 'Contextual help is not available for this option.'; $requirement = 'Requirements are unavailable.' }
+	$lines = @($text, '', $description, '', $requirement)
+	if ($scopes.Count) { $lines += '', ('Graph scopes: {0}' -f (@($scopes | Sort-Object -Unique) -join ', ')) }
+	if ($scopeNote) { $lines += '', ('Graph scopes: {0}' -f $scopeNote) }
+	$lines += '', ('Shortcut: {0}' -f $option.Key)
+	return $lines -join [Environment]::NewLine
+}
+
 function Get-IntunerTerminalGuiScreen {
 	<#
 	.SYNOPSIS
@@ -201,6 +334,7 @@ function Get-IntunerTerminalGuiScreen {
 	$menuRows = [System.Collections.Generic.List[object]]::new()
 	$menuKeys = [System.Collections.Generic.List[string]]::new()
 	$menuColors = [System.Collections.Generic.List[string]]::new()
+	$menuHelp = [System.Collections.Generic.List[string]]::new()
 	$menuByLine = @{}
 	if ($structuredMenu) {
 		foreach ($option in $script:irUiMenuOptions) { $menuByLine[[int]$option.LineIndex] = $option }
@@ -234,6 +368,7 @@ function Get-IntunerTerminalGuiScreen {
 			$menuRows.Add([pscustomobject]@{ Key = '[{0}]' -f $option.Key; Option = $label })
 			$menuKeys.Add([string]$option.Key)
 			$menuColors.Add('White')
+			$menuHelp.Add((Get-IntunerMenuHelp -View $script:irUiView -Option $option))
 			continue
 		}
 		if ($block -is [pscustomobject] -and $block.Kind -eq 'Table') {
@@ -303,6 +438,7 @@ function Get-IntunerTerminalGuiScreen {
 				$menuKeys.Add('')
 				$lineColor = @($block | Where-Object { $_.Text -and $_.Color -in @('Cyan', 'Yellow', 'Red') } | Select-Object -First 1)
 				$menuColors.Add($(if ($lineColor.Count) { [string]$lineColor[0].Color } else { 'White' }))
+				$menuHelp.Add('')
 				if (@($block | Where-Object { $_.Color -in @('Yellow', 'Red') }).Count) { $noticeCount++ }
 				continue
 			}
@@ -344,6 +480,7 @@ function Get-IntunerTerminalGuiScreen {
 		$menuGrid.SkipMenuLabels = $true
 		$menuGrid.MenuKeys = $menuKeys.ToArray()
 		$menuGrid.MenuTextColors = $menuColors.ToArray()
+		$menuGrid.MenuHelp = $menuHelp.ToArray()
 		$screen.Grids = @($menuGrid) + @($screen.Grids)
 	}
 	if ($script:irUiView -eq 'Main Menu' -and $script:irUiMenuOptions.Count -gt 0) {
@@ -363,6 +500,7 @@ function Get-IntunerTerminalGuiScreen {
 		$menuGrid.ActivateMenu = $true
 		if ($hasAlerts) { $menuGrid.AlertColumn = 'Alert' }
 		$menuGrid.MenuKeys = @($script:irUiMenuOptions | ForEach-Object { if ($_.Spacer) { '' } else { [string]$_.Key } })
+		$menuGrid.MenuHelp = @($script:irUiMenuOptions | ForEach-Object { if ($_.Spacer) { '' } else { Get-IntunerMenuHelp -View $script:irUiView -Option $_ } })
 		$screen.Grids = @($menuGrid) + @($screen.Grids)
 	}
 	$isDataView = $script:irUiView -match '^(Global Search|Settings Catalog Lookup|Reports ->|Device Lookup|User Lookup|Audit & Change History ->|Hygiene Scanner ->|Intune Service Health)'
