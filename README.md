@@ -12,6 +12,8 @@ and a consistent responsive console UI.
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207.6-5391FE)
 ![License](https://img.shields.io/badge/license-MIT-green)
+[![CodeQL](https://github.com/yafp/intuner/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/yafp/intuner/actions/workflows/github-code-scanning/codeql)
+[![DevSkim](https://github.com/yafp/intuner/actions/workflows/devskim.yml/badge.svg)](https://github.com/yafp/intuner/actions/workflows/devskim.yml)
 
 </div>
 
