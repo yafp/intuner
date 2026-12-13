@@ -14,7 +14,7 @@ and a consistent responsive console UI.
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![CodeQL](https://github.com/yafp/intuner/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/yafp/intuner/actions/workflows/github-code-scanning/codeql)
 [![DevSkim](https://github.com/yafp/intuner/actions/workflows/devskim.yml/badge.svg)](https://github.com/yafp/intuner/actions/workflows/devskim.yml)
-[![GitHub contributors](https://img.shields.io/github/contributors/yafp/badges.svg)](https://GitHub.com/yafp/badges/graphs/contributors/)
+
 
 </div>
 
