@@ -4,7 +4,7 @@
 #
 # Purpose:
 #   Generate Markdown documentation for Intuner PowerShell
-#   commands using Microsoft.PowerShell.PlatyPS.
+#   functions using Microsoft.PowerShell.PlatyPS.
 #
 # Execution:
 #   Manual execution only via GitHub Actions.
@@ -82,23 +82,29 @@ jobs:
       # ------------------------------------------------------
       # Step 3: Prepare documentation directory
       # ------------------------------------------------------
-      # Ensure the output directory exists.
+      # Start from a clean output directory so removed functions
+      # do not leave stale documentation behind.
 
       - name: Prepare documentation directory
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
 
-          New-Item `
+          $OutputDirectory = New-Item `
             -ItemType Directory `
             -Path './docs/generated' `
-            -Force | Out-Null
+            -Force
+
+          Get-ChildItem `
+            -LiteralPath $OutputDirectory.FullName `
+            -Force |
+            Remove-Item -Recurse -Force
 
       # ------------------------------------------------------
       # Step 4: Generate Markdown documentation
       # ------------------------------------------------------
-      # Import Intuner and generate documentation for its
-      # exported PowerShell commands.
+      # Load all feature functions and generate documentation for
+      # every function defined in the Intuner module sources.
 
       - name: Generate Markdown documentation
         shell: pwsh
@@ -124,13 +130,53 @@ jobs:
               throw 'Intuner module was not imported successfully.'
           }
 
+          # Load every feature group so private functions are available
+          # to PlatyPS without exporting them from the application module.
+          $ModuleFunctions = @(
+              & $Module {
+                  Import-IntunerFeatureModules `
+                    -Group @($script:irFeatureGroups.Keys)
+
+                  Get-Command `
+                    -CommandType Function `
+                    -All |
+                    Where-Object { $_.ModuleName -eq 'Intuner' }
+              }
+          )
+
+          # Include functions from nested Intuner modules as well.
+          $NestedFunctions = @(
+              $Module.NestedModules |
+                  Where-Object { $_.Name -like 'Intuner*' } |
+                  ForEach-Object { $_.ExportedCommands.Values } |
+                  Where-Object { $_.CommandType -eq [System.Management.Automation.CommandTypes]::Function }
+          )
+
+          $FunctionCommands = @(
+              $ModuleFunctions
+              $NestedFunctions
+          ) | Sort-Object -Property Name -Unique
+
+          if ($FunctionCommands.Count -eq 0) {
+              throw 'No Intuner PowerShell functions were loaded for documentation.'
+          }
+
+          # The module info includes exported commands, so exclude those
+          # from the explicit list to avoid generating duplicates.
+          $ExportedFunctionNames = @($Module.ExportedCommands.Keys)
+          $AdditionalFunctions = @(
+              $FunctionCommands |
+                  Where-Object { $_.Name -notin $ExportedFunctionNames }
+          )
+
           # Import the documentation generator.
           Import-Module Microsoft.PowerShell.PlatyPS `
             -ErrorAction Stop
 
-          # Generate Markdown documentation.
+          # Generate documentation for exported commands and all internal functions.
           New-MarkdownCommandHelp `
             -ModuleInfo $Module `
+            -CommandInfo $AdditionalFunctions `
             -OutputFolder './docs/generated' `
             -WithModulePage `
             -ErrorAction Stop
@@ -159,7 +205,53 @@ jobs:
               throw 'No Markdown documentation files were generated.'
           }
 
+          # Compare generated command pages with all source function definitions.
+          $ExpectedFunctionNames = @(
+              Get-ChildItem `
+                -Path './src' `
+                -Filter '*.psm1' `
+                -Recurse `
+                -File |
+                  ForEach-Object {
+                      $Tokens = $null
+                      $ParseErrors = $null
+                      $Ast = [System.Management.Automation.Language.Parser]::ParseFile(
+                          $_.FullName,
+                          [ref]$Tokens,
+                          [ref]$ParseErrors
+                      )
+
+                      if ($ParseErrors.Count -gt 0) {
+                          throw "PowerShell parse error in $($_.FullName): $($ParseErrors[0].Message)"
+                      }
+
+                      $Ast.FindAll(
+                          {
+                              param($Node)
+                              $Node -is [System.Management.Automation.Language.FunctionDefinitionAst]
+                          },
+                          $true
+                      ) | ForEach-Object { $_.Name }
+                  } |
+                  Sort-Object -Unique
+          )
+
+          $DocumentedFunctionNames = @(
+              $Files |
+                  Select-Object -ExpandProperty BaseName -Unique
+          )
+
+          $MissingFunctionDocs = @(
+              $ExpectedFunctionNames |
+                  Where-Object { $_ -notin $DocumentedFunctionNames }
+          )
+
+          if ($MissingFunctionDocs.Count -gt 0) {
+              throw "Documentation was not generated for these functions: $($MissingFunctionDocs -join ', ')"
+          }
+
           Write-Host "Generated Markdown files: $($Files.Count)"
+          Write-Host "Documented PowerShell functions: $($ExpectedFunctionNames.Count)"
 
           foreach ($File in $Files) {
               Write-Host " - $($File.FullName)"
