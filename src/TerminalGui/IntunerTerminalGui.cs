@@ -15,64 +15,129 @@ namespace Intuner.TerminalGui
     internal static class ThemePalette
     {
         public static string Current = "Dracula";
-        public static bool UsesDarkSelection
-        {
-            get { return Current == "Dracula" || Current == "Monokai"; }
-        }
-        public static Color Background
+        private static readonly IDictionary<string, ThemeDefinition> Definitions = CreateDefinitions();
+
+        private static ThemeDefinition Active
         {
             get
             {
-                if (Current == "Old-School") return Color.Blue;
-                if (Current == "Redmondish") return Color.White;
-                return Color.Black;
+                ThemeDefinition definition;
+                return Definitions.TryGetValue(Current ?? "", out definition) ? definition : Definitions["Transylvania"];
             }
+        }
+
+        public static bool UsesDarkSelection
+        {
+            get { return Active.SelectionBackground == Color.DarkGray; }
+        }
+
+        public static Color Background
+        {
+            get { return Active.Background; }
         }
 
         public static Terminal.Gui.Attribute Selection
         {
             get
             {
-                if (Current == "Redmondish")
-                    return Application.Driver.MakeAttribute(Color.Black, Color.BrightBlue);
-                return UsesDarkSelection
-                    ? Application.Driver.MakeAttribute(Color.White, Color.DarkGray)
-                    : Application.Driver.MakeAttribute(Color.Black, Color.White);
+                return Application.Driver.MakeAttribute(Active.SelectionForeground, Active.SelectionBackground);
             }
         }
 
         public static Color Foreground(Color color)
         {
-            if (Current == "Monokai")
-            {
-                if (color == Color.BrightMagenta) return Color.Blue;
-                if (color == Color.BrightBlue) return Color.Magenta;
-            }
-            if (Current == "Redmondish")
-            {
-                if (color == Color.White) return Color.Black;
-                if (color == Color.Gray) return Color.DarkGray;
-                if (color == Color.BrightCyan) return Color.BrightBlue;
-                if (color == Color.BrightMagenta) return Color.Blue;
-            }
-            if (UsesDarkSelection)
-            {
-                if (color == Color.White) return Color.Gray;
-                if (color == Color.Gray) return Color.DarkGray;
-                if (color == Color.BrightBlue) return Color.Blue;
-                if (color == Color.BrightCyan) return Color.Cyan;
-                if (color == Color.BrightGreen) return Color.Green;
-                if (color == Color.BrightMagenta) return Color.Magenta;
-                if (color == Color.BrightRed) return Color.Red;
-                if (color == Color.BrightYellow) return Color.Brown;
-            }
-            if (Current == "Old-School" && color == Color.White) return Color.Gray;
-            return color;
+            return Active.Foreground(color);
         }
 
         public static Terminal.Gui.Attribute Make(Color foreground, Color background)
         {
             return Application.Driver.MakeAttribute(Foreground(foreground), background == Color.Black ? Background : background);
+        }
+
+        private static IDictionary<string, ThemeDefinition> CreateDefinitions()
+        {
+            return new Dictionary<string, ThemeDefinition>(StringComparer.Ordinal)
+            {
+                {
+                    "Dracula",
+                    new ThemeDefinition(Color.Black, Color.White, Color.DarkGray, CreateDarkForegroundOverrides())
+                },
+                {
+                    "Monokai",
+                    new ThemeDefinition(Color.Black, Color.White, Color.DarkGray, CreateMonokaiForegroundOverrides())
+                },
+                {
+                    "Old-School",
+                    new ThemeDefinition(Color.Blue, Color.Black, Color.White, new Dictionary<Color, Color>
+                    {
+                        { Color.White, Color.Gray }
+                    })
+                },
+                {
+                    "Redmondish",
+                    new ThemeDefinition(Color.White, Color.Black, Color.BrightBlue, new Dictionary<Color, Color>
+                    {
+                        { Color.White, Color.Black },
+                        { Color.Gray, Color.DarkGray },
+                        { Color.BrightCyan, Color.BrightBlue },
+                        { Color.BrightMagenta, Color.Blue }
+                    })
+                },
+                {
+                    "Transylvania",
+                    new ThemeDefinition(Color.Black, Color.Black, Color.White, new Dictionary<Color, Color>())
+                }
+            };
+        }
+
+        private static Dictionary<Color, Color> CreateDarkForegroundOverrides()
+        {
+            return new Dictionary<Color, Color>
+            {
+                { Color.White, Color.Gray },
+                { Color.Gray, Color.DarkGray },
+                { Color.BrightBlue, Color.Blue },
+                { Color.BrightCyan, Color.Cyan },
+                { Color.BrightGreen, Color.Green },
+                { Color.BrightMagenta, Color.Magenta },
+                { Color.BrightRed, Color.Red },
+                { Color.BrightYellow, Color.Brown }
+            };
+        }
+
+        private static Dictionary<Color, Color> CreateMonokaiForegroundOverrides()
+        {
+            var overrides = CreateDarkForegroundOverrides();
+            overrides[Color.BrightMagenta] = Color.Blue;
+            overrides[Color.BrightBlue] = Color.Magenta;
+            return overrides;
+        }
+
+        private sealed class ThemeDefinition
+        {
+            private readonly IDictionary<Color, Color> foregroundOverrides;
+
+            public readonly Color Background;
+            public readonly Color SelectionForeground;
+            public readonly Color SelectionBackground;
+
+            public ThemeDefinition(
+                Color background,
+                Color selectionForeground,
+                Color selectionBackground,
+                IDictionary<Color, Color> foregroundOverrides)
+            {
+                Background = background;
+                SelectionForeground = selectionForeground;
+                SelectionBackground = selectionBackground;
+                this.foregroundOverrides = foregroundOverrides;
+            }
+
+            public Color Foreground(Color color)
+            {
+                Color mapped;
+                return foregroundOverrides.TryGetValue(color, out mapped) ? mapped : color;
+            }
         }
     }
 
