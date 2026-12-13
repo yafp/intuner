@@ -42,6 +42,32 @@ jobs:
           includeRule: '"PSAvoidGlobalAliases", "PSAvoidUsingConvertToSecureStringWithPlainText"'
           output: results.sarif
 
+      - name: Print PSScriptAnalyzer findings
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          token="PSSCRIPTANALYZER_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
+          echo "::stop-commands::$token"
+          trap 'echo "::$token::"' EXIT
+
+          count=$(jq '[.runs[]?.results[]?] | length' results.sarif)
+          if [ "$count" -eq 0 ]; then
+            echo "PSScriptAnalyzer found no findings."
+            exit 0
+          fi
+
+          echo "PSScriptAnalyzer found $count finding(s):"
+          jq -r '
+            .runs[]?.results[]? |
+            [
+              (.locations[0].physicalLocation.artifactLocation.uri // "<unknown file>"),
+              ((.locations[0].physicalLocation.region.startLine // 0) | tostring),
+              (.ruleId // "unknown rule"),
+              ((.message.text // .message.markdown // "No message") | gsub("[\r\n\t]+"; " "))
+            ] | @tsv
+          ' results.sarif
+
       # Upload the SARIF file generated in the previous step
       - name: Upload SARIF results file
         uses: github/codeql-action/upload-sarif@v3
