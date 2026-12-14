@@ -130,7 +130,7 @@ try {
 			throw 'The main menu must show the requested groups and exit row, then release its native session.'
 		}
 		if (@($events | Where-Object { $_ -eq 'Native lookup opened' }).Count -ne 1 -or 'Invalid menu selection.' -notin $events) { throw 'Only the standard device lookup shortcut must open the shared native workflow.' }
-		if (($themeSelections -join ',') -ne 'Transylvania,Monokai,Old-School,Redmondish,Transylvania,Dracula' -or $themePrompts.Count -ne 6 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme or preference with ENTER: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
+		if (($themeSelections -join ',') -ne 'Transylvania,Monokai,Old-School,Redmondish,Transylvania,Dracula' -or $themePrompts.Count -ne 6 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme or preference: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
 		foreach ($event in @('User lookup opened', 'Catalog lookup opened', 'Reports opened', 'Audit opened', 'About opened', 'Search opened', 'Health opened')) {
 			if (@($events | Where-Object { $_ -eq $event }).Count -ne 1) { throw ('Native main menu did not invoke {0} exactly once.' -f $event) }
 		}
@@ -451,8 +451,16 @@ if ($TerminalGuiSmokeTest) {
 			Write-IntunerSearchMatch -Rows @([pscustomobject]@{ Number = 1; Name = 'User'; UPN = 'user@example.invalid'; State = 'enabled' }) -SearchTerm 'user'
 			$userScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select a user number: ' -SingleKey
 			if ($userScreen.Grids.Count -ne 1 -or -not $userScreen.Grids[0].ActivateNumber -or
-				$userScreen.Grids[0].Data.Rows[0].UPN -ne 'user@example.invalid') {
+				$userScreen.Grids[0].Data.Rows[0].UPN -ne 'user@example.invalid' -or
+				($userScreen.Grids[0].SearchTerms -join ',') -ne 'user' -or -not $userScreen.Grids[0].SearchWildcard -or
+				($userScreen.Grids[0].SearchColumns -join ',') -ne 'Name,UPN') {
 				throw 'Native user selection must retain numbered structured search results.'
+			}
+			Show-IntunerHeader -View 'Global Search'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'Wi-Fi security' }) -Property @('Name') -SearchTerm 'wi*fi security' -SearchTerms @('wi*fi', 'security') -SearchWildcard
+			$searchScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER to return: ' -SingleKey
+			if (($searchScreen.Grids[0].SearchTerms -join ',') -ne 'wi*fi,security' -or -not $searchScreen.Grids[0].SearchWildcard) {
+				throw 'Native global search must retain each wildcard search term for highlighting.'
 			}
 			Show-IntunerHeader -View 'Reports -> Native test'
 			Write-IntunerBold -Text 'First counts' -ForegroundColor Cyan
@@ -467,6 +475,7 @@ if ($TerminalGuiSmokeTest) {
 			if ($reportScreen.Grids.Count -ne 3 -or $reportScreen.Grids[0].Data.Rows[0].Result -ne 'First' -or
 				$reportScreen.Grids[1].Data.Rows[0].Result -ne 'Second' -or $reportScreen.Grids[2].Data.Rows[0].Id -ne 'setting-id' -or
 				($reportScreen.Grids[2].Data.Columns.ColumnName -join ',') -ne 'Rank,Name,Category,Id' -or
+				($reportScreen.Grids[2].SearchTerms -join ',') -ne 'Setting' -or -not $reportScreen.Grids[2].SearchWildcard -or
 				($reportScreen.Grids[2].DetailData.Columns.ColumnName -join ',') -ne 'Rank,Name,Category,Type,Description,Id' -or
 				$reportScreen.Grids[2].Data.Rows[0].Category -ne 'Network' -or $reportScreen.Grids[2].DetailData.Rows[0].Description -ne 'Details' -or
 				$reportScreen.Grids[2].DetailLinkUrls.Count -ne 1 -or
@@ -552,15 +561,17 @@ if ($TerminalGuiSmokeTest) {
 			Show-IntunerHeader -View 'Settings'
 			$script:irTheme = 'Dracula'
 			Write-IntunerTable -Rows @(
-				[pscustomobject]@{ Number = 1; Theme = 'Transylvania'; Active = '' }
-				[pscustomobject]@{ Number = 2; Theme = 'Old-School'; Active = '' }
-				[pscustomobject]@{ Number = 3; Theme = 'Dracula'; Active = 'Yes' }
-				[pscustomobject]@{ Number = 4; Theme = 'Monokai'; Active = '' }
-				[pscustomobject]@{ Number = 5; Theme = 'Redmondish'; Active = '' }
+				[pscustomobject]@{ Number = 1; Theme = 'Dracula'; Active = 'Yes' }
+				[pscustomobject]@{ Number = 2; Theme = 'Monokai'; Active = '' }
+				[pscustomobject]@{ Number = 3; Theme = 'Old-School'; Active = '' }
+				[pscustomobject]@{ Number = 4; Theme = 'Redmondish'; Active = '' }
+				[pscustomobject]@{ Number = 5; Theme = 'Transylvania'; Active = '' }
 			) -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Number = 6; Preference = 'Show operation timings'; Value = 'Off' }) -Property @('Number', 'Preference', 'Value') -TabTitle 'Preferences'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Number = 7; Preference = 'App notifications'; Value = 'On' }) -Property @('Number', 'Preference', 'Value') -TabTitle 'Notifications'
 			$settingsScreen = Get-IntunerTerminalGuiScreen -SingleKey
-				if ($settingsScreen.Theme -ne 'Dracula' -or $settingsScreen.Grids.Count -ne 1 -or $settingsScreen.Grids[0].Title -ne 'Themes' -or
-					$settingsScreen.Grids[0].Data.Rows[0].Theme -ne 'Transylvania' -or $settingsScreen.Grids[0].Data.Rows[2].Active -ne 'Yes') {
+				if ($settingsScreen.Theme -ne 'Dracula' -or $settingsScreen.Grids.Count -ne 3 -or $settingsScreen.Grids[0].Title -ne 'Themes' -or
+					$settingsScreen.Grids[0].Data.Rows[4].Theme -ne 'Transylvania' -or $settingsScreen.Grids[0].Data.Rows[0].Active -ne 'Yes') {
 					throw 'Settings must present Dracula as the active default theme and retain the Transylvania option.'
 			}
 			$script:irTheme = 'Default'

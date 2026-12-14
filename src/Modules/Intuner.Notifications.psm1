@@ -5,7 +5,7 @@ function Show-IntunerDesktopNotification {
 	.SYNOPSIS
 	    Shows an enabled Intuner desktop notification.
 	.DESCRIPTION
-	    Uses the Windows notification-area icon for CSV export and Intune service-health events. Notifications are shown only when the app-wide and matching section preferences are enabled.
+	    Uses the Intuner icon in the Windows notification area and notification balloon for CSV export and Intune service-health events. Notifications are shown only when the app-wide and matching section preferences are enabled.
 	.PARAMETER section
 	    Notification section: CsvExport or ServiceHealth.
 	.PARAMETER message
@@ -15,9 +15,9 @@ function Show-IntunerDesktopNotification {
 	.EXAMPLE
 	    Show-IntunerDesktopNotification -Section ServiceHealth -Message 'Intune is reporting service issues.'
 	.NOTES
-	    Uses the built-in Windows application icon; no third-party notification package is required.
+	    Uses the bundled Intuner icon; no third-party notification package is required. Windows controls the balloon's presentation.
 	.LINK
-	    https://learn.microsoft.com/dotnet/api/system.windows.forms.notifyicon
+	    https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shell_notifyiconw
 	#>
 	param(
 		[Parameter(Mandatory)][ValidateSet('CsvExport', 'ServiceHealth')][string]$section,
@@ -30,17 +30,19 @@ function Show-IntunerDesktopNotification {
 	if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Desktop notifications are supported only on Windows.' }
 
 	if ($null -eq $script:irNotificationIcon) {
-		Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
 		Add-Type -AssemblyName System.Drawing -ErrorAction Stop
-		$notificationIcon = New-Object System.Windows.Forms.NotifyIcon
+		if ($null -eq ('Intuner.Notifications.TrayNotification' -as [type])) {
+			Add-Type -Path (Join-Path $script:irTerminalGuiSourcePath 'Notifications\IntunerTrayNotification.cs') -ErrorAction Stop
+		}
+		$appIcon = $null
 		try {
-			$notificationIcon.Icon = [System.Drawing.SystemIcons]::Application
-			$notificationIcon.Text = ([string]$script:intunerName).Substring(0, [Math]::Min(63, ([string]$script:intunerName).Length))
-			$notificationIcon.Visible = $true
-			$script:irNotificationIcon = $notificationIcon
+			$appIcon = [System.Drawing.Icon]::new((Join-Path $script:irTerminalGuiSourcePath 'Assets\intuner.ico'))
+			$tip = ([string]$script:intunerName).Substring(0, [Math]::Min(63, ([string]$script:intunerName).Length))
+			$script:irNotificationIcon = [Intuner.Notifications.TrayNotification]::new($appIcon.Handle, $tip)
+			$script:irNotificationAppIcon = $appIcon
 		}
 		catch {
-			$notificationIcon.Dispose()
+			if ($null -ne $appIcon) { $appIcon.Dispose() }
 			throw
 		}
 	}
@@ -48,7 +50,7 @@ function Show-IntunerDesktopNotification {
 	$title = '{0} - {1}' -f $script:intunerName, $(if ($section -eq 'CsvExport') { 'CSV export' } else { 'Service health' })
 	if ($title.Length -gt 63) { $title = $title.Substring(0, 60) + '...' }
 	$notificationText = if ($message.Length -gt 255) { $message.Substring(0, 252) + '...' } else { $message }
-	$script:irNotificationIcon.ShowBalloonTip(10000, $title, $notificationText, [System.Windows.Forms.ToolTipIcon]::Info)
+	$script:irNotificationIcon.Show($title, $notificationText)
 	return $true
 }
 
@@ -57,7 +59,7 @@ function Close-IntunerDesktopNotifications {
 	.SYNOPSIS
 	    Releases the notification-area icon when Intuner exits.
 	.DESCRIPTION
-	    Hides and disposes the lazily created Windows notification icon.
+	    Removes and disposes the lazily created Windows notification icon.
 	.EXAMPLE
 	    Close-IntunerDesktopNotifications
 	.EXAMPLE
@@ -65,12 +67,14 @@ function Close-IntunerDesktopNotifications {
 	.NOTES
 	    Internal application cleanup helper.
 	.LINK
-	    https://learn.microsoft.com/dotnet/api/system.windows.forms.notifyicon.dispose
+	    https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shell_notifyiconw
 	#>
 	if ($null -ne $script:irNotificationIcon) {
-		$script:irNotificationIcon.Visible = $false
-		$script:irNotificationIcon.Dispose()
-		$script:irNotificationIcon = $null
+		try { $script:irNotificationIcon.Dispose() }
+		finally {
+			$script:irNotificationIcon = $null
+			if ($null -ne $script:irNotificationAppIcon) { $script:irNotificationAppIcon.Dispose(); $script:irNotificationAppIcon = $null }
+		}
 	}
 }
 

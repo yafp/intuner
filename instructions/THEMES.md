@@ -54,6 +54,7 @@ The Dracula hex values below are from the official ANSI palette. The renderer ma
 - Dracula maps the renderer's default White text to ANSI White, and its subdued Gray text to ANSI Bright Black.
 - Dracula maps bright red, yellow, green, cyan, magenta, and blue roles to the corresponding regular ANSI slots listed above.
 - Selected rows use white text on ANSI Bright Black in Dracula and Monokai. Transylvania and Old-School use black text on a white background; Redmondish uses black text on ANSI Bright Blue.
+- Old-School search matches use black text on ANSI Bright Yellow, including within selected rows.
 - Monokai maps action emphasis to ANSI Blue (orange) and its purple accent to ANSI Magenta.
 - Redmondish maps action emphasis to ANSI Blue and structural highlights to ANSI Bright Blue. Semantic status colors remain distinct.
 - Input contents remain black on a white background; input borders and accents use the active theme's action/input color mapping.

@@ -582,7 +582,7 @@ function Show-IntunerSettings {
 			[pscustomobject]@{ Number = $themes.Count + 5; Preference = 'Update check'; Value = 'Unavailable' }
 		)
 		Write-IntunerTable -Rows $notificationRows -Property @('Number', 'Preference', 'Value') -TabTitle 'Notifications'
-		$choice = Read-IntunerInput -Prompt 'Select a theme or preference with ENTER: ' -SingleKey
+		$choice = Read-IntunerInput -Prompt 'Select a theme or preference: ' -SingleKey
 		if ($choice -in @('', 'ESC')) { return }
 		$selected = 0
 		if ([int]::TryParse($choice, [ref]$selected) -and $selected -ge 1 -and $selected -le ($themes.Count + 5)) {

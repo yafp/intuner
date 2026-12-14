@@ -111,6 +111,7 @@ Report category breadcrumbs use the category labels shown in the Reports menu: `
 - Wrap Up from the first menu action to the last and Down from the last to the first, skipping non-actionable headings and spacers at the boundaries.
 - Pressing F1 on a selected menu action opens local contextual help with its purpose, authentication and tenant requirements, relevant Graph scopes, and shortcut. Hide scope details for actions that do not access Graph; F1 or ESC closes help without activating the action.
 - Hide the actions sidebar entirely on Main Menu and use the available width for content. Settings selects Dracula, Transylvania, Old-School, Monokai or Redmondish for the current session. See [THEMES.md](THEMES.md) for theme names and their semantic color mappings.
+- In Settings, present themes in a native dropdown and preferences as native checkboxes. Apply deliberate selections immediately and preserve the existing save-error feedback.
 
 ### SIDEBAR
 
@@ -193,6 +194,7 @@ When terminal dimensions change:
 - Keep the Users profile in Default View and each action in its own stable tab, replacing only that action's previous results.
 - Resizing must not discard loaded rows, the current selection, or editable input.
 - At minimum height, the timing row and footer hints may be hidden while an editable input is visible so the content viewport remains usable.
+- At minimum height, Settings may also hide its prompt, timing row, and footer hints to keep its controls usable.
 
 ### RESPONSIVE TABLES & COLUMNS
 
@@ -385,8 +387,7 @@ Preferred global conventions:
 ### PROGRESS & ACTIVITY
 
 - Provide visual feedback whenever the application is fetching or processing data.
-- Use a simple activity animation.
-- Do not display a percentage or progress bar unless actual progress can be determined.
+- Use an indeterminate native progress animation when actual progress cannot be determined; do not display a percentage.
 - Use the following project-wide format:
   - `... fetching data ... <INDICATOR-ANIMATION>`
 - Display the activity message using the theme's activity style.

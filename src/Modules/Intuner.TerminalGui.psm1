@@ -413,6 +413,24 @@ function Get-IntunerTerminalGuiScreen {
 						default { $block.Parameters.property }
 					}
 					$grid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $block.Parameters.rows -Property $properties
+					if ($block.Writer -eq 'Write-IntunerSearchMatch') {
+						$grid.SearchTerms = @([string]$block.Parameters.SearchTerm)
+						$grid.SearchColumns = @('Name', 'UPN')
+						$grid.SearchWildcard = $true
+					}
+					elseif ($block.Writer -eq 'Write-IntunerCatalogSearchResults') {
+						$grid.SearchTerms = @($block.Parameters.QueryTerms | ForEach-Object { [string]$_.Text })
+						$grid.SearchColumns = @('Name', 'Category')
+						$grid.SearchWildcard = $true
+					}
+					elseif ($block.Parameters.ContainsKey('searchTerms')) {
+						$grid.SearchTerms = @($block.Parameters.searchTerms)
+						$grid.SearchWildcard = [bool]$block.Parameters.searchWildcard -or $prompt -eq 'Select a device number: '
+					}
+					elseif ($block.Parameters.ContainsKey('searchTerm')) {
+						$grid.SearchTerms = @(([string]$block.Parameters.searchTerm).Trim())
+						$grid.SearchWildcard = [bool]$block.Parameters.searchWildcard -or $prompt -eq 'Select a device number: '
+					}
 					if ($block.Writer -eq 'Write-IntunerCatalogSearchResults') {
 						$grid.DetailData = ConvertTo-IntunerTerminalGuiTable -Rows $block.Parameters.rows -Property @('Rank', 'Name', 'Category', 'Type', 'Description', 'Id')
 					}

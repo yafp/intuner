@@ -658,3 +658,63 @@ try {
 	}
 }
 catch { $failures.Add(('Interactive view core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+		& {
+			foreach ($name in @('Show-IntunerDesktopNotification', 'Close-IntunerDesktopNotifications')) {
+				$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+				Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
+			}
+			Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+			if ($null -eq ('Intuner.Notifications.TrayNotification' -as [type])) {
+				Add-Type -Path (Join-Path $irSourcePath 'Notifications\IntunerTrayNotification.cs') -ErrorAction Stop
+			}
+			$iconPath = Join-Path $irSourcePath 'Assets\intuner.ico'
+			foreach ($size in @(16, 32, 48)) {
+				$icon = [System.Drawing.Icon]::new($iconPath, $size, $size)
+				try {
+					if ($icon.Width -ne $size -or $icon.Height -ne $size) { throw "The bundled notification icon must contain a ${size}px image." }
+				}
+				finally { $icon.Dispose() }
+			}
+			$invalidIconRejected = $false
+			try { [void][Intuner.Notifications.TrayNotification]::new([IntPtr]::Zero, 'INTUNER') }
+			catch { $invalidIconRejected = $_.Exception.GetBaseException() -is [ArgumentException] }
+			if (-not $invalidIconRejected) { throw 'A notification must reject an invalid application icon.' }
+
+			$names = @('irNotificationIcon', 'irNotificationAppIcon', 'irNotificationsEnabled', 'irCsvExportNotificationsEnabled', 'irServiceHealthNotificationsEnabled', 'intunerName')
+			$saved = @{}
+			foreach ($name in $names) { $saved[$name] = Get-Variable -Name $name -Scope Script -ValueOnly -ErrorAction SilentlyContinue }
+			$fake = [pscustomobject]@{ Messages = [collections.generic.list[string]]::new(); Disposed = $false }
+			$fake | Add-Member ScriptMethod Show { param($title, $message) if ($message -eq 'fail') { throw 'Expected notification failure' }; $this.Messages.Add("$title|$message") }
+			$fake | Add-Member ScriptMethod Dispose { $this.Disposed = $true }
+			try {
+				$script:irNotificationIcon = $fake
+				$script:irNotificationAppIcon = [System.Drawing.Icon]::new($iconPath)
+				$script:irNotificationsEnabled = $true
+				$script:irCsvExportNotificationsEnabled = $true
+				$script:irServiceHealthNotificationsEnabled = $false
+				$script:intunerName = 'INTUNER'
+				if (-not (Show-IntunerDesktopNotification -Section CsvExport -Message 'report.csv') -or
+					(Show-IntunerDesktopNotification -Section ServiceHealth -Message 'issue') -or
+					($fake.Messages -join ',') -ne 'INTUNER - CSV export|report.csv') {
+					throw 'Notification sections must use the existing icon and respect their preferences.'
+				}
+				$failed = $false
+				try { [void](Show-IntunerDesktopNotification -Section CsvExport -Message 'fail') }
+				catch { $failed = $_.Exception.GetBaseException().Message -eq 'Expected notification failure' }
+				if (-not $failed) { throw 'Notification delivery errors must propagate.' }
+				Close-IntunerDesktopNotifications
+				if (-not $fake.Disposed -or $null -ne $script:irNotificationIcon -or $null -ne $script:irNotificationAppIcon) {
+					throw 'Notification cleanup must dispose both the tray and its icon.'
+				}
+			}
+			finally {
+				if ($null -ne $script:irNotificationAppIcon) { $script:irNotificationAppIcon.Dispose() }
+				foreach ($name in $names) { Set-Variable -Name $name -Scope Script -Value $saved[$name] }
+			}
+		}
+	}
+}
+catch { $failures.Add(('Desktop notification icon regression: {0}' -f $_.Exception.GetBaseException().Message)) }

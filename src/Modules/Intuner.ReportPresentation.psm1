@@ -185,6 +185,8 @@ function Write-IntunerTable {
 			Display user account status as a padded black-on-green or black-on-red badge.
 	.PARAMETER searchTerm
 	    Literal case-insensitive substring to highlight in green in result rows.
+	.PARAMETER searchTerms
+	    Individual search terms for native result highlighting.
 	.PARAMETER searchWildcard
 	    Treat * as a wildcard in the highlighted search term.
 	.PARAMETER colorResult
@@ -214,7 +216,7 @@ function Write-IntunerTable {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	param([AllowEmptyCollection()][object[]]$rows = @(), [Parameter(Mandatory)][string[]]$property, [switch]$boldFirstRow, [switch]$colorCompliance, [switch]$highlightFalseValue, [string]$searchTerm, [switch]$colorResult, [switch]$colorManagement, [switch]$searchWildcard, [switch]$colorAppState, [string]$linkColumn, [AllowEmptyCollection()][string[]]$linkUrls, [string]$tabTitle, [string]$emptyMessage = 'No results')
+	param([AllowEmptyCollection()][object[]]$rows = @(), [Parameter(Mandatory)][string[]]$property, [switch]$boldFirstRow, [switch]$colorCompliance, [switch]$highlightFalseValue, [string]$searchTerm, [switch]$colorResult, [switch]$colorManagement, [switch]$searchWildcard, [switch]$colorAppState, [string]$linkColumn, [AllowEmptyCollection()][string[]]$linkUrls, [string]$tabTitle, [string]$emptyMessage = 'No results', [string[]]$searchTerms)
 
 	if ($rows.Count -eq 0 -and -not ($tabTitle -and $script:irUiActive -and -not $script:irUiRenderingTable)) { Write-Host $emptyMessage -ForegroundColor White; return }
 	if ($linkColumn -and $linkColumn -notin $property) { throw 'The clickable column must be included in the displayed properties.' }

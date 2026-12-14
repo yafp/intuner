@@ -157,6 +157,9 @@ namespace Intuner.TerminalGui
         public string LinkColumn;
         public string[] LinkUrls;
         public string[] DetailLinkUrls;
+        public string[] SearchTerms;
+        public string[] SearchColumns;
+        public bool SearchWildcard;
     }
 
     public sealed class Shortcut
@@ -429,6 +432,8 @@ namespace Intuner.TerminalGui
         public Action<int, int> CellClick;
         public bool IsMouseActivation { get; private set; }
         public GridBottomLine BottomLine;
+        public Regex[] SearchPatterns;
+        public string[] SearchColumns;
 
         public override bool MouseEvent(MouseEvent mouseEvent)
         {
@@ -504,6 +509,36 @@ namespace Intuner.TerminalGui
                 Move(x, headerRow);
                 Driver.SetAttribute(ThemePalette.Make(Color.BrightCyan, Color.Black));
                 Driver.AddStr(name);
+                if (ThemePalette.Current == "Old-School" && SearchPatterns != null && SearchPatterns.Length > 0 &&
+                    (SearchColumns == null || SearchColumns.Contains(column.ColumnName)))
+                {
+                    for (int row = RowOffset; row < Math.Min(Table.Rows.Count, RowOffset + bounds.Height); row++)
+                    {
+                        var cell = CellToScreen(column.Ordinal, row);
+                        if (cell == null || cell.Value.Y < 0 || cell.Value.Y >= bounds.Height) continue;
+                        var text = Convert.ToString(Table.Rows[row][column]) ?? "";
+                        var matches = SearchPatterns.SelectMany(pattern => pattern.Matches(text).Cast<Match>())
+                            .Where(match => match.Length > 0).ToArray();
+                        if (matches.Length == 0) continue;
+                        int textWidth = NStack.ustring.Make(text).Sum(rune => Math.Max(System.Rune.ColumnWidth(rune), 0));
+                        int available = Math.Min(width, bounds.Width - cell.Value.X) - (textWidth + 2 > width ? 2 : 1);
+                        int offset = 0, cellX = 1;
+                        foreach (var rune in NStack.ustring.Make(text))
+                        {
+                            int runeWidth = Math.Max(System.Rune.ColumnWidth(rune), 0);
+                            if (cellX + runeWidth > available) break;
+                            int length = rune > 0xffff ? 2 : 1;
+                            if (matches.Any(match => offset < match.Index + match.Length && offset + length > match.Index))
+                            {
+                                Move(cell.Value.X + cellX, cell.Value.Y);
+                                Driver.SetAttribute(Driver.MakeAttribute(Color.Black, Color.BrightYellow));
+                                Driver.AddRune(rune);
+                            }
+                            cellX += runeWidth;
+                            offset += length;
+                        }
+                    }
+                }
             }
             if (Style.ShowVerticalHeaderLines)
             {
@@ -618,7 +653,9 @@ namespace Intuner.TerminalGui
         private TextField input;
         private TextField filterInput;
         private FrameView filterBorder;
+        private ComboBox themeCombo;
         private Label activity;
+        private ProgressBar activityProgress;
         private View actions;
         private View body;
         private View promptView;
@@ -648,7 +685,6 @@ namespace Intuner.TerminalGui
         private DateTime lastInput;
         private string answer;
         private string timingText;
-        private int frame;
         private int lastWidth = -1;
         private int lastHeight = -1;
         private object[][][] liveFilterRows;
@@ -697,8 +733,8 @@ namespace Intuner.TerminalGui
                 window.KeyPress += HandleKey;
                 Application.MainLoop.AddTimeout(TimeSpan.FromMilliseconds(150), loop =>
                 {
-                    if (loading && activity != null)
-                        activity.Text = "... fetching data ... " + "|/-\\"[(frame++) % 4];
+                    if (loading && activityProgress != null && activityProgress.Frame.Width >= 3)
+                        activityProgress.Pulse();
                     Resize();
                     if (waiting && menuHelpPopup == null &&
                         (menuBar == null || !menuBar.IsMenuOpen) && screen.IdleTimeoutSeconds > 0)
@@ -762,7 +798,7 @@ namespace Intuner.TerminalGui
 
         public void EndBusy()
         {
-            Dispatch(() => { loading = false; activity.Text = "Finished loading"; });
+            Dispatch(() => { loading = false; activityProgress.Visible = false; activity.Text = "Finished loading"; });
         }
 
         private void Complete(string value)
@@ -840,7 +876,13 @@ namespace Intuner.TerminalGui
                     return;
                 }
             }
-            if (key == Key.Esc) { Complete("ESC"); args.Handled = true; return; }
+            if (key == Key.Esc)
+            {
+                if (themeCombo != null && themeCombo.IsShow) themeCombo.Collapse();
+                else Complete("ESC");
+                args.Handled = true;
+                return;
+            }
             if (screen.EditableReload && key == (Key.CtrlMask | Key.R))
             {
                 Complete("\u0001RELOAD"); args.Handled = true; return;
@@ -1216,6 +1258,7 @@ namespace Intuner.TerminalGui
             screen = value;
             filterInput = null;
             filterBorder = null;
+            themeCombo = null;
             liveFilterRows = value.LiveFilter && value.Grids != null && value.Grids.Length > 0
                 ? value.Grids.Select(grid => grid.Data.Rows.Cast<DataRow>().Select(row => row.ItemArray.ToArray()).ToArray()).ToArray()
                 : null;
@@ -1296,7 +1339,12 @@ namespace Intuner.TerminalGui
                 var table = new StyledTableView(grid.Data)
                 {
                     Id = Regex.Replace(grid.Title, @" \(\d+\)$", "") + "#" + tables.Count, Width = Dim.Fill(), Height = Dim.Fill(1), FullRowSelect = String.IsNullOrEmpty(grid.LinkColumn),
-                    MultiSelect = false, ColorScheme = GrayColors()
+                    MultiSelect = false, ColorScheme = GrayColors(),
+                    SearchColumns = grid.SearchColumns,
+                    SearchPatterns = ThemePalette.Current != "Old-School" ? new Regex[0] : (grid.SearchTerms ?? new string[0])
+                        .Where(term => !String.IsNullOrWhiteSpace(term) && (!grid.SearchWildcard || term.Any(character => character != '*')))
+                        .Select(term => new Regex(grid.SearchWildcard ? Regex.Escape(term).Replace(@"\*", ".*?") : Regex.Escape(term),
+                            RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1))).ToArray()
                 };
                 table.KeyPress += HandleKey;
                 table.KeyPress += args =>
@@ -1501,6 +1549,48 @@ namespace Intuner.TerminalGui
                     emptyLabel = new Label(grid.EmptyMessage ?? "No results") { X = 1, Y = 2, Width = Dim.Fill(2), Height = 1, Visible = grid.Data.Rows.Count == 0, ColorScheme = ColorsFor(Color.Gray) };
                     tableView.Add(emptyLabel);
                 }
+                bool themeSettings = value.View == "Settings" && grid.Title == "Themes";
+                bool preferenceSettings = value.View == "Settings" && grid.Title == "Preferences";
+                if (themeSettings || preferenceSettings)
+                {
+                    table.Visible = false;
+                    table.CanFocus = false;
+                    table.BottomLine.Visible = false;
+                    if (emptyLabel != null) emptyLabel.Visible = false;
+                }
+                if (themeSettings)
+                {
+                    var rows = grid.Data.Rows.Cast<DataRow>().ToArray();
+                    var themeNames = rows.Select(row => Convert.ToString(row["Theme"])).ToList();
+                    var combo = new ComboBox
+                    {
+                        X = 8, Y = 0, Width = Dim.Fill(1), Height = Dim.Fill(),
+                        ColorScheme = InputColors(), ReadOnly = true, HideDropdownListOnClick = true
+                    };
+                    themeCombo = combo;
+                    combo.SetSource(themeNames);
+                    combo.SelectedItem = Array.FindIndex(rows, row => Convert.ToString(row["Active"]) == "Yes");
+                    combo.OpenSelectedItem += args =>
+                    {
+                        if (combo.SelectedItem >= 0 && combo.SelectedItem < rows.Length)
+                            Complete(Convert.ToString(rows[combo.SelectedItem]["Number"]));
+                    };
+                    tableView.Add(new Label("Theme:") { X = 0, Y = 0, Width = 7, Height = 1 }, combo);
+                }
+                else if (preferenceSettings)
+                {
+                    int rowIndex = 0;
+                    foreach (DataRow row in grid.Data.Rows)
+                    {
+                        string action = Convert.ToString(row["Number"]);
+                        var checkBox = new CheckBox(Convert.ToString(row["Preference"]), Convert.ToString(row["Value"]) == "On")
+                        {
+                            X = 0, Y = rowIndex++, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White)
+                        };
+                        checkBox.Toggled += previous => Complete(action);
+                        tableView.Add(checkBox);
+                    }
+                }
                 gridEmptyLabels.Add(emptyLabel);
                 var gridTab = new TabView.Tab(" " + grid.Title + " ", tableView);
                 gridTabs.Add(gridTab);
@@ -1572,9 +1662,16 @@ namespace Intuner.TerminalGui
                 if (!String.IsNullOrEmpty(initialFilter)) filterInput.Text = initialFilter;
                 ApplyLiveFilter(initialFilter ?? "");
             }
-            activity = new Label(busy ? "... fetching data ... |" : "") { X = 0, Y = Pos.AnchorEnd(2), Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(busy ? Color.BrightMagenta : Color.Gray) };
+            activity = new Label(busy ? "... fetching data ..." : "") { X = 0, Y = Pos.AnchorEnd(2), Width = busy ? (Dim)23 : Dim.Fill(), Height = 1, ColorScheme = ColorsFor(busy ? Color.BrightMagenta : Color.Gray) };
+            activityProgress = new ProgressBar
+            {
+                X = 23, Y = Pos.AnchorEnd(2), Width = 12, Height = 1, Visible = busy,
+                ColorScheme = ColorsFor(Color.BrightMagenta), ProgressBarStyle = ProgressBarStyle.MarqueeBlocks
+            };
             string footerText = value.View == "Main Menu"
                 ? "F9: menu | E to exit | F1: help | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll"
+                : value.View == "Settings"
+                    ? "F9: menu | Tab: focus / tabs | F4: themes | SPACE: toggle | ENTER: select | ESC: return"
                 : value.View != "Settings" && value.Grids.Any(grid => !grid.ActivateMenu)
                     ? "F9: menu | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | SPACE: details | ESC: return"
                     : value.Grids.Any(grid => grid.ActivateMenu)
@@ -1585,7 +1682,7 @@ namespace Intuner.TerminalGui
             footer.Y = Pos.AnchorEnd(1);
             sizeWarning = new Label("Terminal too small. Resize to at least 56 columns x 12 rows.")
                 { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), Visible = false, ColorScheme = CellColors("unavailable") };
-            window.Add(menuBar, breadcrumb, notice, body, actions, prompt, inputContainer, activity, footer, sizeWarning);
+            window.Add(menuBar, breadcrumb, notice, body, actions, prompt, inputContainer, activity, activityProgress, footer, sizeWarning);
             UpdateMenuBar();
             lastWidth = -1;
             lastHeight = -1;
@@ -1599,6 +1696,11 @@ namespace Intuner.TerminalGui
             if (!busy)
             {
                 if (input.Visible && !value.SingleKey) input.SetFocus();
+                else if (value.View == "Settings" && tabs.SelectedTab != null)
+                {
+                    var control = tabs.SelectedTab.View.Subviews.FirstOrDefault(view => view.Visible && (view is ComboBox || view is CheckBox || view is TableView));
+                    if (control != null) control.SetFocus();
+                }
                 else if ((textAboveTables || value.Grids.Any(grid => grid.ActivateMenu || grid.ActivateNumber)) && tables.Count > 0) tables[0].SetFocus();
                 else tabs.SetFocus();
             }
@@ -1784,11 +1886,14 @@ namespace Intuner.TerminalGui
             }
             lastWidth = width;
             lastHeight = height;
-            bool compactFooter = !tooSmall && height <= 12 && hasInputBorder;
-            int footerHeight = fullFooterHeight - (compactFooter ? 2 : 0);
+            bool compactSettings = !tooSmall && !busyView && height <= 12 && screen.View == "Settings";
+            bool compactFooter = !tooSmall && height <= 12 && (hasInputBorder || compactSettings);
+            int footerHeight = fullFooterHeight - (compactFooter ? 2 : 0) - (compactSettings ? 1 : 0);
+            promptView.Visible = !compactSettings;
             promptView.Y = Pos.AnchorEnd(footerHeight);
             if (hasInputBorder) inputContainer.Y = Pos.AnchorEnd((hasSeparateFilter ? 6 : 5) - (compactFooter ? 2 : 0));
             activity.Visible = !compactFooter;
+            activityProgress.Visible = loading && !compactFooter;
             footerView.Visible = !compactFooter;
             body.Height = Dim.Fill(footerHeight);
             actions.Height = Dim.Fill(footerHeight);

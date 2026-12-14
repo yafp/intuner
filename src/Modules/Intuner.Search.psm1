@@ -468,7 +468,7 @@ function Show-IntunerGlobalSearch {
 			if ($result.Matches.Count -gt 0) {
 				$sortedMatches = @($result.Matches.ToArray() | Sort-Object @{ Expression = { $_.Rank }; Descending = $true }, Name, Type, Id)
 				if ($result.Category -eq 'Available Catalog Settings') { Write-IntunerCatalogSearchResults -Rows $sortedMatches -QueryTerms $queryTerms }
-				else { Write-IntunerTable -Rows $sortedMatches -Property @('Rank', 'Name', 'Type', 'Id') -SearchTerm $highlightTerm -SearchWildcard }
+				else { Write-IntunerTable -Rows $sortedMatches -Property @('Rank', 'Name', 'Type', 'Id') -SearchTerm $highlightTerm -SearchTerms @($queryTerms | ForEach-Object { [string]$_.Text }) -SearchWildcard }
 			}
 		}
 		Write-Host

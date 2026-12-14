@@ -961,14 +961,18 @@ namespace Intuner.TerminalGui.Tests
                 });
                 if (result != "ESC") throw new Exception("The health-alert menu must retain normal menu navigation.");
 
+                var settingsGrids = (Array)settings.GetType().GetField("Grids").GetValue(settings);
+                var themeData = (System.Data.DataTable)settingsGrids.GetValue(0).GetType().GetField("Data").GetValue(settingsGrids.GetValue(0));
+                var preferenceData = (System.Data.DataTable)settingsGrids.GetValue(1).GetType().GetField("Data").GetValue(settingsGrids.GetValue(1));
                 foreach (var theme in new[] { "Transylvania", "Old-School", "Dracula", "Monokai", "Redmondish" })
                 {
                     settings.GetType().GetField("Theme").SetValue(settings, theme);
+                    foreach (System.Data.DataRow row in themeData.Rows) row["Active"] = (string)row["Theme"] == theme ? "Yes" : "";
                     result = Read(settings, () =>
                     {
                         var window = (Window)Field("window");
                         var tabs = (TabView)Field("tabs");
-                        var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                        var combo = tabs.Tabs.First().View.Subviews.OfType<ComboBox>().Single();
                         window.LayoutSubviews();
                         window.Redraw(window.Bounds);
                         var background = theme == "Old-School" ? Color.Blue : theme == "Redmondish" ? Color.White : Color.Black;
@@ -976,24 +980,12 @@ namespace Intuner.TerminalGui.Tests
                         var redmondish = theme == "Redmondish";
                         var foreground = darkTheme || redmondish ? Color.DarkGray : Color.Gray;
                         if (window.ColorScheme.Normal.Background != background ||
-                            window.ColorScheme.Normal.Foreground != foreground || !table.HasFocus)
-                            throw new Exception("The selected theme must change the live screen palette and focus the theme table.");
-                        table.SetSelection(0, 0, false);
-                        table.SetNeedsDisplay();
-                        table.Redraw(table.Bounds);
-                        window.Redraw(window.Bounds);
-                        var selected = darkTheme
-                            ? driver.MakeAttribute(Color.White, Color.DarkGray).Value
-                            : redmondish
-                                ? driver.MakeAttribute(Color.Black, Color.BrightBlue).Value
-                                : driver.MakeAttribute(Color.Black, Color.White).Value;
-                        if ((darkTheme || redmondish) && !Painted("Transylvania", selected))
-                        {
-                            var cell = table.CellToScreen(1, 0).Value;
-                            var origin = ScreenOrigin(table);
-                            var observed = driver.Contents[origin.Y + cell.Y, origin.X + cell.X + 1, 1];
-                            throw new Exception(String.Format("The selected theme row must remain legible: {0}, row {1}, focus {2}, expected {3}, hot {4}, observed {5}.", theme, table.SelectedRow, table.HasFocus, selected, table.ColorScheme.HotFocus.Value, observed));
-                        }
+                            window.ColorScheme.Normal.Foreground != foreground || !combo.HasFocus ||
+                            combo.SelectedItem < 0 || (string)themeData.Rows[combo.SelectedItem]["Theme"] != theme)
+                            throw new Exception("The theme dropdown must focus and display the active theme using its palette.");
+                        if (!combo.Source.ToList().Cast<object>().Select(item => item.ToString()).SequenceEqual(
+                            new[] { "Dracula", "Monokai", "Old-School", "Redmondish", "Transylvania" }))
+                            throw new Exception("The theme dropdown must show all themes in alphabetical order.");
                         var paletteType = sessionType.Assembly.GetType(sessionType.Namespace + ".ThemePalette", true);
                         var foregroundMethod = paletteType.GetMethod("Foreground", BindingFlags.Public | BindingFlags.Static);
                         var bar = (MenuBar)Field("menuBar");
@@ -1018,13 +1010,140 @@ namespace Intuner.TerminalGui.Tests
                                 (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightCyan }) != Color.BrightBlue ||
                                 (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightMagenta }) != Color.Blue))
                             throw new Exception("Redmondish must use black text and blue variants for UI highlights.");
-                        if (theme == "Old-School" && !Painted("Old-School", driver.MakeAttribute(Color.Gray, Color.Blue).Value))
-                            throw new Exception("Old-School must visibly render table text on its distinct dark background.");
-                        driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
+                        driver.SendKeys('\0', ConsoleKey.F4, false, false, false);
+                        if (!combo.IsShow || !(bool)Field("waiting"))
+                            throw new Exception("Opening the theme dropdown must not change the setting.");
+                        driver.SendKeys('\0', ConsoleKey.Home, false, false, false);
+                        if (!(bool)Field("waiting")) throw new Exception("Browsing themes must not apply a selection.");
                         driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                     });
-                    if (result != "2") throw new Exception("Selecting a theme row must return its number.");
+                    if (result != "1") throw new Exception("Selecting a theme must return its existing action number.");
                 }
+                result = Read(settings, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    tabs.SelectedTab = tabs.Tabs.ElementAt(1);
+                    var checkBox = tabs.SelectedTab.View.Subviews.OfType<CheckBox>().Single();
+                    if (checkBox.Checked) throw new Exception("The preference checkbox must reflect its saved off state.");
+                    checkBox.SetFocus();
+                    driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
+                });
+                if (result != "6") throw new Exception("Toggling the preference must return its existing action number.");
+                preferenceData.Rows[0]["Value"] = "On";
+                result = Read(settings, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    if (tabs.SelectedTab != tabs.Tabs.ElementAt(1)) throw new Exception("Settings must restore the active tab.");
+                    var checkBox = tabs.SelectedTab.View.Subviews.OfType<CheckBox>().Single();
+                    if (!checkBox.Checked) throw new Exception("The rebuilt preference checkbox must reflect its saved on state.");
+                    var origin = ScreenOrigin(checkBox);
+                    typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic)
+                        .Invoke(null, new object[] { new MouseEvent { X = origin.X, Y = origin.Y, Flags = MouseFlags.Button1Clicked } });
+                });
+                if (result != "6") throw new Exception("Clicking the preference must return its existing action number.");
+                settings.GetType().GetField("SelectedTab").SetValue(settings, "Themes");
+                result = Read(settings, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    var combo = tabs.SelectedTab.View.Subviews.OfType<ComboBox>().Single();
+                    int selected = combo.SelectedItem;
+                    driver.SendKeys('\0', ConsoleKey.F4, false, false, false);
+                    driver.SendKeys('\0', ConsoleKey.Home, false, false, false);
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                    if (!(bool)Field("waiting") || combo.IsShow || combo.SelectedItem != selected)
+                        throw new Exception(String.Format("Escape must cancel the open dropdown without applying a theme: waiting={0}, open={1}, selected={2}, original={3}.", Field("waiting"), combo.IsShow, combo.SelectedItem, selected));
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (result != "ESC") throw new Exception("Escape must still leave Settings after closing the dropdown.");
+                result = Read(settings, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    var combo = tabs.SelectedTab.View.Subviews.OfType<ComboBox>().Single();
+                    driver.SendKeys('\0', ConsoleKey.F4, false, false, false);
+                    var list = combo.Subviews.OfType<ListView>().Single();
+                    var origin = ScreenOrigin(list);
+                    var processMouse = typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + 1, Y = origin.Y + 2, Flags = MouseFlags.Button1Pressed } });
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + 1, Y = origin.Y + 2, Flags = MouseFlags.Button1Clicked } });
+                });
+                if (result != "3") throw new Exception("Clicking a theme must return the selected theme's action number.");
+                result = Read(settings, () =>
+                {
+                    var window = (Window)Field("window");
+                    var tabs = (TabView)Field("tabs");
+                    var originalFrame = window.Frame;
+                    window.Frame = new Rect(0, 0, 56, 12);
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    var combo = tabs.SelectedTab.View.Subviews.OfType<ComboBox>().Single();
+                    if (combo.Frame.Height < 2 || !combo.Visible)
+                        throw new Exception("The theme dropdown must remain usable at the minimum terminal size.");
+                    tabs.Subviews[0].SetFocus();
+                    driver.SendKeys('\0', ConsoleKey.RightArrow, false, false, false);
+                    if (tabs.SelectedTab != tabs.Tabs.ElementAt(1))
+                        throw new Exception("The Settings tabs must remain keyboard navigable.");
+                    driver.SendKeys('\t', ConsoleKey.Tab, false, false, false);
+                    var checkBox = tabs.SelectedTab.View.Subviews.OfType<CheckBox>().Single();
+                    if (!checkBox.HasFocus || checkBox.Frame.Height < 1)
+                        throw new Exception("Tab must focus the visible preference checkbox at the minimum terminal size.");
+                    window.Frame = originalFrame;
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
+                });
+                if (result != "6") throw new Exception("Keyboard tab navigation must reach the preference action.");
+                settings.GetType().GetField("SelectedTab").SetValue(settings, null);
+                var selectionGrid = ((Array)selection.GetType().GetField("Grids").GetValue(selection)).GetValue(0);
+                var searchTermsField = selectionGrid.GetType().GetField("SearchTerms");
+                var searchWildcardField = selectionGrid.GetType().GetField("SearchWildcard");
+                var selectionViewField = selection.GetType().GetField("View");
+                var originalSelectionView = selectionViewField.GetValue(selection);
+                var highlightData = (System.Data.DataTable)selectionGrid.GetType().GetField("Data").GetValue(selectionGrid);
+                var originalName = highlightData.Rows[2]["Name"];
+                highlightData.Rows[2]["Name"] = "\ud83d\ude00device and device";
+                selectionViewField.SetValue(selection, "Devices -> Search highlighting");
+                searchTermsField.SetValue(selectionGrid, new[] { "de*ce", "TEST" });
+                searchWildcardField.SetValue(selectionGrid, true);
+                foreach (string theme in new[] { "Old-School", "Transylvania" })
+                {
+                    selection.GetType().GetField("Theme").SetValue(selection, theme);
+                    result = Read(selection, () =>
+                    {
+                        var window = (Window)Field("window");
+                        var tabs = (TabView)Field("tabs");
+                        var table = tabs.Tabs.SelectMany(tab => tab.View.Subviews).OfType<TableView>().Single();
+                        table.SetSelection(1, 0, false);
+                        table.SetFocus();
+                        table.RowOffset = 0;
+                        table.ColumnOffset = 0;
+                        window.LayoutSubviews();
+                        table.Redraw(table.Bounds);
+                        var origin = ScreenOrigin(table);
+                        var firstCell = table.CellToScreen(1, 0);
+                        var secondCell = table.CellToScreen(1, 1);
+                        var thirdCell = table.CellToScreen(1, 2);
+                        if (!firstCell.HasValue || !secondCell.HasValue || !thirdCell.HasValue)
+                            throw new Exception(String.Format("Search test rows must be visible: window {0}, table {1}, offset {2}.", window.Frame, table.Frame, table.RowOffset));
+                        var first = firstCell.Value;
+                        var second = secondCell.Value;
+                        int highlight = driver.MakeAttribute(Color.Black, Color.BrightYellow).Value;
+                        bool firstMatch = PaintedAt(origin.X + first.X + 6, origin.Y + first.Y, "device", highlight);
+                        bool secondMatch = PaintedAt(origin.X + second.X + 6, origin.Y + second.Y, "device", highlight);
+                        bool otherTerm = PaintedAt(origin.X + second.X + 1, origin.Y + second.Y, "Test", highlight);
+                        bool unicodeMatch = PaintedAt(origin.X + thirdCell.Value.X + 3, origin.Y + thirdCell.Value.Y, "device", highlight);
+                        if (theme == "Old-School" ? !(firstMatch && secondMatch && otherTerm && unicodeMatch) : firstMatch || secondMatch || otherTerm || unicodeMatch)
+                            throw new Exception("Search terms must use the Old-School highlight, including selected rows, without changing other themes.");
+                        driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                    });
+                    if (result != "ESC") throw new Exception("Search highlighting must preserve navigation.");
+                }
+                result = Read(menu, () => driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false));
+                if (result != "ESC") throw new Exception("Search highlighting must leave other views navigable.");
+                searchTermsField.SetValue(selectionGrid, null);
+                searchWildcardField.SetValue(selectionGrid, false);
+                highlightData.Rows[2]["Name"] = originalName;
+                selectionViewField.SetValue(selection, originalSelectionView);
+                selection.GetType().GetField("Theme").SetValue(selection, "Transylvania");
                 menu.GetType().GetField("Theme").SetValue(menu, "Dracula");
                 result = Read(menu, () =>
                 {
@@ -1948,7 +2067,7 @@ namespace Intuner.TerminalGui.Tests
                 });
                 if (result != "ESC") throw new Exception("Escape must return to the workflow.");
                 type.GetMethod("Busy").Invoke(session, new[] { selection });
-                int firstFrame = 0;
+                int[] firstFrame = null;
                 Dispatch(() =>
                 {
                     AssertNoInputBorder();
@@ -1956,12 +2075,42 @@ namespace Intuner.TerminalGui.Tests
                     var answerBefore = Field("answer");
                     type.GetMethod("RequestNavigation", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, new object[] { "MAIN" });
                     if (!Object.Equals(answerBefore, Field("answer"))) throw new Exception("Busy views must not navigate.");
-                    firstFrame = (int)Field("frame");
+                    var progress = (ProgressBar)Field("activityProgress");
+                    if (!progress.Visible || progress.ProgressBarStyle != ProgressBarStyle.MarqueeBlocks)
+                        throw new Exception("Busy views must show an indeterminate native progress indicator.");
                 });
                 Thread.Sleep(350);
                 Dispatch(() =>
                 {
-                    if ((int)Field("frame") <= firstFrame) throw new Exception("Native activity must animate while the Graph runspace is busy.");
+                    var progress = (ProgressBar)Field("activityProgress");
+                    firstFrame = ((int[])typeof(ProgressBar).GetField("activityPos", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(progress)).ToArray();
+                });
+                Thread.Sleep(350);
+                Dispatch(() =>
+                {
+                    var progress = (ProgressBar)Field("activityProgress");
+                    var current = (int[])typeof(ProgressBar).GetField("activityPos", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(progress);
+                    if (firstFrame.SequenceEqual(current)) throw new Exception("Native activity must animate while the Graph runspace is busy.");
+                });
+                type.GetMethod("EndBusy").Invoke(session, null);
+                Dispatch(() =>
+                {
+                    if (((ProgressBar)Field("activityProgress")).Visible || (bool)Field("loading"))
+                        throw new Exception("The native activity indicator must stop and disappear after loading.");
+                });
+                type.GetMethod("Busy").Invoke(session, new[] { settings });
+                Dispatch(() =>
+                {
+                    var window = (Window)Field("window");
+                    var originalFrame = window.Frame;
+                    window.Frame = new Rect(0, 0, 56, 12);
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    if (!((ProgressBar)Field("activityProgress")).Visible)
+                        throw new Exception("Busy Settings must retain the activity indicator at minimum size.");
+                    window.Frame = originalFrame;
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
                 });
                 type.GetMethod("EndBusy").Invoke(session, null);
             }
