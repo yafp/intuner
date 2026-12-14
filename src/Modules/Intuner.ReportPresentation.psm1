@@ -16,6 +16,8 @@ function Write-IntunerReportCount {
 	    Console color for the numeric result columns.
 	.PARAMETER bold
 	    Render the numeric result columns in bold.
+	.PARAMETER activateEnter
+	    Allow ENTER on the corresponding native report count row to open its records.
 	.EXAMPLE
 	    Write-IntunerReportCount -Label 'Linked apps' -Count 5 -Total 10 -Color Green
 	.EXAMPLE
@@ -30,7 +32,8 @@ function Write-IntunerReportCount {
 		[Parameter(Mandatory)][int]$count,
 		[Parameter(Mandatory)][int]$total,
 		[ConsoleColor]$color = [ConsoleColor]::White,
-		[switch]$bold
+		[switch]$bold,
+		[switch]$activateEnter
 	)
 
 	$percentage = if ($total -gt 0) { 100.0 * $count / $total } else { 0.0 }
@@ -203,6 +206,8 @@ function Write-IntunerTable {
 	    Optional stable native tab name for this table.
 	.PARAMETER emptyMessage
 	    Text shown in an empty native table.
+	.PARAMETER activateEnter
+	    Allow ENTER on a selected native table row to open its related records.
 	.EXAMPLE
 	    Write-IntunerTable -Rows @([pscustomobject]@{ Application = 'Example'; Failed = 0 }) -Property @('Application', 'Failed')
 
@@ -216,7 +221,7 @@ function Write-IntunerTable {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	param([AllowEmptyCollection()][object[]]$rows = @(), [Parameter(Mandatory)][string[]]$property, [switch]$boldFirstRow, [switch]$colorCompliance, [switch]$highlightFalseValue, [string]$searchTerm, [switch]$colorResult, [switch]$colorManagement, [switch]$searchWildcard, [switch]$colorAppState, [string]$linkColumn, [AllowEmptyCollection()][string[]]$linkUrls, [string]$tabTitle, [string]$emptyMessage = 'No results', [string[]]$searchTerms)
+	param([AllowEmptyCollection()][object[]]$rows = @(), [Parameter(Mandatory)][string[]]$property, [switch]$boldFirstRow, [switch]$colorCompliance, [switch]$highlightFalseValue, [string]$searchTerm, [switch]$colorResult, [switch]$colorManagement, [switch]$searchWildcard, [switch]$colorAppState, [string]$linkColumn, [AllowEmptyCollection()][string[]]$linkUrls, [string]$tabTitle, [string]$emptyMessage = 'No results', [string[]]$searchTerms, [switch]$activateEnter)
 
 	if ($rows.Count -eq 0 -and -not ($tabTitle -and $script:irUiActive -and -not $script:irUiRenderingTable)) { Write-Host $emptyMessage -ForegroundColor White; return }
 	if ($linkColumn -and $linkColumn -notin $property) { throw 'The clickable column must be included in the displayed properties.' }

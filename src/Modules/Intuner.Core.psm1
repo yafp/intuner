@@ -177,7 +177,7 @@ function Write-IntunerMenuOption {
 		return
 	}
 	if ($script:irTerminalGuiActive -and
-		($script:irUiView -like 'Reports -> *' -or $script:irUiView -in @('Global Search', 'Audit Log', 'Intune News'))) {
+		($script:irUiView -like 'Reports -> *' -or $script:irUiView -in @('Search', 'Global Search', 'Audit Log', 'Intune News'))) {
 		$script:irUiMenuOptions.Add([pscustomobject]@{ Key = $key; Text = $text; Alert = $alert; LineIndex = $script:irUiLines.Count })
 	}
 
@@ -477,6 +477,7 @@ function Read-IntunerMenuSelection {
 		$irSelection = Read-IntunerInput -Prompt 'Enter selection numbers separated by commas, or ALL (ENTER to confirm): '
 	}
 	elseif ($irSelection -eq '0') { $irSelection = 'ALL' }
+	elseif ($irSelection -in @('D', 'U')) { }
 	elseif ($irSelection -match '^[A-G]$') {
 		$irNumber = [int][char]$irSelection.ToUpperInvariant() - [int][char]'A' + 10
 		$irSelection = if ($irNumber -le $choiceCount) { [string]$irNumber } else { '?' }

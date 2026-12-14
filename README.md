@@ -52,12 +52,10 @@ and a consistent responsive console UI.
 
 ## FEATURES
 The following describes the Intuner functionality on a high-level. Only major functions are listed:
-- **Global Search**
-  - Global Search covers apps, policies, enrollment, Autopilot, scripts, remediations, and Windows updates. Selecting only Devices opens Devices. Supports required words, quoted phrases, and * wildcards.
-- **Devices**
-  - Provides device details, policies, assignments, and manual sync. Requires device-read, additional configuration-read for policies, and Directory.Read.All application permission for app-only assignment queries.
-- **Users**
-  - Provides user details and optional related data. Users and Devices support `*` wildcards; the Users Reload action (`Ctrl+R`) clears its cached inventory for the next search.
+- **Search**
+  - Search covers apps, policies, enrollment, Autopilot, scripts, remediations, and Windows updates. Selecting only Devices opens Device Lookup. Supports required words, quoted phrases, and * wildcards.
+  - **Device Lookup** provides device details, policies, assignments, and manual sync. Requires device-read, additional configuration-read for policies, and Directory.Read.All application permission for app-only assignment queries.
+  - **User Lookup** provides user details and optional related data. Users and Devices support `*` wildcards; the Users Reload action (`Ctrl+R`) clears its cached inventory for the next search.
 - **Settings Catalog**
   - Searches Microsoft's Settings Catalog definitions independently of tenant policy inventory.
 - **Reports**

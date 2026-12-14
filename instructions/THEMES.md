@@ -6,11 +6,12 @@ This file defines the supported theme names and how visual roles map to the term
 
 | Theme | Background | Default text |
 | --- | --- | --- |
-| Transylvania | Black | White |
-| Old-School | Blue | Gray |
 | Dracula | `#282A36` (rendered as ANSI Black `#21222C`) | ANSI White `#F8F8F2` |
+| Gray-ish | DarkGray | Black |
 | Monokai | ANSI Black `#2D2A2E` | ANSI White `#FCFCFA` |
+| Old-School | Blue | Gray |
 | Redmondish | ANSI White | ANSI Black |
+| Transylvania | Black | White |
 
 Dracula is the default for new installations or when no valid saved theme is available. An explicit saved theme is retained.
 List themes alphabetically by theme name in Settings.
@@ -20,6 +21,8 @@ Dracula uses the official [Dracula Classic ANSI palette](https://draculatheme.co
 Monokai uses the [Monokai Pro ANSI palette](https://terminalthemes.com/themes/monokai-pro). Its semantic roles map to the ANSI slots for background `#2D2A2E`, foreground `#FCFCFA`, red `#FF6188`, green `#A9DC76`, yellow `#FFD866`, orange `#FC9867`, purple `#AB9DF2`, cyan `#78DCE8`, and subdued text `#727072`.
 
 Redmondish uses ANSI White for its canvas and ANSI Black for default text. Selection uses black text on ANSI Bright Blue; action emphasis uses ANSI Blue, while headings, links, and application identity use ANSI Bright Blue. The renderer uses named ANSI colors rather than RGB, so the exact shades depend on the terminal emulator's ANSI palette.
+
+Gray-ish uses ANSI DarkGray for its canvas, black for neutral text, ANSI Bright Yellow for focus, and black text on ANSI Gray for selected rows. Unmapped foreground roles use white.
 
 Existing saved `Transylvania (Default)` preferences are mapped to Transylvania, `Solarized Light` to Dracula, and `Catppuccin` to Redmondish.
 

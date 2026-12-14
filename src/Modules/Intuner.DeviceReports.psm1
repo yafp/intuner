@@ -82,7 +82,7 @@ function Show-OsVersionsReport {
 	.SYNOPSIS
 	    Counts friendly OS release labels within each selected platform.
 	.DESCRIPTION
-	    Counts friendly OS release labels within each selected platform. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return. Platform and threshold selections are retained during a reload.
+	    Counts friendly OS release labels within each selected platform and lets a selected version open its managed devices with last sign-in and sync timestamps. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-OsVersionsReport }
 	.EXAMPLE
@@ -101,7 +101,7 @@ function Show-OsVersionsReport {
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-IntunerReportDevices -Platforms $platforms -Select 'operatingSystem,osVersion'
+			Get-IntunerReportDevices -Platforms $platforms -Select 'id,deviceName,operatingSystem,osVersion,lastSyncDateTime,usersLoggedOn'
 		})
 	}
 	catch {
@@ -118,13 +118,55 @@ function Show-OsVersionsReport {
 			Get-OsVersionLabel -OperatingSystem $_.operatingSystem -Version $_.osVersion
 		} | Group-Object | Sort-Object @{ Expression = 'Count'; Descending = $true }, @{ Expression = 'Name'; Descending = $false })
 		$displayRows = [collections.generic.list[object]]::new()
-		$displayRows.Add([pscustomobject]@{ Platform = $platform; Version = 'Overall devices'; Devices = $total; Percent = if ($total -gt 0) { '100.00%' } else { '0.00%' } })
+		$displayRows.Add([pscustomobject]@{ Version = 'Overall devices'; Devices = $total; Percent = if ($total -gt 0) { '100.00%' } else { '0.00%' } })
 		foreach ($versionRow in $versionRows) {
-			$displayRows.Add([pscustomobject]@{ Platform = $platform; Version = $versionRow.Name; Devices = $versionRow.Count; Percent = if ($total -gt 0) { '{0:N2}%' -f (100.0 * $versionRow.Count / $total) } else { '0.00%' } })
+			$displayRows.Add([pscustomobject]@{ Version = $versionRow.Name; Devices = $versionRow.Count; Percent = if ($total -gt 0) { '{0:N2}%' -f (100.0 * $versionRow.Count / $total) } else { '0.00%' } })
 		}
-		Write-IntunerTable -Rows $displayRows.ToArray() -Property @('Platform', 'Version', 'Devices', 'Percent') -TabTitle ('{0} ({1})' -f $platform, $versionRows.Count)
+		Write-IntunerTable -Rows $displayRows.ToArray() -Property @('Version', 'Devices', 'Percent') -TabTitle ('{0} ({1})' -f $platform, $versionRows.Count) -ActivateEnter
 	}
-	Wait-IntunerReport -ReturnMenu 'Device Reports'
+	while ($true) {
+		$choice = Read-IntunerInput -Prompt 'Press ENTER on a version row to list devices, R to reload, C to export CSV, or ESC to return: ' -SingleKey
+		$selection = [regex]::Match([string]$choice, '^\x02ROW:(\d+):([A-Za-z0-9+/]*={0,2})$')
+		if ($selection.Success) {
+			$tableIndex = [int]$selection.Groups[1].Value
+			if ($tableIndex -ge 0 -and $tableIndex -lt $platforms.Count) {
+				$version = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($selection.Groups[2].Value))
+				$platform = $platforms[$tableIndex]
+				$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
+				$selectedDevices = if ($version -eq 'Overall devices') {
+					$platformDevices
+				}
+				else {
+					@($platformDevices | Where-Object { (Get-OsVersionLabel -OperatingSystem $_.operatingSystem -Version $_.osVersion) -eq $version })
+				}
+				$deviceRows = @($selectedDevices | ForEach-Object {
+					$device = $_
+					$lastSignIn = [DateTimeOffset]::MinValue
+					foreach ($loggedOnUser in @($device.usersLoggedOn)) {
+						$loggedOnAt = [DateTimeOffset]::MinValue
+						if ([DateTimeOffset]::TryParse([string]$loggedOnUser.lastLogOnDateTime, [ref]$loggedOnAt) -and $loggedOnAt -gt $lastSignIn) {
+							$lastSignIn = $loggedOnAt
+						}
+					}
+					$lastSync = [DateTimeOffset]::MinValue
+					$syncValue = if ([DateTimeOffset]::TryParse([string]$device.lastSyncDateTime, [ref]$lastSync)) { $lastSync.ToUniversalTime().ToString('o') } else { 'Unknown' }
+					[pscustomobject]@{
+						DeviceName = if ([string]::IsNullOrWhiteSpace([string]$device.deviceName)) { 'Unknown' } else { [string]$device.deviceName }
+						LastSignInDateTime = if ($lastSignIn -eq [DateTimeOffset]::MinValue) { 'Unknown' } else { $lastSignIn.ToUniversalTime().ToString('o') }
+						LastSyncDateTime = $syncValue
+					}
+				})
+				Show-IntunerReportList -View ('Reports -> Devices -> OS Versions -> {0} -> {1} devices' -f $platform, $version) -Rows $deviceRows -Property @('DeviceName', 'LastSignInDateTime', 'LastSyncDateTime')
+				continue
+			}
+		}
+		if ($choice -eq 'R') { $script:reloadReport = $true; return }
+		if ($choice -eq 'C') {
+			Invoke-IntunerReportCsvExport -Tables $script:irReportTables.ToArray() -View $script:irUiView
+			continue
+		}
+		if ($choice -in @('', 'ESC')) { return }
+	}
 }
 
 function Show-HardwareModelsReport {
@@ -185,7 +227,7 @@ function Show-DeviceSyncAgeReport {
 	.SYNOPSIS
 	    Reports sync-age buckets or devices older than a custom threshold.
 	.DESCRIPTION
-	    Reports default sync-age buckets using completed days or a custom day threshold. Missing or invalid timestamps are counted separately in both views. Matching device details are available for CSV export, and selections are retained on reload.
+	    Reports default sync-age buckets using completed days or a custom day threshold. Selecting a count row opens the devices in that group. Missing or invalid timestamps are counted separately in both views, and selections are retained on reload.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }
 	.EXAMPLE
@@ -231,7 +273,7 @@ function Show-DeviceSyncAgeReport {
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			$select = if ($mode -eq '2') { 'id,deviceName,serialNumber,operatingSystem,lastSyncDateTime' } else { 'operatingSystem,lastSyncDateTime' }
+			$select = 'id,deviceName,serialNumber,operatingSystem,lastSyncDateTime'
 			Get-IntunerReportDevices -Platforms $platforms -Select $select
 		})
 	}
@@ -243,70 +285,136 @@ function Show-DeviceSyncAgeReport {
 
 	$now = [DateTimeOffset](Get-Date).ToUniversalTime()
 	Show-IntunerHeader -View ('Reports -> Devices -> Device Sync Age -> {0}' -f ($platforms -join ', '))
+	$drilldownPlatforms = [System.Collections.Generic.List[object]]::new()
+	$toDeviceRow = {
+		param($device, [string]$syncDateTime)
+		[pscustomobject]@{
+			DeviceName = if ([string]::IsNullOrWhiteSpace([string]$device.deviceName)) { 'Unknown' } else { [string]$device.deviceName }
+			SerialNumber = [string]$device.serialNumber
+			OperatingSystem = [string]$device.operatingSystem
+			LastSyncDateTime = $syncDateTime
+			Id = [string]$device.id
+		}
+	}
 	foreach ($platform in $platforms) {
 		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
 		$total = $platformDevices.Count
 		if ($platforms.Count -gt 1) { Write-IntunerBold -Text $platform -ForegroundColor Cyan }
 		if ($mode -eq '2') {
 			$matchingDevices = [System.Collections.Generic.List[object]]::new()
+			$unknownDevices = [System.Collections.Generic.List[object]]::new()
 			$unknownCount = 0
 			foreach ($device in $platformDevices) {
 				$lastSync = [DateTimeOffset]::MinValue
-				if (-not [DateTimeOffset]::TryParse([string]$device.lastSyncDateTime, [ref]$lastSync)) { $unknownCount++; continue }
+				if (-not [DateTimeOffset]::TryParse([string]$device.lastSyncDateTime, [ref]$lastSync)) {
+					$unknownCount++
+					$unknownDevices.Add((& $toDeviceRow $device 'Unknown'))
+					continue
+				}
 				if (($now - $lastSync.ToUniversalTime()).TotalDays -gt $threshold) {
-					$matchingDevices.Add([pscustomobject]@{
-						DeviceName = [string]$device.deviceName; SerialNumber = [string]$device.serialNumber
-						OperatingSystem = [string]$device.operatingSystem; LastSyncDateTime = $lastSync.ToUniversalTime().ToString('o'); Id = [string]$device.id
-					})
+					$matchingDevices.Add((& $toDeviceRow $device $lastSync.ToUniversalTime().ToString('o')))
 				}
 			}
 			Write-IntunerCountHeader -ItemName ('{0} devices' -f $platform) -ShortPercent
-			Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
-			Write-IntunerReportCount -Label ('Not synced for more than {0} days' -f $threshold) -Count $matchingDevices.Count -Total $total -Color $(if ($matchingDevices.Count -gt 0) { 'Yellow' } else { 'White' })
-			Write-IntunerReportCount -Label 'Unknown last sync' -Count $unknownCount -Total $total -Color $(if ($unknownCount -gt 0) { 'Yellow' } else { 'White' })
+			Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold -ActivateEnter
+			Write-IntunerReportCount -Label ('Not synced for more than {0} days' -f $threshold) -Count $matchingDevices.Count -Total $total -Color $(if ($matchingDevices.Count -gt 0) { 'Yellow' } else { 'White' }) -ActivateEnter
+			Write-IntunerReportCount -Label 'Unknown last sync' -Count $unknownCount -Total $total -Color $(if ($unknownCount -gt 0) { 'Yellow' } else { 'White' }) -ActivateEnter
 			if ($matchingDevices.Count -gt 0 -and $null -ne $script:irReportTables) {
 				$script:irReportTables.Add([pscustomobject]@{ Rows = $matchingDevices.ToArray(); Property = @('DeviceName', 'SerialNumber', 'OperatingSystem', 'LastSyncDateTime', 'Id') })
 			}
+			$allDevices = @($platformDevices | ForEach-Object {
+				$device = $_
+				$lastSync = [DateTimeOffset]::MinValue
+				$syncDateTime = if ([DateTimeOffset]::TryParse([string]$device.lastSyncDateTime, [ref]$lastSync)) { $lastSync.ToUniversalTime().ToString('o') } else { 'Unknown' }
+				& $toDeviceRow $device $syncDateTime
+			})
+			$drilldownPlatforms.Add([pscustomobject]@{
+				Platform = $platform; AllDevices = $allDevices; MatchingDevices = $matchingDevices.ToArray(); UnknownDevices = $unknownDevices.ToArray()
+			})
 			Write-Host
 			continue
 		}
 		$buckets = @(
-			@{ Label = '0-14 days'; Limit = 15; Color = 'Green'; Count = 0 }
-			@{ Label = '15-30 days'; Limit = 31; Color = 'Green'; Count = 0 }
-			@{ Label = '31-60 days'; Limit = 61; Color = 'Yellow'; Count = 0 }
-			@{ Label = '61-90 days'; Limit = 91; Color = 'DarkYellow'; Count = 0 }
-			@{ Label = '91-180 days'; Limit = 181; Color = 'DarkYellow'; Count = 0 }
-			@{ Label = '181+ days'; Limit = [double]::PositiveInfinity; Color = 'Red'; Count = 0 }
+			@{ Label = '0-14 days'; Limit = 15; Color = 'Green'; Count = 0; Devices = [System.Collections.Generic.List[object]]::new() }
+			@{ Label = '15-30 days'; Limit = 31; Color = 'Green'; Count = 0; Devices = [System.Collections.Generic.List[object]]::new() }
+			@{ Label = '31-60 days'; Limit = 61; Color = 'Yellow'; Count = 0; Devices = [System.Collections.Generic.List[object]]::new() }
+			@{ Label = '61-90 days'; Limit = 91; Color = 'DarkYellow'; Count = 0; Devices = [System.Collections.Generic.List[object]]::new() }
+			@{ Label = '91-180 days'; Limit = 181; Color = 'DarkYellow'; Count = 0; Devices = [System.Collections.Generic.List[object]]::new() }
+			@{ Label = '181+ days'; Limit = [double]::PositiveInfinity; Color = 'Red'; Count = 0; Devices = [System.Collections.Generic.List[object]]::new() }
 		)
 		$unknownCount = 0
+		$unknownDevices = [System.Collections.Generic.List[object]]::new()
 
 		foreach ($device in $platformDevices) {
 			$lastSync = [DateTimeOffset]::MinValue
 			if (-not [DateTimeOffset]::TryParse([string]$device.lastSyncDateTime, [ref]$lastSync)) {
 				$unknownCount++
+				$unknownDevices.Add((& $toDeviceRow $device 'Unknown'))
 				continue
 			}
 
 			$ageInDays = ($now - $lastSync.ToUniversalTime()).TotalDays
+			$deviceRow = & $toDeviceRow $device $lastSync.ToUniversalTime().ToString('o')
 			foreach ($bucket in $buckets) {
 				if ($ageInDays -lt $bucket.Limit) {
 					$bucket.Count++
+					$bucket.Devices.Add($deviceRow)
 					break
 				}
 			}
 		}
 
 		Write-IntunerCountHeader -ItemName ('{0} devices' -f $platform) -ShortPercent
-		Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold
+		Write-IntunerReportCount -Label 'Overall devices' -Count $total -Total $total -Bold -ActivateEnter
 		foreach ($bucket in $buckets) {
-			Write-IntunerReportCount -Label $bucket.Label -Count $bucket.Count -Total $total -Color $(if ($bucket.Count -gt 0) { $bucket.Color } else { 'White' })
+			Write-IntunerReportCount -Label $bucket.Label -Count $bucket.Count -Total $total -Color $(if ($bucket.Count -gt 0) { $bucket.Color } else { 'White' }) -ActivateEnter
 		}
-		Write-IntunerReportCount -Label 'Unknown last sync' -Count $unknownCount -Total $total -Color $(if ($unknownCount -gt 0) { 'Red' } else { 'White' })
+		Write-IntunerReportCount -Label 'Unknown last sync' -Count $unknownCount -Total $total -Color $(if ($unknownCount -gt 0) { 'Red' } else { 'White' }) -ActivateEnter
+		$allDevices = @($platformDevices | ForEach-Object {
+			$device = $_
+			$lastSync = [DateTimeOffset]::MinValue
+			$syncDateTime = if ([DateTimeOffset]::TryParse([string]$device.lastSyncDateTime, [ref]$lastSync)) { $lastSync.ToUniversalTime().ToString('o') } else { 'Unknown' }
+			& $toDeviceRow $device $syncDateTime
+		})
+		$drilldownPlatforms.Add([pscustomobject]@{
+			Platform = $platform; AllDevices = $allDevices
+			Buckets = @($buckets | ForEach-Object { [pscustomobject]@{ Label = $_.Label; Devices = $_.Devices.ToArray() } })
+			UnknownDevices = $unknownDevices.ToArray()
+		})
 		Write-Host
 	}
 
-	Write-Host
-	Wait-IntunerReport -ReturnMenu 'Device Reports'
+	while ($true) {
+		$choice = Read-IntunerInput -Prompt 'Press ENTER on a sync-age row to list devices, R to reload, C to export CSV, or ESC to return: ' -SingleKey
+		$selection = [regex]::Match([string]$choice, '^\x02ROW:(\d+):([A-Za-z0-9+/]*={0,2})$')
+		if ($selection.Success) {
+			$tableIndex = [int]$selection.Groups[1].Value
+			if ($tableIndex -ge 0 -and $tableIndex -lt $drilldownPlatforms.Count) {
+				$label = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($selection.Groups[2].Value))
+				$reportPlatform = $drilldownPlatforms[$tableIndex]
+				$selectedDevices = @()
+				if ($label -eq 'Overall devices') { $selectedDevices = @($reportPlatform.AllDevices) }
+				elseif ($label -eq 'Unknown last sync') { $selectedDevices = @($reportPlatform.UnknownDevices) }
+				elseif ($mode -eq '2' -and $label -eq ('Not synced for more than {0} days' -f $threshold)) { $selectedDevices = @($reportPlatform.MatchingDevices) }
+				elseif ($mode -ne '2') {
+					$bucket = @($reportPlatform.Buckets | Where-Object Label -eq $label | Select-Object -First 1)
+					if ($bucket.Count) { $selectedDevices = @($bucket[0].Devices) }
+				}
+				Show-IntunerReportList -View ('Reports -> Devices -> Device Sync Age -> {0} -> {1}' -f $reportPlatform.Platform, $label) -Rows $selectedDevices -Property @('DeviceName', 'OperatingSystem', 'SerialNumber', 'LastSyncDateTime')
+				continue
+			}
+		}
+		if ($choice -eq 'R') { $script:reloadReport = $true; return }
+		if ($choice -eq 'C') {
+			$irExportTables = @($script:irReportTables.ToArray())
+			if ($script:irReportCountRows.Count -gt 0) {
+				$irExportTables += [pscustomobject]@{ Rows = @($script:irReportCountRows.ToArray()); Property = @('Label', 'Count', 'Total', 'Percent') }
+			}
+			Invoke-IntunerReportCsvExport -Tables $irExportTables -View $script:irUiView
+			continue
+		}
+		if ($choice -in @('', 'ESC')) { return }
+	}
 }
 
 function Show-DeviceLifecycleReport {

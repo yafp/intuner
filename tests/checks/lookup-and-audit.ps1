@@ -51,7 +51,12 @@ try {
 			$irProbe.Lines.Clear()
 			& $irMenu
 			$irAllIndex = $irProbe.Lines.FindIndex([Predicate[string]]{ param($irText) $irText -match '^\[0\]' })
-			if (($irMenu -eq 'Show-IntunerGlobalSearch' -and ($irAllIndex -le 0 -or $irProbe.Lines[$irAllIndex - 1] -ne '')) -or ($irMenu -eq 'Show-IntunerHygieneMenu' -and $irAllIndex -ge 0) -or @($irProbe.Lines | Where-Object { $_ -match '^\[[1-9A-G]\] \d+ - ' }).Count) { throw 'Search and Hygiene menus must show the correct All option and omit duplicate numbers.' }
+			$irUsersIndex = $irProbe.Lines.FindIndex([Predicate[string]]{ param($irText) $irText -eq '[9] Users' })
+			if (($irMenu -eq 'Show-IntunerGlobalSearch' -and ($irUsersIndex -lt 0 -or $irAllIndex -ne ($irUsersIndex + 2) -or $irProbe.Lines[$irUsersIndex + 1] -ne '')) -or
+				($irMenu -eq 'Show-IntunerHygieneMenu' -and $irAllIndex -ge 0) -or
+				@($irProbe.Lines | Where-Object { $_ -match '^\[[1-9A-G]\] \d+ - ' }).Count) {
+				throw 'Search must place [9] Users before a blank separator and All categories, and Hygiene must omit that option and duplicate numbers.'
+			}
 			if ($irMenu -eq 'Show-IntunerHygieneMenu') {
 				if ($irProbe.View -ne 'Reports -> Hygiene Scanner') { throw 'The Hygiene Scanner menu must use its report-category breadcrumb.' }
 				$unusedIndex = $irProbe.Lines.FindIndex([Predicate[string]]{ param($irText) $irText -eq '# Unused objects' })
@@ -204,9 +209,9 @@ try {
 			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
 		$script:policyReportScopes = @('DeviceManagementConfiguration.Read.All')
-		$irCategory = @(Get-IntunerSearchCategories | Where-Object Name -eq 'Windows Update Policies')
+		$irCategory = @(Get-IntunerSearchCategories | Where-Object Name -eq 'Policies & Configurations')
 		$irPaths = @($irCategory[0].Endpoints | ForEach-Object { $_.Path })
-		if ($irCategory.Count -ne 1 -or ($irPaths -join ',') -ne 'deviceManagement/windowsFeatureUpdateProfiles,deviceManagement/windowsQualityUpdateProfiles,deviceManagement/windowsDriverUpdateProfiles' -or ($irCategory[0].Scopes -join ',') -ne 'DeviceManagementConfiguration.Read.All' -or $functionBodies['Show-AboutIntuner'] -notmatch '\$script:policyReportScopes') { throw 'Windows Update search must include feature, quality and driver profiles with the documented read scope in About.' }
+		if ($irCategory.Count -ne 1 -or ($irPaths -join ',') -ne 'deviceManagement/deviceConfigurations,deviceManagement/configurationPolicies,deviceManagement/groupPolicyConfigurations,deviceManagement/deviceCompliancePolicies,deviceManagement/windowsFeatureUpdateProfiles,deviceManagement/windowsQualityUpdateProfiles,deviceManagement/windowsDriverUpdateProfiles' -or ($irCategory[0].Scopes -join ',') -ne 'DeviceManagementConfiguration.Read.All' -or $functionBodies['Show-AboutIntuner'] -notmatch '\$script:policyReportScopes') { throw 'Policies & Configurations search must include configuration, compliance, and all Windows Update policies with the documented read scope in About.' }
 		if ($functionBodies['Read-IntunerInput'] -notmatch "Key.ToString\(\).*F\(\[1-9\]" -or $functionBodies['Read-IntunerInput'] -notmatch 'return \$key.Key.ToString\(\).ToUpperInvariant\(\)') { throw 'Single-key input must return function keys immediately.' }
 		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Tables = [collections.generic.list[object]]::new(); Requests = 0; Actions = @() }
 		foreach ($irAnswer in @('30', '2', '3', '4', '5', '6', '7', '8', '1', 'ESC')) { $irState.Answers.Enqueue($irAnswer) }
@@ -506,10 +511,12 @@ try {
 		foreach ($name in @('Show-HardwareModelsReport', 'Show-OsVersionsReport')) { $irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$irOutput = [collections.generic.list[string]]::new()
 		$irTabTitles = [collections.generic.list[string]]::new()
+		$irDeviceDetails = [collections.generic.list[object]]::new()
+		$irDeviceSelects = [collections.generic.list[string]]::new()
 		function Test-GraphAccess { param($RequiredScopes) return $true }
 		function Read-IntunerPlatformSelection { param($ReportName) return 'Windows' }
 		function New-ManagedDeviceCollectionUri { param($Platforms, $Select) return 'devices' }
-		function Get-IntunerReportDevices { param($Platforms, $Select) Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $Platforms -Select $Select) }
+		function Get-IntunerReportDevices { param($Platforms, $Select) $irDeviceSelects.Add($Select); Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $Platforms -Select $Select) }
 		function Invoke-WithSpinner { param($Action) & $Action }
 		function Get-GraphCollection { param($Uri) return @(@{ operatingSystem = 'Windows'; manufacturer = 'Vendor A'; model = 'Model X' }, @{ operatingSystem = 'Windows'; manufacturer = 'Vendor B'; model = 'Model X' }) }
 		function Show-IntunerHeader { param($View) }
@@ -517,23 +524,44 @@ try {
 		function Write-IntunerCountHeader { param($ItemName) $irOutput.Add($ItemName) }
 		function Write-IntunerReportCount { param($Label, $Count, $Total, $Color, [switch]$Bold) $irOutput.Add($Label) }
 		function Write-IntunerTable {
-			param($Rows, $Property, $TabTitle)
+			param($Rows, $Property, $TabTitle, [switch]$ActivateEnter)
 			$irTabTitles.Add([string]$TabTitle)
 			$irOutput.Add(($Property -join ' '))
 			foreach ($row in $Rows) { $irOutput.Add(('{0} {1}' -f $row.Vendor, $row.Model)) }
 		}
 		function Write-Host { param($Object, $ForegroundColor) $irOutput.Add([string]$Object) }
 		function Wait-IntunerReport { param($ReturnMenu) }
+		function Read-IntunerInput {
+			param($Prompt, [switch]$SingleKey)
+			if ($irDeviceDetails.Count -eq 0) { return ([string][char]2 + 'ROW:0:' + [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes('10'))) }
+			return 'ESC'
+		}
+		function Show-IntunerReportList { param($View, $Rows, $Property) $irDeviceDetails.Add([pscustomobject]@{ View = $View; Rows = @($Rows); Property = @($Property) }) }
 		Show-HardwareModelsReport
 		if (($irOutput -join ' ') -notmatch 'Vendor Model Devices Percent' -or @($irOutput | Where-Object { $_ -match 'Vendor A.*Model X' }).Count -ne 1 -or @($irOutput | Where-Object { $_ -match 'Vendor B.*Model X' }).Count -ne 1 -or 'Overall devices' -in $irOutput) { throw 'Hardware models must group by vendor and model without a separate overall count.' }
 		if ($irTabTitles.Count -ne 1 -or $irTabTitles[0] -ne 'Windows (2)') { throw 'Hardware tabs must identify their platform and device count.' }
 		$irOutput.Clear(); $irTabTitles.Clear()
 		function Read-IntunerPlatformSelection { param($ReportName, [switch]$AllowMultiple) return @('Windows', 'iOS') }
-		function Get-GraphCollection { param($Uri) return @(@{ operatingSystem = 'Windows'; osVersion = '10' }, @{ operatingSystem = 'Windows'; osVersion = '10' }, @{ operatingSystem = 'Windows'; osVersion = '11' }, @{ operatingSystem = 'iOS'; osVersion = '17' }) }
+		function Get-GraphCollection {
+			param($Uri)
+			return @(
+				@{ id = 'win-1'; deviceName = 'PC-10-A'; operatingSystem = 'Windows'; osVersion = '10'; lastSyncDateTime = '2026-12-02T10:00:00Z'; usersLoggedOn = @(@{ lastLogOnDateTime = '2026-12-01T10:00:00Z' }) },
+				@{ id = 'win-2'; deviceName = 'PC-10-B'; operatingSystem = 'Windows'; osVersion = '10'; lastSyncDateTime = '2026-12-02T11:00:00Z'; usersLoggedOn = @(@{ lastLogOnDateTime = '2026-12-02T09:00:00Z' }) },
+				@{ id = 'win-3'; deviceName = 'PC-11'; operatingSystem = 'Windows'; osVersion = '11'; lastSyncDateTime = '2026-12-01T10:00:00Z'; usersLoggedOn = @() },
+				@{ id = 'ios-1'; deviceName = 'Phone-17'; operatingSystem = 'iOS'; osVersion = '17'; lastSyncDateTime = '2026-12-01T10:00:00Z'; usersLoggedOn = @() }
+			)
+		}
 		function Get-OsVersionLabel { param($OperatingSystem, $Version) return $Version }
-		function Write-IntunerTable { param($Rows, $Property, $TabTitle) $irTabTitles.Add([string]$TabTitle); $irOutput.Add($TabTitle); foreach ($row in $Rows) { $irOutput.Add(('{0}:{1}:{2}' -f $row.Platform, $row.Version, $row.Devices)) } }
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle, [switch]$ActivateEnter) $irTabTitles.Add([string]$TabTitle); $irOutput.Add($TabTitle); foreach ($row in $Rows) { $irOutput.Add(('{0}:{1}' -f $row.Version, $row.Devices)) } }
 		Show-OsVersionsReport
-		if (($irOutput -join '|') -ne 'Windows (2)|Windows:Overall devices:3|Windows:10:2|Windows:11:1|iOS (1)|iOS:Overall devices:1|iOS:17:1' -or ($irTabTitles -join '|') -ne 'Windows (2)|iOS (1)') { throw 'OS Versions must render one platform-specific table with the distinct OS-version count in its title.' }
+		if (($irOutput -join '|') -ne 'Windows (2)|Overall devices:3|10:2|11:1|iOS (1)|Overall devices:1|17:1' -or ($irTabTitles -join '|') -ne 'Windows (2)|iOS (1)') { throw 'OS Versions must render one platform-specific table with the distinct OS-version count in its title.' }
+		if ($irDeviceSelects[-1] -ne 'id,deviceName,operatingSystem,osVersion,lastSyncDateTime,usersLoggedOn' -or
+			$irDeviceDetails.Count -ne 1 -or $irDeviceDetails[0].Rows.Count -ne 2 -or
+			($irDeviceDetails[0].Rows.DeviceName -join ',') -ne 'PC-10-A,PC-10-B' -or
+			$irDeviceDetails[0].Rows[0].LastSignInDateTime -ne '2026-12-01T10:00:00.0000000+00:00' -or
+			$irDeviceDetails[0].Rows[0].LastSyncDateTime -ne '2026-12-02T10:00:00.0000000+00:00') {
+			throw 'Activating an OS version must list its devices with last sign-in and sync timestamps.'
+		}
 	}
 }
 catch { $failures.Add(('Hardware vendor core regression: {0}' -f $_.Exception.Message)) }
@@ -626,6 +654,7 @@ try {
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey, $IdleTimeoutSeconds) $irState.Timeouts.Add($IdleTimeoutSeconds); return $irState.Answers.Dequeue() }
 		function Test-GraphAccess { param($RequiredScopes, [switch]$NoWaitOnMissingScopes) return $irState.Mode -ne 'NoScope' }
 		function Invoke-WithSpinner { param($Action) & $Action }
+		function Show-ReportCategoriesMenu { }
 		function Get-GraphCollection {
 			param($Uri)
 			$irState.Requests++

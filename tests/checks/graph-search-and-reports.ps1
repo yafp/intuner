@@ -249,23 +249,33 @@ try {
 		foreach ($name in @('Get-IntunerSearchCategories', 'Show-IntunerGlobalSearch', 'Read-IntunerMenuSelection', 'ConvertFrom-IntunerSearchQuery')) {
 			$irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
-		$probe = @{ Inputs = [collections.generic.queue[string]]::new(); Options = [collections.generic.list[string]]::new(); Headings = [collections.generic.list[string]]::new(); Selected = @(); Scopes = @(); DeviceLookupOpens = 0 }
+		$probe = @{ Inputs = [collections.generic.queue[string]]::new(); Options = [collections.generic.list[string]]::new(); Headings = [collections.generic.list[string]]::new(); Selected = @(); Scopes = @(); DeviceLookupOpens = 0; UserLookupOpens = 0 }
 		function Show-IntunerHeader { param($View) }
 		function Write-IntunerMenuOption { param($Key, $Text) $probe.Options.Add("$Key`:$Text") }
 		function Write-IntunerBold { param($Text, $ForegroundColor, [switch]$NoNewline) $probe.Headings.Add($Text) }
 		function Write-Host { param($Object, $ForegroundColor) }
 		function Show-DeviceLookupMenu { $probe.DeviceLookupOpens++ }
+		function Show-UserLookupMenu { $probe.UserLookupOpens++ }
+		function Import-IntunerFeatureModules { param($Group) }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $probe.Inputs.Dequeue() }
 		function Test-GraphAccess { param($RequiredScopes) $probe.Scopes = @($RequiredScopes); $true }
 		function Invoke-WithSpinner { param($Action) & $Action }
 		function Get-IntunerSearchResults { param($Categories, $SearchTerm) $probe.Selected = @($Categories | ForEach-Object Name) }
 		function Wait-IntunerReport { param($ReturnMenu, [switch]$AllowNextSearch, [ref]$NavigationChoice) }
-		$expectedNames = @('Apps', 'App Configuration Policies', 'App Protection Policies', 'Devices', 'Autopilot Profiles', 'Enrollment Configurations', 'Configuration Policies', 'Compliance Policies', 'Windows Update Policies', 'Scripts', 'Remediations')
-		$keys = @('1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B')
+		$expectedNames = @('Apps', 'App Configuration Policies', 'App Protection Policies', 'Devices', 'Autopilot Profiles', 'Enrollment Configurations', 'Policies & Configurations', 'Scripts & Remediations')
+		$keys = @('1', '2', '3', '4', '5', '6', '7', '8')
 		$previousSelections = $script:reportSelections
 		try {
 			$script:reportSelections = @{}
-			foreach ($index in 0..10) {
+			$policyCategory = @(Get-IntunerSearchCategories | Where-Object Name -eq 'Policies & Configurations')
+			$scriptCategory = @(Get-IntunerSearchCategories | Where-Object Name -eq 'Scripts & Remediations')
+			$policyPaths = @($policyCategory[0].Endpoints | ForEach-Object Path)
+			$scriptPaths = @($scriptCategory[0].Endpoints | ForEach-Object Path)
+			if ($policyCategory.Count -ne 1 -or ($policyPaths -join '|') -ne 'deviceManagement/deviceConfigurations|deviceManagement/configurationPolicies|deviceManagement/groupPolicyConfigurations|deviceManagement/deviceCompliancePolicies|deviceManagement/windowsFeatureUpdateProfiles|deviceManagement/windowsQualityUpdateProfiles|deviceManagement/windowsDriverUpdateProfiles' -or
+				$scriptCategory.Count -ne 1 -or ($scriptPaths -join '|') -ne 'deviceManagement/deviceManagementScripts|deviceManagement/deviceShellScripts|deviceManagement/deviceHealthScripts') {
+				throw 'Merged Search categories must retain every policy, script, and remediation inventory.'
+			}
+			foreach ($index in 0..7) {
 				$probe.Options.Clear(); $probe.Headings.Clear()
 				$probe.Inputs.Enqueue($keys[$index])
 				if ($index -ne 3) { $probe.Inputs.Enqueue('test') }
@@ -276,16 +286,21 @@ try {
 				}
 				if (($probe.Selected -join ',') -ne $expectedNames[$index]) { throw "Shortcut $($keys[$index]) selected the wrong category." }
 				if ($index -eq 0) {
-					$expectedOptions = @(for ($i = 0; $i -lt $keys.Count; $i++) { "$($keys[$i]):$($expectedNames[$i])" }) + @('0:All categories', 'M:Select multiple categories')
-					if (($probe.Options -join '|') -ne ($expectedOptions -join '|') -or (($probe.Headings | Select-Object -First 4) -join '|') -ne 'APPLICATIONS|DEVICES & ENROLLMENT|POLICIES & CONFIGURATION|SCRIPTS & REMEDIATIONS') { throw 'Global Search groups, order, shortcuts or actions do not match the menu.' }
+					$expectedOptions = @(for ($i = 0; $i -lt $keys.Count; $i++) { "$($keys[$i]):$($expectedNames[$i])" }) + @('9:Users', '0:All categories', 'M:Multiple categories')
+					if (($probe.Options -join '|') -ne ($expectedOptions -join '|')) {
+						throw ('Global Search menu mismatch: options={0}' -f ($probe.Options -join '|'))
+					}
 				}
 			}
 			$probe.Inputs.Enqueue('0'); $probe.Inputs.Enqueue('test')
 			Show-IntunerGlobalSearch
 			if (($probe.Selected -join '|') -ne ($expectedNames -join '|')) { throw 'All must search every displayed Global Search category in menu order.' }
-			$probe.Inputs.Enqueue('M'); $probe.Inputs.Enqueue('1,9,11'); $probe.Inputs.Enqueue('test')
+			$probe.Inputs.Enqueue('M'); $probe.Inputs.Enqueue('1,7,8'); $probe.Inputs.Enqueue('test')
 			Show-IntunerGlobalSearch
-			if (($probe.Selected -join '|') -ne 'Apps|Windows Update Policies|Remediations') { throw 'Multiple selection must map numbers to the displayed categories.' }
+			if (($probe.Selected -join '|') -ne 'Apps|Policies & Configurations|Scripts & Remediations') { throw 'Multiple selection must map numbers to the displayed categories.' }
+			$probe.Inputs.Enqueue('9')
+			Show-IntunerGlobalSearch
+			if ($probe.DeviceLookupOpens -ne 1 -or $probe.UserLookupOpens -ne 1) { throw 'Devices must retain its direct lookup, and Users must open the existing user lookup UI.' }
 		}
 		finally { $script:reportSelections = $previousSelections }
 	}
@@ -470,7 +485,7 @@ try {
 		}
 		$irFixedNow = [datetimeoffset]::Parse('2026-12-03T12:00:00Z')
 		function Get-Date { $irFixedNow.UtcDateTime }
-		$probe = @{ Answers = [collections.generic.queue[string]]::new(); Prompts = [collections.generic.list[string]]::new(); Counts = [collections.generic.list[object]]::new(); Headers = [collections.generic.list[object]]::new(); Platforms = [collections.generic.list[string]]::new(); Exports = [collections.generic.list[object]]::new(); Selects = [collections.generic.list[string]]::new(); Refresh = [collections.generic.list[bool]]::new() }
+		$probe = @{ Answers = [collections.generic.queue[string]]::new(); Prompts = [collections.generic.list[string]]::new(); Counts = [collections.generic.list[object]]::new(); Headers = [collections.generic.list[object]]::new(); Platforms = [collections.generic.list[string]]::new(); Exports = [collections.generic.list[object]]::new(); Selects = [collections.generic.list[string]]::new(); Refresh = [collections.generic.list[bool]]::new(); Drilldowns = [collections.generic.list[object]]::new() }
 		$devices = @(
 			@{ id = 'old'; deviceName = 'Old'; serialNumber = 'S1'; operatingSystem = 'Windows'; lastSyncDateTime = $irFixedNow.AddDays(-11).ToString('o') },
 			@{ id = 'boundary'; deviceName = 'Boundary'; operatingSystem = 'Windows'; lastSyncDateTime = $irFixedNow.AddDays(-10).ToString('o') },
@@ -494,11 +509,12 @@ try {
 		function Get-IntunerReportDevices { param($Platforms, $Select) $probe.Selects.Add($Select); $probe.Refresh.Add([bool]$script:irReportForceDeviceRefresh); $devices }
 		function Write-IntunerCountHeader { param($ItemName, [switch]$ShortPercent) $probe.Headers.Add(@{ Name = $ItemName; Short = [bool]$ShortPercent }) }
 		function Write-IntunerReportCount {
-			param($Label, $Count, $Total, $Color, [switch]$Bold)
+			param($Label, $Count, $Total, $Color, [switch]$Bold, [switch]$ActivateEnter)
 			$row = [pscustomobject]@{ Label = $Label; Count = $Count; Total = $Total; Percent = 0 }
 			$probe.Counts.Add($row)
 			$script:irReportCountRows.Add($row)
 		}
+		function Show-IntunerReportList { param($View, $Rows, $Property) $probe.Drilldowns.Add([pscustomobject]@{ View = $View; Rows = @($Rows); Property = @($Property) }) }
 		function Invoke-IntunerReportCsvExport { param($Tables, $View) $probe.Exports.Add(@($Tables)) }
 		$script:deviceReportScopes = @('DeviceManagementManagedDevices.Read.All')
 		foreach ($answer in @('6', '2', 'bad', '10', 'C', 'R', 'ESC')) { $probe.Answers.Enqueue($answer) }
@@ -515,7 +531,7 @@ try {
 		$probe.Counts.Clear(); $probe.Headers.Clear(); $probe.Selects.Clear()
 		foreach ($answer in @('1', '1', 'ESC')) { $probe.Answers.Enqueue($answer) }
 		Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }
-		if ($probe.Selects[0] -ne 'operatingSystem,lastSyncDateTime' -or -not $probe.Headers[0].Short -or $probe.Counts[1].Label -ne '0-14 days' -or $probe.Counts[1].Count -ne 3 -or $probe.Counts[7].Count -ne 2) { throw 'Default sync-age buckets must retain device totals and unknown dates.' }
+		if ($probe.Selects[0] -ne 'id,deviceName,serialNumber,operatingSystem,lastSyncDateTime' -or -not $probe.Headers[0].Short -or $probe.Counts[1].Label -ne '0-14 days' -or $probe.Counts[1].Count -ne 3 -or $probe.Counts[7].Count -ne 2) { throw 'Default sync-age buckets must retain device totals and unknown dates.' }
 		$probe.Counts.Clear(); $probe.Exports.Clear()
 		$devices = @(
 			foreach ($days in @(0, 14, 14.5, 15, 30, 30.5, 31, 60, 60.5, 61, 90, 90.5, 91, 180, 180.5, 181, 365, -1)) {
@@ -536,6 +552,19 @@ try {
 			($probe.Exports[0][0].Property -join ',') -ne 'Label,Count,Total,Percent' -or
 			($probe.Exports[0][0].Rows.Label -join ',') -ne ($probe.Counts.Label -join ',')) {
 			throw 'Default sync-age CSV export must include each displayed bucket and the unknown count.'
+		}
+		$probe.Drilldowns.Clear()
+		$devices = @(
+			@{ id = 'in-bucket'; deviceName = 'PC-91'; serialNumber = 'S91'; operatingSystem = 'Windows'; lastSyncDateTime = $irFixedNow.AddDays(-91).ToString('o') },
+			@{ id = 'outside'; deviceName = 'PC-90'; operatingSystem = 'Windows'; lastSyncDateTime = $irFixedNow.AddDays(-90).ToString('o') }
+		)
+		$bucketSelection = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes('91-180 days'))
+		foreach ($answer in @('1', '1', ([string][char]2 + 'ROW:0:' + $bucketSelection), 'ESC')) { $probe.Answers.Enqueue($answer) }
+		Invoke-IntunerReport -Action { Show-DeviceSyncAgeReport }
+		if ($probe.Drilldowns.Count -ne 1 -or $probe.Drilldowns[0].Rows.Count -ne 1 -or
+			$probe.Drilldowns[0].Rows[0].DeviceName -ne 'PC-91' -or
+			$probe.Drilldowns[0].Rows[0].LastSyncDateTime -notmatch '2026-09-03') {
+			throw 'Activating the 91-180 day bucket must list only its matching device and last-sync timestamp.'
 		}
 		$probe.Selects.Clear()
 		foreach ($answer in @('1', '2', 'ESC')) { $probe.Answers.Enqueue($answer) }

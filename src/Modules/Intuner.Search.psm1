@@ -26,11 +26,8 @@ function Get-IntunerSearchCategories {
 		@{ Group = 'DEVICES & ENROLLMENT'; Name = 'Devices'; Scopes = $script:deviceReportScopes; Endpoints = @(@{ Path = 'deviceManagement/managedDevices'; Property = 'deviceName' }) }
 		@{ Group = 'DEVICES & ENROLLMENT'; Name = 'Autopilot Profiles'; Scopes = $script:serviceConfigScopes; Endpoints = @(@{ Path = 'deviceManagement/windowsAutopilotDeploymentProfiles'; Property = 'displayName' }) }
 		@{ Group = 'DEVICES & ENROLLMENT'; Name = 'Enrollment Configurations'; Scopes = $script:serviceConfigScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceEnrollmentConfigurations'; Property = 'displayName' }) }
-		@{ Group = 'POLICIES & CONFIGURATION'; Name = 'Configuration Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceConfigurations'; Property = 'displayName' }, @{ Path = 'deviceManagement/configurationPolicies'; Property = 'name' }, @{ Path = 'deviceManagement/groupPolicyConfigurations'; Property = 'displayName' }) }
-		@{ Group = 'POLICIES & CONFIGURATION'; Name = 'Compliance Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceCompliancePolicies'; Property = 'displayName' }) }
-		@{ Group = 'POLICIES & CONFIGURATION'; Name = 'Windows Update Policies'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/windowsFeatureUpdateProfiles'; Property = 'displayName' }, @{ Path = 'deviceManagement/windowsQualityUpdateProfiles'; Property = 'displayName' }, @{ Path = 'deviceManagement/windowsDriverUpdateProfiles'; Property = 'displayName' }) }
-		@{ Group = 'SCRIPTS & REMEDIATIONS'; Name = 'Scripts'; Scopes = $script:scriptReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceManagementScripts'; Property = 'displayName' }, @{ Path = 'deviceManagement/deviceShellScripts'; Property = 'displayName' }) }
-		@{ Group = 'SCRIPTS & REMEDIATIONS'; Name = 'Remediations'; Scopes = $script:scriptReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceHealthScripts'; Property = 'displayName' }) }
+		@{ Group = 'POLICIES & CONFIGURATION'; Name = 'Policies & Configurations'; Scopes = $script:policyReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceConfigurations'; Property = 'displayName' }, @{ Path = 'deviceManagement/configurationPolicies'; Property = 'name' }, @{ Path = 'deviceManagement/groupPolicyConfigurations'; Property = 'displayName' }, @{ Path = 'deviceManagement/deviceCompliancePolicies'; Property = 'displayName' }, @{ Path = 'deviceManagement/windowsFeatureUpdateProfiles'; Property = 'displayName' }, @{ Path = 'deviceManagement/windowsQualityUpdateProfiles'; Property = 'displayName' }, @{ Path = 'deviceManagement/windowsDriverUpdateProfiles'; Property = 'displayName' }) }
+		@{ Group = 'SCRIPTS & REMEDIATIONS'; Name = 'Scripts & Remediations'; Scopes = $script:scriptReportScopes; Endpoints = @(@{ Path = 'deviceManagement/deviceManagementScripts'; Property = 'displayName' }, @{ Path = 'deviceManagement/deviceShellScripts'; Property = 'displayName' }, @{ Path = 'deviceManagement/deviceHealthScripts'; Property = 'displayName' }) }
 	)
 }
 
@@ -381,7 +378,7 @@ function Show-IntunerGlobalSearch {
 	.SYNOPSIS
 	    Runs the Global Search or Settings Catalog workflow.
 	.DESCRIPTION
-	    Global Search accepts immediate category shortcuts, 0 for ALL or M for comma-separated numbers. Selecting only Devices opens Devices directly. CatalogOnly searches the Settings Catalog reference category. Both search workflows accept words and quoted phrases, check only required read scopes, use the shared spinner, and rank matches.
+	    Search offers category searches and a Users action. Category search accepts immediate shortcuts, 0 for ALL or M for comma-separated numbers. Selecting only Devices opens the existing device lookup. CatalogOnly searches the Settings Catalog reference category.
 	.PARAMETER catalogOnly
 	    Search only available Settings Catalog definitions instead of showing the Global Search category menu.
 	.EXAMPLE
@@ -396,30 +393,30 @@ function Show-IntunerGlobalSearch {
 	    https://learn.microsoft.com/graph/api/overview?view=graph-rest-beta
 	#>
 	param([switch]$catalogOnly)
-	$searchView = if ($catalogOnly) { 'Settings Catalog' } else { 'Global Search' }
+	$searchView = if ($catalogOnly) { 'Settings Catalog' } else { 'Search' }
 	Show-IntunerHeader -View $searchView
 	if ($catalogOnly) {
 		$selectedCategories = @(Get-IntunerCatalogSettingsCategory)
 	}
 	else {
 		$categories = @(Get-IntunerSearchCategories)
-		$group = ''
 		for ($categoryIndex = 0; $categoryIndex -lt $categories.Count; $categoryIndex++) {
-			if ($categories[$categoryIndex].Group -and $categories[$categoryIndex].Group -ne $group) {
-				if ($categoryIndex -gt 0) { Write-Host }
-				$group = $categories[$categoryIndex].Group
-				Write-IntunerBold -Text $group -ForegroundColor Cyan
-			}
 			$irKey = if ($categoryIndex -lt 9) { [string]($categoryIndex + 1) } else { [string][char](65 + $categoryIndex - 9) }
 			Write-IntunerMenuOption -Key $irKey -Text $categories[$categoryIndex].Name
 		}
+		Write-IntunerMenuOption -Key '9' -Text 'Users'
 		Write-Host
 		Write-IntunerMenuOption -Key '0' -Text 'All categories'
-		Write-IntunerMenuOption -Key 'M' -Text 'Select multiple categories'
-		$irSelectionPrompt = 'Select search categories (press a listed key, 0 for All, M for multiple): '
+		Write-IntunerMenuOption -Key 'M' -Text 'Multiple categories'
+		$irSelectionPrompt = 'Select a search category (9 for Users, 0 for All, M for multiple): '
 		while ($true) {
 			$selection = Read-IntunerMenuSelection -Prompt $irSelectionPrompt -ChoiceCount $categories.Count
 			if ([string]::IsNullOrWhiteSpace($selection) -or $selection -eq 'ESC') { return }
+			if ($selection -eq '9') {
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group UserLookup })
+				Show-UserLookupMenu
+				return
+			}
 			if ($selection.Trim() -ieq 'ALL') { $selectedCategories = $categories; break }
 			$selectedNumbers = @($selection.Split(',') | ForEach-Object { $_.Trim() })
 			$invalid = @($selectedNumbers | Where-Object { $_ -notmatch '^\d{1,2}$' -or [int]$_ -lt 1 -or [int]$_ -gt $categories.Count })
@@ -775,11 +772,16 @@ function Get-IntunerDeviceAssignments {
 		$snapshotStartedAtUtc = [datetime]::UtcNow
 		$snapshotWarnings = [System.Collections.Generic.List[string]]::new()
 		$searchCategories = @(Get-IntunerSearchCategories | Where-Object {
-			if ($category -eq 'Scripts') { $_.Name -in @('Scripts', 'Remediations') }
+			if ($category -eq 'Scripts') { $_.Name -eq 'Scripts & Remediations' }
 			else { $_.Name -eq $category }
 		})
 		$collections = @(foreach ($searchCategory in $searchCategories) {
-			foreach ($endpoint in $searchCategory.Endpoints) { @{ Category = $searchCategory.Name; Endpoint = $endpoint.Path; Property = $endpoint.Property; Url = ('/{0}?$select=id,{1}' -f $endpoint.Path, $endpoint.Property) } }
+			foreach ($endpoint in $searchCategory.Endpoints) {
+				$assignmentCategory = if ($category -eq 'Scripts' -and $endpoint.Path -eq 'deviceManagement/deviceHealthScripts') { 'Remediations' }
+					elseif ($category -eq 'Scripts') { 'Scripts' }
+					else { $searchCategory.Name }
+				@{ Category = $assignmentCategory; Endpoint = $endpoint.Path; Property = $endpoint.Property; Url = ('/{0}?$select=id,{1}' -f $endpoint.Path, $endpoint.Property) }
+			}
 		})
 		$assignmentRequests = [System.Collections.Generic.List[object]]::new()
 		foreach ($inventory in @(Get-IntunerBatchCollections -Collections $collections)) {

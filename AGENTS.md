@@ -53,7 +53,7 @@ For details on DEPENDENCIES please check `instructions\DEPENDENCIES.md`
 ## UI-STANDARDS
 For details on UI STANDARDS please check `instructions\UI_STANDARDS.md`
 - Leave one blank line between the menu bar and breadcrumbs in every view.
-- Main Menu includes `[4] Settings Catalog` as a dedicated entry separate from Global Search.
+- Main Menu includes `[3] Settings Catalog` as a dedicated entry separate from Search.
 - Intune result tabs use a meaningful unique name followed by the relevant count, in the form `Name (COUNT)`; include the platform in the name for per-platform results, and never duplicate tab names within a view.
 
 ## THEMES

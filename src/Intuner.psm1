@@ -222,7 +222,7 @@ $script:intunerDescription = [string]$irConfiguration.PrivateData.Intuner.Descri
 $script:intunerVersion = Format-IntunerVersion -ModuleVersion $irConfiguration.ModuleVersion
 $script:irAppUpdateMappingPath = Join-Path $PSScriptRoot 'AppUpdateMappings.psd1'
 $script:irTerminalGuiSourcePath = $PSScriptRoot
-$script:irThemeOptions = @('Dracula', 'Monokai', 'Old-School', 'Redmondish', 'Transylvania')
+$script:irThemeOptions = @('Dracula', 'Gray-ish', 'Monokai', 'Old-School', 'Redmondish', 'Transylvania')
 $irAppDataPath = [Environment]::GetFolderPath('ApplicationData')
 $script:irThemePreferencePath = if ([string]::IsNullOrWhiteSpace($irAppDataPath)) { '' } else { Join-Path $irAppDataPath 'INTUNER\settings.json' }
 $script:irThemePreferenceWarning = ''
@@ -398,12 +398,17 @@ function Start-Intuner {
 			$irNextMenuChoice = if ($irRouteParts[0] -eq 'MAIN') { '' } else { $irRouteParts[0] }
 			if ($irRouteParts.Count -gt 1) {
 				$irCategories = @{ '1' = 'Applications'; '2' = 'Devices'; '3' = 'Policies'; '4' = 'Scripts'; '5' = 'Hygiene Scanner' }
-				if ($irNextMenuChoice -ne '5' -or -not $irCategories.ContainsKey($irRouteParts[1]) -or $irRouteParts.Count -gt 3) {
-					throw ('Invalid menu navigation route: {0}' -f $irRoute)
+				if ($irNextMenuChoice -eq '2' -and $irCategories.ContainsKey($irRouteParts[1]) -and $irRouteParts.Count -le 3) {
+					$script:irMenuSelections['Reports -> Report Categories'] = $irRouteParts[1]
+					if ($irRouteParts.Count -eq 3) {
+						$script:irMenuSelections[('Reports -> {0}' -f $irCategories[$irRouteParts[1]])] = $irRouteParts[2]
+					}
 				}
-				$script:irMenuSelections['Reports -> Report Categories'] = $irRouteParts[1]
-				if ($irRouteParts.Count -eq 3) {
-					$script:irMenuSelections[('Reports -> {0}' -f $irCategories[$irRouteParts[1]])] = $irRouteParts[2]
+				elseif ($irNextMenuChoice -eq '1' -and $irRouteParts.Count -eq 2 -and $irRouteParts[1] -in @('D', 'U')) {
+					$irNextMenuChoice = if ($irRouteParts[1] -eq 'D') { 'SEARCH_DEVICE' } else { 'SEARCH_USER' }
+				}
+				else {
+					throw ('Invalid menu navigation route: {0}' -f $irRoute)
 				}
 			}
 		}
@@ -418,12 +423,10 @@ function Start-Intuner {
 		Show-IntunerHeader -View 'Main Menu'
 		if ($script:irTenantHeaderWarning) { Write-Host $script:irTenantHeaderWarning -ForegroundColor Yellow }
 		if ($script:irThemePreferenceWarning) { Write-Host $script:irThemePreferenceWarning -ForegroundColor Yellow }
-		Write-IntunerMenuOption -Key '1' -Text 'Global Search'
-		Write-IntunerMenuOption -Key '2' -Text 'Devices'
-		Write-IntunerMenuOption -Key '3' -Text 'Users'
-		Write-IntunerMenuOption -Key '4' -Text 'Settings Catalog'
-		Write-IntunerMenuOption -Key '5' -Text 'Reports'
-		Write-IntunerMenuOption -Key '6' -Text 'Audit Log'
+		Write-IntunerMenuOption -Key '1' -Text 'Search'
+		Write-IntunerMenuOption -Key '2' -Text 'Reports'
+		Write-IntunerMenuOption -Key '3' -Text 'Settings Catalog'
+		Write-IntunerMenuOption -Key '4' -Text 'Audit Log'
 		Write-IntunerMenuSpacer
 		Write-IntunerMenuOption -Key 'A' -Text 'About'
 		Write-IntunerMenuOption -Key 'S' -Text 'Settings'
@@ -484,27 +487,27 @@ function Start-Intuner {
 				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Shared })
 				Invoke-IntunerReport -Action { Show-IntunerGlobalSearch }
 			}
-			'2' {
+			'SEARCH_DEVICE' {
 				if (-not (& $ensureGraphConnection)) { continue }
 				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Shared })
 				Show-DeviceLookupMenu
 			}
-			'3' {
+			'SEARCH_USER' {
 				if (-not (& $ensureGraphConnection)) { continue }
 				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group UserLookup })
 				Show-UserLookupMenu
 			}
-			'4' {
+			'3' {
 				if (-not (& $ensureGraphConnection)) { continue }
 				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Shared })
 				Invoke-IntunerReport -Action { Show-IntunerCatalogSettingsLookup }
 			}
-			'5' {
+			'2' {
 				if (-not (& $ensureGraphConnection)) { continue }
 				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group ReportViews })
 				Show-ReportCategoriesMenu
 			}
-			'6' {
+			'4' {
 				if (-not (& $ensureGraphConnection)) { continue }
 				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Audit })
 				Show-IntunerAuditMenu
@@ -561,7 +564,7 @@ function Show-IntunerSettings {
 	.EXAMPLE
 	    Get-Help Show-IntunerSettings -Full
 	.NOTES
-	    Old-School, Dracula, Monokai, and Redmondish map to the terminal's 16-color ANSI palette.
+	    Gray-ish, Old-School, Dracula, Monokai, and Redmondish map to the terminal's 16-color ANSI palette.
 	.LINK
 	    https://gui-cs.github.io/Terminal.GuiV1Docs/
 	#>

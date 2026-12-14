@@ -70,7 +70,7 @@ try {
 		$answers = [System.Collections.Generic.Queue[string]]::new()
 		foreach ($answer in @('1', '2', 'T', '3', '4', '5', '6', 'A', 'H', 'S', '2', '3', '4', '5', '1', 'ESC', 'E')) { $answers.Enqueue($answer) }
 		$script:irTheme = 'Transylvania'
-		$script:irThemeOptions = @('Dracula', 'Monokai', 'Old-School', 'Redmondish', 'Transylvania')
+		$script:irThemeOptions = @('Dracula', 'Gray-ish', 'Monokai', 'Old-School', 'Redmondish', 'Transylvania')
 		$script:irThemePreferenceWarning = ''
 		$originalThemePreferencePath = $script:irThemePreferencePath
 		$themePreferenceRoot = Join-Path ([IO.Path]::GetTempPath()) ('intuner-theme-test-' + [guid]::NewGuid().ToString('N'))
@@ -109,7 +109,7 @@ try {
 				}
 				return
 			}
-			if ($TabTitle -ne 'Themes' -or ($Rows.Theme -join ',') -ne 'Dracula,Monokai,Old-School,Redmondish,Transylvania') { throw 'Settings must show themes alphabetically.' }
+			if ($TabTitle -ne 'Themes' -or ($Rows.Theme -join ',') -ne 'Dracula,Gray-ish,Monokai,Old-School,Redmondish,Transylvania') { throw 'Settings must show themes alphabetically.' }
 			$themeSelections.Add(($Rows | Where-Object Active -eq 'Yes').Theme)
 		}
 		function Invoke-IntunerReport { param($Action) & $Action }
@@ -122,16 +122,16 @@ try {
 			$script:irThemePreferencePath = $originalThemePreferencePath
 			$script:irThemePreferenceWarning = ''
 		}
-		if ($menu[1] -ne '2|Devices' -or $menu[2] -ne '3|Users' -or @($menu | Where-Object { $_ -like 'T|*' }).Count -ne 0 -or
+		if (($menu | Select-Object -First 4) -join '|' -ne '1|Search|2|Reports|3|Settings Catalog|4|Audit Log' -or @($menu | Where-Object { $_ -like 'T|*' }).Count -ne 0 -or
 			$menu[-7] -ne 'Spacer' -or $menu[-6] -ne 'A|About' -or $menu[-5] -ne 'S|Settings' -or $menu[-4] -ne 'H|Intune Service Health' -or
 			$menu[-3] -ne 'N|Intune News' -or
 			$menu[-2] -ne 'Spacer' -or $menu[-1] -ne 'E|Exit' -or
 			$script:irTerminalGuiActive -or $null -ne $script:irTerminalGuiSession -or $events[-1] -ne 'Disposed') {
 			throw 'The main menu must show the requested groups and exit row, then release its native session.'
 		}
-		if (@($events | Where-Object { $_ -eq 'Native lookup opened' }).Count -ne 1 -or 'Invalid menu selection.' -notin $events) { throw 'Only the standard device lookup shortcut must open the shared native workflow.' }
-		if (($themeSelections -join ',') -ne 'Transylvania,Monokai,Old-School,Redmondish,Transylvania,Dracula' -or $themePrompts.Count -ne 6 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme or preference: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
-		foreach ($event in @('User lookup opened', 'Catalog lookup opened', 'Reports opened', 'Audit opened', 'About opened', 'Search opened', 'Health opened')) {
+		if (@($events | Where-Object { $_ -eq 'Native lookup opened' }).Count -ne 0 -or 'Invalid menu selection.' -notin $events) { throw 'Device Lookup must no longer be a standalone Main Menu option.' }
+		if (($themeSelections -join ',') -ne 'Transylvania,Gray-ish,Monokai,Old-School,Redmondish,Dracula' -or $themePrompts.Count -ne 6 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme or preference: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
+		foreach ($event in @('Catalog lookup opened', 'Reports opened', 'Audit opened', 'About opened', 'Search opened', 'Health opened')) {
 			if (@($events | Where-Object { $_ -eq $event }).Count -ne 1) { throw ('Native main menu did not invoke {0} exactly once.' -f $event) }
 		}
 		function Connect-IntunerGraph { throw 'Expected startup failure' }
@@ -153,7 +153,7 @@ try {
 		function Set-IntunerTenantHeader { $events.Add('Tenant header refreshed') }
 		$answers.Enqueue('IDLE'); $answers.Enqueue('E')
 		Start-Intuner
-		if ($script:delayedConnectCalls -ne 1 -or @($menu | Where-Object { $_ -eq '1|Global Search' }).Count -ne 2 -or
+		if ($script:delayedConnectCalls -ne 1 -or @($menu | Where-Object { $_ -eq '1|Search' }).Count -ne 2 -or
 			$startupIdleTimeouts.Count -ne 2 -or $startupIdleTimeouts[0] -lt 1 -or $startupIdleTimeouts[0] -gt 3 -or
 			$startupIdleTimeouts[1] -ne 30 -or @($events | Where-Object { $_ -eq 'Tenant header refreshed' }).Count -ne 1) {
 			throw 'Graph must connect after the initial three-second Main Menu idle period, then refresh the tenant header.'
@@ -163,20 +163,20 @@ try {
 		function Set-IntunerTenantHeader { }
 		$answers.Enqueue('1'); $answers.Enqueue('E')
 		Start-Intuner
-		if ($script:cancelConnectCalls -ne 1 -or @($menu | Where-Object { $_ -eq '1|Global Search' }).Count -ne 2 -or
+		if ($script:cancelConnectCalls -ne 1 -or @($menu | Where-Object { $_ -eq '1|Search' }).Count -ne 2 -or
 			'Search opened' -in $events -or $script:irTerminalGuiActive -or $null -ne $script:irTerminalGuiSession) {
 			throw 'Declining first-use Graph sign-in must return to the Main Menu without opening the feature or closing INTUNER.'
 		}
 		$menu.Clear(); $events.Clear()
 		function Connect-IntunerGraph { return $true }
-		function Show-DeviceLookupMenu {
-			try { $script:irMenuNavigation = '5/2/3'; break intunerWorkflow }
-			finally { $events.Add('Lookup cleanup') }
-		}
 		function Show-ReportCategoriesMenu {
-			if ($script:irMenuSelections['Reports -> Report Categories'] -ne '2' -or
-				$script:irMenuSelections['Reports -> Devices'] -ne '3') { throw 'Report navigation route was not passed to its existing menus.' }
-			$events.Add('Routed to hardware models')
+			if ($script:irMenuSelections['Reports -> Report Categories'] -eq '2') {
+				if ($script:irMenuSelections['Reports -> Devices'] -ne '3') { throw 'Report navigation route was not passed to its existing menu.' }
+				$events.Add('Routed to hardware models')
+				return
+			}
+			try { $script:irMenuNavigation = '2/2/3'; break intunerWorkflow }
+			finally { $events.Add('Lookup cleanup') }
 		}
 		$answers.Enqueue('2'); $answers.Enqueue('E')
 		Start-Intuner
@@ -184,13 +184,13 @@ try {
 			throw 'Menu navigation must unwind the current workflow and route through normal report navigation.'
 		}
 		$menu.Clear(); $events.Clear()
-		function Show-DeviceLookupMenu {
-			try { $script:irMenuNavigation = '5/5'; break intunerWorkflow }
-			finally { $events.Add('Lookup cleanup') }
-		}
 		function Show-ReportCategoriesMenu {
-			if ($script:irMenuSelections['Reports -> Report Categories'] -ne '5') { throw 'Hygiene navigation must select the report category.' }
-			$events.Add('Routed to hygiene')
+			if ($script:irMenuSelections['Reports -> Report Categories'] -eq '5') {
+				$events.Add('Routed to hygiene')
+				return
+			}
+			try { $script:irMenuNavigation = '2/5'; break intunerWorkflow }
+			finally { $events.Add('Lookup cleanup') }
 		}
 		$answers.Enqueue('2'); $answers.Enqueue('E')
 		Start-Intuner
@@ -198,11 +198,14 @@ try {
 			throw 'Hygiene navigation must unwind the workflow and route through report categories.'
 		}
 		$menu.Clear(); $events.Clear()
-		function Show-DeviceLookupMenu { $script:irMenuNavigation = '5/5/10'; break intunerWorkflow }
 		function Show-ReportCategoriesMenu {
-			if ($script:irMenuSelections['Reports -> Report Categories'] -ne '5' -or
-				$script:irMenuSelections['Reports -> Hygiene Scanner'] -ne '10') { throw 'Hygiene check navigation must select the category and check.' }
-			$events.Add('Routed to hygiene check')
+			if ($script:irMenuSelections['Reports -> Report Categories'] -eq '5') {
+				if ($script:irMenuSelections['Reports -> Hygiene Scanner'] -ne '10') { throw 'Hygiene check navigation must select the category and check.' }
+				$events.Add('Routed to hygiene check')
+				return
+			}
+			$script:irMenuNavigation = '2/5/10'
+			break intunerWorkflow
 		}
 		$answers.Enqueue('2'); $answers.Enqueue('E')
 		Start-Intuner
@@ -210,7 +213,7 @@ try {
 			throw 'Hygiene check navigation must unwind to the existing scanner workflow.'
 		}
 		$menu.Clear(); $events.Clear()
-		function Show-DeviceLookupMenu {
+		function Show-ReportCategoriesMenu {
 			try { $script:irMenuNavigation = 'MAIN'; break intunerWorkflow }
 			finally { $events.Add('Lookup cleanup') }
 		}
@@ -227,7 +230,7 @@ try {
 		$script:irUiView = 'Devices'
 		$script:irMenuSelections = @{}
 		$script:irTerminalGuiSession = [pscustomobject]@{}
-		$script:irTerminalGuiSession | Add-Member ScriptMethod Read { param($screen) return ([string][char]1 + 'NAV:5/2/3') }
+		$script:irTerminalGuiSession | Add-Member ScriptMethod Read { param($screen) return ([string][char]1 + 'NAV:2/2/3') }
 		$interrupted = $false
 		:captureNavigation while ($true) {
 			:intunerWorkflow while ($true) {
@@ -237,7 +240,7 @@ try {
 			}
 			break captureNavigation
 		}
-		if (-not $interrupted -or $script:irMenuNavigation -ne '5/2/3') { throw 'Navigation must run workflow cleanup without being caught as an error.' }
+		if (-not $interrupted -or $script:irMenuNavigation -ne '2/2/3') { throw 'Navigation must run workflow cleanup without being caught as an error.' }
 		$script:irMenuSelections = @{ 'Reports -> Report Categories' = '2'; 'Reports -> Devices' = '3' }
 		$script:irUiView = 'Reports -> Report Categories'
 		if ((Read-IntunerInput -Prompt 'Select a category: ' -SingleKey) -ne '2') { throw 'Report category route must select the existing menu choice.' }
@@ -522,6 +525,19 @@ if ($TerminalGuiSmokeTest) {
 				$namedReport.Notice -notmatch 'review Example report' -or -not $namedReport.TextBelowTables) {
 				throw 'Report table and count tabs must identify the report and remain unique.'
 			}
+			Show-IntunerHeader -View 'Reports -> Devices -> OS Versions -> Windows'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Version = 'Windows 10'; Devices = 2 }) -Property @('Version', 'Devices') -TabTitle 'Windows (1)' -ActivateEnter
+			$versionScreen = Get-IntunerTerminalGuiScreen -SingleKey
+			if ($versionScreen.Grids.Count -ne 1 -or -not $versionScreen.Grids[0].ActivateEnter) {
+				throw 'OS version tables must activate the selected row with ENTER.'
+			}
+			Show-IntunerHeader -View 'Reports -> Devices -> Device Sync Age -> Windows'
+			Write-IntunerCountHeader -ItemName 'Windows devices'
+			Write-IntunerReportCount -Label '91-180 days' -Count 1 -Total 1 -ActivateEnter
+			$syncAgeScreen = Get-IntunerTerminalGuiScreen -SingleKey
+			if ($syncAgeScreen.Grids.Count -ne 1 -or -not $syncAgeScreen.Grids[0].ActivateEnter) {
+				throw 'Device sync-age count rows must activate the selected row with ENTER.'
+			}
 			Show-IntunerHeader -View 'Reports -> Devices -> Enrollment-Age -> Windows, iOS'
 			Write-IntunerCountHeader -ItemName 'Windows devices'
 			Write-IntunerReportCount -Label 'Overall devices' -Count 1825 -Total 1825
@@ -562,16 +578,17 @@ if ($TerminalGuiSmokeTest) {
 			$script:irTheme = 'Dracula'
 			Write-IntunerTable -Rows @(
 				[pscustomobject]@{ Number = 1; Theme = 'Dracula'; Active = 'Yes' }
-				[pscustomobject]@{ Number = 2; Theme = 'Monokai'; Active = '' }
-				[pscustomobject]@{ Number = 3; Theme = 'Old-School'; Active = '' }
-				[pscustomobject]@{ Number = 4; Theme = 'Redmondish'; Active = '' }
-				[pscustomobject]@{ Number = 5; Theme = 'Transylvania'; Active = '' }
+				[pscustomobject]@{ Number = 2; Theme = 'Gray-ish'; Active = '' }
+				[pscustomobject]@{ Number = 3; Theme = 'Monokai'; Active = '' }
+				[pscustomobject]@{ Number = 4; Theme = 'Old-School'; Active = '' }
+				[pscustomobject]@{ Number = 5; Theme = 'Redmondish'; Active = '' }
+				[pscustomobject]@{ Number = 6; Theme = 'Transylvania'; Active = '' }
 			) -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Number = 6; Preference = 'Show operation timings'; Value = 'Off' }) -Property @('Number', 'Preference', 'Value') -TabTitle 'Preferences'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Number = 7; Preference = 'App notifications'; Value = 'On' }) -Property @('Number', 'Preference', 'Value') -TabTitle 'Notifications'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Number = 7; Preference = 'Show operation timings'; Value = 'Off' }) -Property @('Number', 'Preference', 'Value') -TabTitle 'Preferences'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Number = 8; Preference = 'App notifications'; Value = 'On' }) -Property @('Number', 'Preference', 'Value') -TabTitle 'Notifications'
 			$settingsScreen = Get-IntunerTerminalGuiScreen -SingleKey
 				if ($settingsScreen.Theme -ne 'Dracula' -or $settingsScreen.Grids.Count -ne 3 -or $settingsScreen.Grids[0].Title -ne 'Themes' -or
-					$settingsScreen.Grids[0].Data.Rows[4].Theme -ne 'Transylvania' -or $settingsScreen.Grids[0].Data.Rows[0].Active -ne 'Yes') {
+					$settingsScreen.Grids[0].Data.Rows[5].Theme -ne 'Transylvania' -or $settingsScreen.Grids[0].Data.Rows[0].Active -ne 'Yes') {
 					throw 'Settings must present Dracula as the active default theme and retain the Transylvania option.'
 			}
 			$script:irTheme = 'Default'
@@ -657,24 +674,26 @@ if ($TerminalGuiSmokeTest) {
 			}
 			$script:irTerminalGuiActive = $true
 			Show-IntunerHeader -View 'Main Menu'
-			Write-IntunerMenuOption -Key '1' -Text 'Global Search'
+			Write-IntunerMenuOption -Key '1' -Text 'Search'
 			Write-IntunerMenuSpacer
-			Write-IntunerMenuOption -Key '2' -Text 'Devices'
+			Write-IntunerMenuOption -Key '2' -Text 'Reports'
+			Write-IntunerMenuOption -Key '3' -Text 'Settings Catalog'
+			Write-IntunerMenuOption -Key '4' -Text 'Audit Log'
 			$mainMenuScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey
 			$script:irTerminalGuiActive = $false
 			if ($mainMenuScreen.Grids.Count -ne 1 -or -not $mainMenuScreen.Grids[0].ActivateMenu -or
-				($mainMenuScreen.Grids[0].MenuKeys -join ',') -ne '1,,2' -or
-				$mainMenuScreen.Grids[0].Data.Rows.Count -ne 3 -or
+				($mainMenuScreen.Grids[0].MenuKeys -join ',') -ne '1,,2,3,4' -or
+				$mainMenuScreen.Grids[0].Data.Rows.Count -ne 5 -or
 				$mainMenuScreen.Grids[0].Data.Rows[1].Key -ne '') {
 				throw 'Main Menu options must be projected as an interactive native table.'
 			}
 			$searchHelp = $mainMenuScreen.Grids[0].MenuHelp[0]
-			$deviceHelp = $mainMenuScreen.Grids[0].MenuHelp[2]
+			$userHelp = Get-IntunerMenuHelp -View 'Search' -Option @{ Key = '9'; Text = 'Users' }
 			$settingsHelp = Get-IntunerMenuHelp -View 'Main Menu' -Option @{ Key = 'S'; Text = 'Settings' }
 			$hygieneHelp = Get-IntunerMenuHelp -View 'Reports -> Hygiene Scanner' -Option @{ Key = '5'; Text = 'Empty groups targeted' }
 			$platformHelp = Get-IntunerMenuHelp -View 'Reports -> Policy Reports -> Compliance policies -> Platform selection' -Option @{ Key = '1'; Text = 'Windows' }
-			if ($searchHelp -notmatch 'live tenant' -or $searchHelp -notmatch 'categories selected' -or
-				$deviceHelp -notmatch 'DeviceManagementManagedDevices.Read.All' -or
+			if ($searchHelp -notmatch 'live tenant' -or $searchHelp -notmatch 'selected workflow' -or
+				$userHelp -notmatch 'User.Read.All' -or
 				$settingsHelp -notmatch 'No authentication' -or $settingsHelp -match 'Graph scopes:' -or
 				$hygieneHelp -notmatch 'Group.Read.All' -or $platformHelp -notmatch 'DeviceManagementConfiguration.Read.All' -or
 				$platformHelp -notmatch 'DeviceManagementManagedDevices.Read.All' -or $mainMenuScreen.Grids[0].MenuHelp[1]) {
@@ -693,7 +712,27 @@ if ($TerminalGuiSmokeTest) {
 				throw 'The Main Menu health alert must be projected separately from its option label.'
 			}
 			$script:irTerminalGuiActive = $true
+			$originalMenuSelection = (Get-Item -LiteralPath Function:\Read-IntunerMenuSelection).ScriptBlock
+			try {
+				Set-Item -LiteralPath Function:\Read-IntunerMenuSelection -Value { param($Prompt, $ChoiceCount) 'ESC' }
+				Show-IntunerGlobalSearch
+				$searchMenuScreen = Get-IntunerTerminalGuiScreen -SingleKey
+			}
+			finally {
+				Set-Item -LiteralPath Function:\Read-IntunerMenuSelection -Value $originalMenuSelection
+				$script:irTerminalGuiActive = $false
+			}
+			if ($searchMenuScreen.Grids.Count -ne 1) { throw 'Search must project a single compact menu grid.' }
+			$searchMenuGrid = $searchMenuScreen.Grids[0]
+			if ($searchMenuGrid.Data.Rows.Count -ne 12 -or
+				$searchMenuGrid.MenuKeys[8] -ne '9' -or $searchMenuGrid.MenuKeys[9] -ne '' -or
+				$searchMenuGrid.MenuKeys[10] -ne '0' -or $searchMenuGrid.MenuKeys[11] -ne 'M' -or
+				$searchMenuGrid.Data.Rows.Option -contains 'Device Lookup') {
+				throw 'Search must project the compact Users-first menu without a redundant Device Lookup option.'
+			}
+			$script:irTerminalGuiActive = $true
 			$navigationScreens = @(
+				$searchMenuScreen
 				foreach ($view in @('Global Search', 'Reports -> Report Categories', 'Reports -> Applications', 'Reports -> Devices',
 					'Reports -> Policies', 'Reports -> Scripts', 'Reports -> Devices -> OS Versions -> Platform selection',
 					'Reports -> Devices -> Device Sync Age -> Windows -> View selection', 'Audit Log', 'Intune News', 'Reports -> Hygiene Scanner')) {

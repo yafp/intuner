@@ -170,27 +170,29 @@ function Get-IntunerMenuHelp {
 	$scopeNote = ''
 	if ($view -eq 'Main Menu') {
 		switch ([string]$option.Key) {
-			'1' { $description = 'Search Intune inventory by category and name.'; $scopeNote = 'Depend on the categories selected.' }
-			'2' { $description = 'Find a managed device and inspect its details, policies and assignments.'; $scopes = $script:deviceLookupScopes; $scopeNote = 'Additional actions may require configuration, directory, app or script permissions.' }
-			'3' { $description = 'Find a user and inspect the profile and related data.'; $scopes = $script:userLookupScopes; $scopeNote = 'Related device data may require additional device permissions.' }
-			'4' { $description = 'Search available Settings Catalog definitions and their metadata.'; $scopes = $script:policyReportScopes }
-			'5' { $description = 'Browse application, device, policy and script reports.'; $scopeNote = 'Depend on the report selected.' }
-			'6' { $description = 'Explore Intune audit events and administrative changes.'; $scopes = $script:auditHistoryScopes }
+			'1' { $description = 'Search inventory by category, or open device and user lookup.'; $scopeNote = 'Depend on the selected workflow.' }
+			'2' { $description = 'Browse application, device, policy and script reports.'; $scopeNote = 'Depend on the report selected.' }
+			'3' { $description = 'Search available Settings Catalog definitions and their metadata.'; $scopes = $script:policyReportScopes }
+			'4' { $description = 'Explore Intune audit events and administrative changes.'; $scopes = $script:auditHistoryScopes }
 			'A' { $description = 'View application information and Graph permissions. Optional permission and reconnect actions require authentication.' }
 			'S' { $description = 'Change the theme, timing display and notification preferences.' }
 			'H' { $description = 'View the Intune service health overview and issues.'; $scopes = $script:serviceHealthScopes; $scopeNote = 'An authorized service-health role is also required.' }
 			'N' { $description = 'Browse Microsoft Intune production and development news.' }
 			'E' { $description = 'Exit, with an option to disconnect an existing Graph session.' }
 		}
-		if ([string]$option.Key -in @('1', '2', '3', '4', '5', '6', 'H')) { $requirement = 'Authentication and a live tenant are required.' }
+		if ([string]$option.Key -in @('1', '2', '3', '4', 'H')) { $requirement = 'Authentication and a live tenant are required.' }
 	}
 	elseif ($view -eq 'Intune News') {
 		$description = if ($option.Key -eq 'P') { 'Open Microsoft Intune production news in a browser.' } else { 'Open Microsoft Intune features in development in a browser.' }
 	}
-	elseif ($view -eq 'Global Search') {
-		$description = if ($option.Key -eq 'M') { 'Choose multiple inventory categories to search.' } elseif ($option.Key -eq '0') { 'Search all available inventory categories.' } else { 'Search the selected Intune inventory category by name.' }
+	elseif ($view -in @('Search', 'Global Search')) {
+		$description = if ($option.Key -eq '9') { 'Find a user and inspect the profile and related data.' }
+			elseif ($option.Key -eq 'M') { 'Choose multiple inventory categories to search.' }
+			elseif ($option.Key -eq '0') { 'Search all available inventory categories.' }
+			else { 'Search the selected Intune inventory category by name.' }
 		$categories = @(Get-IntunerSearchCategories)
-		if ($option.Key -eq 'M') { $scopeNote = 'Depend on the categories selected.' }
+		if ($option.Key -eq '9') { $scopes = $script:userLookupScopes; $scopeNote = 'Related device data may require additional device permissions.' }
+		elseif ($option.Key -eq 'M') { $scopeNote = 'Depend on the categories selected.' }
 		else { $scopes = @($categories | Where-Object { $option.Key -eq '0' -or $_.Name -eq $text } | ForEach-Object { $_.Scopes } | Sort-Object -Unique) }
 		$requirement = 'Authentication and a live tenant are required for the search.'
 	}
@@ -327,6 +329,7 @@ function Get-IntunerTerminalGuiScreen {
 	$noticeCount = 0
 	$tableCaption = ''
 	$countCaption = ''
+	$countActivateEnter = $false
 	$structuredMenu = $script:irUiView -ne 'Main Menu' -and $script:irUiMenuOptions.Count -gt 0
 	$viewParts = @($script:irUiView -split ' -> ')
 	$reportTitle = if ($viewParts.Count -ge 3 -and $viewParts[0] -eq 'Reports' -and $viewParts[1] -in @('Applications', 'Devices', 'Policies', 'Scripts')) { $viewParts[2] } else { '' }
@@ -357,8 +360,10 @@ function Get-IntunerTerminalGuiScreen {
 			$grid.Title = if ($reportTitle) { '{0} - {1}' -f $reportTitle, $caption } else { '{0}: {1}' -f ($grids.Count + 1), $caption }
 		}
 		$grid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $counts.ToArray() -Property @('Result', 'Count', 'Percent')
+		$grid.ActivateEnter = $countActivateEnter
 		$grids.Add($grid)
 		$counts.Clear()
+		$countActivateEnter = $false
 	}
 	for ($lineIndex = 0; $lineIndex -lt $script:irUiLines.Count; $lineIndex++) {
 		$block = $script:irUiLines[$lineIndex]
@@ -386,6 +391,7 @@ function Get-IntunerTerminalGuiScreen {
 				'Write-IntunerReportCount' {
 					if ($counts.Count -eq 0 -and -not $countCaption) { $countCaption = $tableCaption }
 					$parameters = $block.Parameters
+					if ($parameters.activateEnter) { $countActivateEnter = $true }
 					$percent = if ($parameters.total -gt 0) { 100.0 * $parameters.count / $parameters.total } else { 0.0 }
 					$counts.Add([pscustomobject]@{ Result = $parameters.label; Count = $parameters.count; Percent = ('{0:N2}%' -f $percent) })
 				}
@@ -413,6 +419,7 @@ function Get-IntunerTerminalGuiScreen {
 						default { $block.Parameters.property }
 					}
 					$grid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $block.Parameters.rows -Property $properties
+					$grid.ActivateEnter = [bool]$block.Parameters.activateEnter
 					if ($block.Writer -eq 'Write-IntunerSearchMatch') {
 						$grid.SearchTerms = @([string]$block.Parameters.SearchTerm)
 						$grid.SearchColumns = @('Name', 'UPN')
@@ -517,12 +524,13 @@ function Get-IntunerTerminalGuiScreen {
 		$menuProperties = if ($hasAlerts) { @('Key', 'Option', 'Alert') } else { @('Key', 'Option') }
 		$menuGrid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $menuRows -Property $menuProperties
 		$menuGrid.ActivateMenu = $true
+		$menuGrid.SkipMenuLabels = $true
 		if ($hasAlerts) { $menuGrid.AlertColumn = 'Alert' }
 		$menuGrid.MenuKeys = @($script:irUiMenuOptions | ForEach-Object { if ($_.Spacer) { '' } else { [string]$_.Key } })
 		$menuGrid.MenuHelp = @($script:irUiMenuOptions | ForEach-Object { if ($_.Spacer) { '' } else { Get-IntunerMenuHelp -View $script:irUiView -Option $_ } })
 		$screen.Grids = @($menuGrid) + @($screen.Grids)
 	}
-	$isDataView = $script:irUiView -match '^(Global Search|Settings Catalog|Reports ->|Devices|Users|Audit Log ->|Intune Service Health)'
+	$isDataView = $script:irUiView -match '^(Search|Global Search|Settings Catalog|Reports ->|Devices|Users|Audit Log ->|Intune Service Health)'
 	if ($isDataView -and -not $structuredMenu -and $screen.Grids.Count -gt 0 -and @($screen.Grids | Where-Object { $_.ActivateMenu }).Count -eq 0) {
 		foreach ($grid in $screen.Grids) {
 			if ($grid.Title -ne 'Profile' -and $grid.Title -notmatch '\(\d+(?: apps)?\)$') { $grid.Title = '{0} ({1})' -f $grid.Title, $grid.Data.Rows.Count }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -218,7 +219,7 @@ namespace Intuner.TerminalGui.Tests
                         ((View)Field("body")).Frame.Y != 4 || ((View)Field("actions")).Frame.Y != 4 ||
                         Enumerable.Range(barOrigin.X, bar.Frame.Width).Any(x => driver.Contents[barOrigin.Y + 1, x, 0] != ' '))
                         throw new Exception("A blank row must separate the menu bar from breadcrumbs, notices, and content.");
-                    var expected = new[] { "Main Menu", "Global Search", "Devices", "Users", "Settings Catalog", "Reports", "Audit Log" };
+                    var expected = new[] { "Main Menu", "Search", "Reports", "Settings Catalog", "Audit Log" };
                     var originalFrame = window.Frame;
                     var pageField = type.GetField("menuPage", BindingFlags.NonPublic | BindingFlags.Instance);
                     var update = type.GetMethod("UpdateMenuBar", BindingFlags.NonPublic | BindingFlags.Instance);
@@ -271,9 +272,9 @@ namespace Intuner.TerminalGui.Tests
                 var activeViews = new[]
                 {
                     new[] { "Main Menu", "Main Menu", "Transylvania" },
-                    new[] { "Global Search -> Results", "Global Search", "Dracula" },
-                    new[] { "Devices -> Device", "Devices", "Old-School" },
-                    new[] { "Users -> User", "Users", "Dracula" },
+                    new[] { "Search -> Results", "Search", "Dracula" },
+                    new[] { "Devices -> Device", "Search", "Old-School" },
+                    new[] { "Users -> User", "Search", "Dracula" },
                     new[] { "Settings Catalog -> Results", "Settings Catalog", "Monokai" },
                     new[] { "Reports -> Devices -> Hardware Models", "Reports", "Redmondish" },
                     new[] { "Audit Log -> Events", "Audit Log", "Transylvania" },
@@ -328,20 +329,20 @@ namespace Intuner.TerminalGui.Tests
 
                 var routes = new Dictionary<string, string>
                 {
-                    { "Global Search", "1" }, { "Devices", "2" }, { "Users", "3" },
-                    { "Settings Catalog", "4" }, { "Audit Log", "6" }
+                    { "Search", "1" }, { "Reports", "2" }, { "Settings Catalog", "3" }, { "Audit Log", "4" }
                 };
                 foreach (var route in routes)
                 {
                     result = Read(menu, () =>
                     {
                         var items = (MenuBarItem[])type.GetMethod("NavigationItems", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
-                        items.Single(item => item.Title.ToString() == route.Key).Action();
+                        var item = items.Single(item => item.Title.ToString() == route.Key);
+                        if (route.Key == "Reports") item.Children.Single(child => child.Title.ToString() == "Open Reports").Action();
+                        else item.Action();
                     });
                     if (result != "\u0001NAV:" + route.Value)
                         throw new Exception("The menu item must open its corresponding workflow: " + route.Key);
                 }
-
                 var idleMenu = Activator.CreateInstance(menu.GetType());
                 foreach (var field in menu.GetType().GetFields()) field.SetValue(idleMenu, field.GetValue(menu));
                 idleMenu.GetType().GetField("IdleTimeoutSeconds").SetValue(idleMenu, 1);
@@ -429,7 +430,7 @@ namespace Intuner.TerminalGui.Tests
                         throw new Exception("Report dropdowns must match the existing report menus.");
                     devices.Children.Single(item => item.Title.ToString() == "Hardware Models").Action();
                 });
-                if (result != "\u0001NAV:5/2/3") throw new Exception("Report submenus must target their existing report workflow.");
+                if (result != "\u0001NAV:2/2/3") throw new Exception("Report submenus must target their existing report workflow.");
 
                 result = Read(menu, () =>
                 {
@@ -438,13 +439,13 @@ namespace Intuner.TerminalGui.Tests
                     var hygiene = reports.Children.OfType<MenuBarItem>().Single(item => item.Title.ToString() == "Hygiene Scanner");
                     hygiene.Children.Single(item => item.Title.ToString() == "Open Hygiene Scanner").Action();
                 });
-                if (result != "\u0001NAV:5/5") throw new Exception("The Reports menu must open the Hygiene Scanner category.");
+                if (result != "\u0001NAV:2/5") throw new Exception("The Reports menu must open the Hygiene Scanner category.");
 
                 var hygieneChecks = String.Join("\n", reportMenuNames.Skip(4)).Split('\n');
                 for (int i = 0; i < hygieneChecks.Length; i++)
                 {
                     string name = hygieneChecks[i];
-                    string route = "5/5/" + (i + 1);
+                    string route = "2/5/" + (i + 1);
                     result = Read(menu, () =>
                     {
                         var items = (MenuBarItem[])type.GetMethod("NavigationItems", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
@@ -483,7 +484,7 @@ namespace Intuner.TerminalGui.Tests
                     for (int i = 0; i < 3; i++) driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
-                if (result != "\u0001NAV:5/2/3") throw new Exception("Nested report navigation must work through the native dropdown: " + result);
+                if (result != "\u0001NAV:2/2/3") throw new Exception("Nested report navigation must work through the native dropdown: " + result);
 
                 result = Read(menu, () =>
                 {
@@ -512,7 +513,7 @@ namespace Intuner.TerminalGui.Tests
                     for (int i = 0; i < 3; i++) driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
-                if (result != "\u0001NAV:5/2/3") throw new Exception("A clicked category's reports must remain navigable: " + result);
+                if (result != "\u0001NAV:2/2/3") throw new Exception("A clicked category's reports must remain navigable: " + result);
 
                 result = Read(menu, () =>
                 {
@@ -540,7 +541,7 @@ namespace Intuner.TerminalGui.Tests
                         throw new Exception("The Hygiene Scanner sections must appear alongside the report categories.");
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
-                if (result != "\u0001NAV:5/5") throw new Exception("Hygiene Scanner must be reachable through the native Reports dropdown: " + result);
+                if (result != "\u0001NAV:2/5") throw new Exception("Hygiene Scanner must be reachable through the native Reports dropdown: " + result);
 
                 result = Read(menu, () =>
                 {
@@ -575,16 +576,16 @@ namespace Intuner.TerminalGui.Tests
                     processMouse.Invoke(null, new object[] { new MouseEvent { X = checkOrigin.X + 2, Y = checkOrigin.Y + 1, Flags = MouseFlags.Button1Pressed } });
                     processMouse.Invoke(null, new object[] { new MouseEvent { X = checkOrigin.X + 2, Y = checkOrigin.Y + 1, Flags = MouseFlags.Button1Clicked } });
                 });
-                if (result != "\u0001NAV:5/5/7") throw new Exception("A Hygiene Scanner check must be clickable through the cascading menus.");
+                if (result != "\u0001NAV:2/5/7") throw new Exception("A Hygiene Scanner check must be clickable through the cascading menus.");
 
                 result = Read(selection, () =>
                 {
                     var input = (TextField)Field("input");
                     input.Text = "preserved";
-                    type.GetMethod("RequestNavigation", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, new object[] { "5/2/3" });
+                    type.GetMethod("RequestNavigation", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, new object[] { "2/2/3" });
                     if ((bool)Field("waiting")) throw new Exception("Menu navigation must leave the active view immediately.");
                 });
-                if (result != "\u0001NAV:5/2/3") throw new Exception("Direct navigation must return the selected report route.");
+                if (result != "\u0001NAV:2/2/3") throw new Exception("Direct navigation must return the selected report route.");
 
                 result = Read(selection, () =>
                 {
@@ -603,15 +604,13 @@ namespace Intuner.TerminalGui.Tests
                     var bar = (MenuBar)Field("menuBar");
                     type.GetField("menuPage", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(session, 0);
                     type.GetMethod("UpdateMenuBar", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
-                    int index = Array.FindIndex(bar.Menus, item => item.Title.ToString().TrimEnd() == "Global Search");
-                    if (index < 0) throw new Exception("The first menu page must expose Global Search.");
-                    int x = bar.Menus.Take(index).Sum(item => item.Title.ToString().Length + 2) + 1;
-                    var origin = ScreenOrigin(bar);
-                    var processMouse = typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic);
-                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + x, Y = origin.Y, Flags = MouseFlags.Button1Pressed } });
-                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + x, Y = origin.Y, Flags = MouseFlags.Button1Clicked } });
+                    var items = (MenuBarItem[])type.GetMethod("NavigationItems", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    var search = items.Single(item => item.Title.ToString() == "Search");
+                    if (search.Children != null && search.Children.Length > 0)
+                        throw new Exception("Search must not open a submenu.");
+                    search.Action();
                 });
-                if (result != "\u0001NAV:1") throw new Exception("A Global Search click must immediately reach its workflow.");
+                if (result != "\u0001NAV:1") throw new Exception("The Search menu-bar item must immediately open the category view.");
 
                 result = Read(selection, () =>
                 {
@@ -642,7 +641,7 @@ namespace Intuner.TerminalGui.Tests
                         throw new Exception("The last Hygiene Scanner check must remain visible and reachable.");
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
-                if (result != "\u0001NAV:5/5/16") throw new Exception("A Hygiene Scanner check must navigate immediately.");
+                if (result != "\u0001NAV:2/5/16") throw new Exception("A Hygiene Scanner check must navigate immediately.");
 
                 result = Read(selection, () =>
                 {
@@ -745,8 +744,37 @@ namespace Intuner.TerminalGui.Tests
                 });
                 if (result != "2") throw new Exception("Native table Enter must select the highlighted source row.");
 
+                var rowActivationScreen = Activator.CreateInstance(selection.GetType());
+                foreach (var field in selection.GetType().GetFields()) field.SetValue(rowActivationScreen, field.GetValue(selection));
+                rowActivationScreen.GetType().GetField("View").SetValue(rowActivationScreen, "Reports -> Devices -> OS Versions -> Windows");
+                rowActivationScreen.GetType().GetField("SingleKey").SetValue(rowActivationScreen, true);
+                var rowGridType = type.Assembly.GetType(type.Namespace + ".Grid", true);
+                var rowGrid = Activator.CreateInstance(rowGridType);
+                rowGridType.GetField("Title").SetValue(rowGrid, "Windows (2)");
+                rowGridType.GetField("ActivateEnter").SetValue(rowGrid, true);
+                var rowData = new DataTable();
+                rowData.Columns.Add("Version", typeof(string));
+                rowData.Columns.Add("Devices", typeof(string));
+                rowData.Rows.Add("Windows 10", "2");
+                rowData.Rows.Add("Windows 11", "3");
+                rowGridType.GetField("Data").SetValue(rowGrid, rowData);
+                var rowGrids = Array.CreateInstance(rowGridType, 1);
+                rowGrids.SetValue(rowGrid, 0);
+                rowActivationScreen.GetType().GetField("Grids").SetValue(rowActivationScreen, rowGrids);
+                result = Read(rowActivationScreen, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    table.SetFocus();
+                    table.SelectedRow = 1;
+                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                });
+                var encodedVersion = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("Windows 11"));
+                if (result != "\u0002ROW:0:" + encodedVersion)
+                    throw new Exception("ENTER on an opted-in report row must return its selected label and table index.");
+
                 var originalSelectionTheme = selection.GetType().GetField("Theme").GetValue(selection);
-                foreach (var theme in new[] { "Transylvania", "Old-School", "Dracula", "Monokai", "Redmondish" })
+                foreach (var theme in new[] { "Transylvania", "Old-School", "Dracula", "Gray-ish", "Monokai", "Redmondish" })
                 {
                     selection.GetType().GetField("Theme").SetValue(selection, theme);
                     result = Read(selection, () =>
@@ -767,8 +795,10 @@ namespace Intuner.TerminalGui.Tests
                         window.Redraw(window.Bounds);
                         var popupOrigin = ScreenOrigin(popup);
                         var backdropOrigin = ScreenOrigin(backdrop);
-                        var background = theme == "Old-School" ? Color.Blue : theme == "Redmondish" ? Color.White : Color.Black;
-                        int dim = driver.MakeAttribute(Color.DarkGray, background).Value;
+                        var background = theme == "Old-School" ? Color.Blue :
+                            theme == "Redmondish" ? Color.White : theme == "Gray-ish" ? Color.DarkGray : Color.Black;
+                        var dimForeground = theme == "Gray-ish" ? Color.Black : Color.DarkGray;
+                        int dim = driver.MakeAttribute(dimForeground, background).Value;
                         int sampleX = -1, sampleY = -1;
                         for (int y = backdropOrigin.Y; y < backdropOrigin.Y + backdrop.Bounds.Height && sampleX < 0; y++)
                             for (int x = backdropOrigin.X; x < backdropOrigin.X + backdrop.Bounds.Width; x++)
@@ -888,7 +918,7 @@ namespace Intuner.TerminalGui.Tests
                     var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
                     table.SetFocus();
                     var selected = driver.MakeAttribute(Color.Black, Color.White).Value;
-                    if (!Painted("[1]", selected) || !Painted("Global Search", selected) ||
+                    if (!Painted("[1]", selected) || !Painted("Search", selected) ||
                         Painted("[2]", selected) ||
                         !Painted("[2]", driver.MakeAttribute(Color.BrightMagenta, Color.Black).Value) ||
                         !Painted(" to exit", driver.MakeAttribute(Color.White, Color.Black).Value) ||
@@ -896,7 +926,7 @@ namespace Intuner.TerminalGui.Tests
                         throw new Exception("The main menu must highlight the entire selected row and omit a return action.");
                     driver.SendKeys('\0', ConsoleKey.F1, false, false, false);
                     var help = (FrameView)Field("menuHelpPopup");
-                    if (help == null || !Descendants(help).OfType<TextView>().Single().Text.ToString().Contains("categories selected"))
+                    if (help == null || !Descendants(help).OfType<TextView>().Single().Text.ToString().Contains("selected workflow"))
                         throw new Exception("F1 must show local help for the selected menu action.");
                     driver.SendKeys('2', ConsoleKey.D2, false, false, false);
                     if (!(bool)Field("waiting") || Field("menuHelpPopup") == null)
@@ -920,17 +950,14 @@ namespace Intuner.TerminalGui.Tests
                         Field("menuBar") == null || !((MenuBar)Field("menuBar")).Enabled)
                         throw new Exception("Restoring the terminal must retain the menu selection.");
                     driver.SendKeys('\0', ConsoleKey.UpArrow, false, false, false);
-                    if (table.SelectedRow != 2) throw new Exception("Main menu Up must wrap to the last action.");
+                    if (table.SelectedRow != 4) throw new Exception("Main menu Up must wrap to the last visible action.");
                     driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
                     if (table.SelectedRow != 0) throw new Exception("Main menu Down must wrap to the first action.");
                     driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
                     window.Redraw(window.Bounds);
-                    if (table.SelectedRow != 1 || Painted("[2]", selected) || Painted("[1]", selected))
-                        throw new Exception("Main-menu spacer rows must remain blank and unselectable as actions.");
-                    driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
-                    window.Redraw(window.Bounds);
-                    if (!Painted("[2]", selected) || Painted("[1]", selected))
-                        throw new Exception("The full-row highlight must follow main-menu navigation across a spacer.");
+                    if (table.SelectedRow != 2 || !Painted("[2]", selected) || Painted("[1]", selected))
+                        throw new Exception(String.Format("Main-menu navigation must skip spacers and highlight the next action (row={0}, second={1}, first={2}).",
+                            table.SelectedRow, Painted("[2]", selected), Painted("[1]", selected)));
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
                 if (result != "2") throw new Exception("Main menu keys must reach the workflow.");
@@ -964,7 +991,7 @@ namespace Intuner.TerminalGui.Tests
                 var settingsGrids = (Array)settings.GetType().GetField("Grids").GetValue(settings);
                 var themeData = (System.Data.DataTable)settingsGrids.GetValue(0).GetType().GetField("Data").GetValue(settingsGrids.GetValue(0));
                 var preferenceData = (System.Data.DataTable)settingsGrids.GetValue(1).GetType().GetField("Data").GetValue(settingsGrids.GetValue(1));
-                foreach (var theme in new[] { "Transylvania", "Old-School", "Dracula", "Monokai", "Redmondish" })
+                foreach (var theme in new[] { "Transylvania", "Old-School", "Dracula", "Gray-ish", "Monokai", "Redmondish" })
                 {
                     settings.GetType().GetField("Theme").SetValue(settings, theme);
                     foreach (System.Data.DataRow row in themeData.Rows) row["Active"] = (string)row["Theme"] == theme ? "Yes" : "";
@@ -975,19 +1002,41 @@ namespace Intuner.TerminalGui.Tests
                         var combo = tabs.Tabs.First().View.Subviews.OfType<ComboBox>().Single();
                         window.LayoutSubviews();
                         window.Redraw(window.Bounds);
-                        var background = theme == "Old-School" ? Color.Blue : theme == "Redmondish" ? Color.White : Color.Black;
+                        var background = theme == "Old-School" ? Color.Blue :
+                            theme == "Redmondish" ? Color.White : theme == "Gray-ish" ? Color.DarkGray : Color.Black;
                         var darkTheme = theme == "Dracula" || theme == "Monokai";
                         var redmondish = theme == "Redmondish";
-                        var foreground = darkTheme || redmondish ? Color.DarkGray : Color.Gray;
+                        var foreground = theme == "Gray-ish" ? Color.Black : darkTheme || redmondish ? Color.DarkGray : Color.Gray;
                         if (window.ColorScheme.Normal.Background != background ||
                             window.ColorScheme.Normal.Foreground != foreground || !combo.HasFocus ||
                             combo.SelectedItem < 0 || (string)themeData.Rows[combo.SelectedItem]["Theme"] != theme)
                             throw new Exception("The theme dropdown must focus and display the active theme using its palette.");
                         if (!combo.Source.ToList().Cast<object>().Select(item => item.ToString()).SequenceEqual(
-                            new[] { "Dracula", "Monokai", "Old-School", "Redmondish", "Transylvania" }))
+                            new[] { "Dracula", "Gray-ish", "Monokai", "Old-School", "Redmondish", "Transylvania" }))
                             throw new Exception("The theme dropdown must show all themes in alphabetical order.");
                         var paletteType = sessionType.Assembly.GetType(sessionType.Namespace + ".ThemePalette", true);
                         var foregroundMethod = paletteType.GetMethod("Foreground", BindingFlags.Public | BindingFlags.Static);
+                        if (theme == "Gray-ish")
+                        {
+                            var paletteBackground = (Color)paletteType.GetProperty("Background").GetValue(null, null);
+                            var selection = (Terminal.Gui.Attribute)paletteType.GetProperty("Selection").GetValue(null, null);
+                            var inputColors = (ColorScheme)sessionType.GetMethod("InputColors", BindingFlags.NonPublic | BindingFlags.Static)
+                                .Invoke(null, null);
+                            var standardColors = (ColorScheme)sessionType.GetMethod("ColorsFor", BindingFlags.NonPublic | BindingFlags.Static)
+                                .Invoke(null, new object[] { Color.White });
+                            var grayColors = (ColorScheme)sessionType.GetMethod("GrayColors", BindingFlags.NonPublic | BindingFlags.Static)
+                                .Invoke(null, null);
+                            if (paletteBackground != Color.DarkGray ||
+                                selection.Value != driver.MakeAttribute(Color.Black, Color.Gray).Value ||
+                                inputColors.Focus.Background != Color.BrightYellow ||
+                                standardColors.Focus.Foreground != Color.BrightYellow ||
+                                grayColors.Focus.Foreground != Color.BrightYellow ||
+                                (Color)foregroundMethod.Invoke(null, new object[] { Color.White }) != Color.Black ||
+                                (Color)foregroundMethod.Invoke(null, new object[] { Color.Gray }) != Color.Black ||
+                                (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightCyan }) != Color.BrightYellow ||
+                                (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightRed }) != Color.White)
+                                throw new Exception("Gray-ish must use its requested canvas, text, focus, selection, and missing-color palette.");
+                        }
                         var bar = (MenuBar)Field("menuBar");
                         var barOrigin = ScreenOrigin(bar);
                         int separatorColor = driver.MakeAttribute((Color)foregroundMethod.Invoke(null, new object[] { Color.Gray }), background).Value;
@@ -1028,7 +1077,7 @@ namespace Intuner.TerminalGui.Tests
                     checkBox.SetFocus();
                     driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
                 });
-                if (result != "6") throw new Exception("Toggling the preference must return its existing action number.");
+                if (result != "7") throw new Exception("Toggling the preference must return its existing action number.");
                 preferenceData.Rows[0]["Value"] = "On";
                 result = Read(settings, () =>
                 {
@@ -1040,7 +1089,7 @@ namespace Intuner.TerminalGui.Tests
                     typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic)
                         .Invoke(null, new object[] { new MouseEvent { X = origin.X, Y = origin.Y, Flags = MouseFlags.Button1Clicked } });
                 });
-                if (result != "6") throw new Exception("Clicking the preference must return its existing action number.");
+                if (result != "7") throw new Exception("Clicking the preference must return its existing action number.");
                 settings.GetType().GetField("SelectedTab").SetValue(settings, "Themes");
                 result = Read(settings, () =>
                 {
@@ -1091,7 +1140,7 @@ namespace Intuner.TerminalGui.Tests
                     type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
                     driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
                 });
-                if (result != "6") throw new Exception("Keyboard tab navigation must reach the preference action.");
+                if (result != "7") throw new Exception("Keyboard tab navigation must reach the preference action.");
                 settings.GetType().GetField("SelectedTab").SetValue(settings, null);
                 var selectionGrid = ((Array)selection.GetType().GetField("Grids").GetValue(selection)).GetValue(0);
                 var searchTermsField = selectionGrid.GetType().GetField("SearchTerms");
@@ -1156,7 +1205,7 @@ namespace Intuner.TerminalGui.Tests
                     table.Redraw(table.Bounds);
                     window.Redraw(window.Bounds);
                     int selected = driver.MakeAttribute(Color.White, Color.DarkGray).Value;
-                    if (!Painted("[1]", selected) || !Painted("Global Search", selected))
+                    if (!Painted("[1]", selected) || !Painted("Search", selected))
                         throw new Exception("Dracula must highlight the entire selected menu row with a dark background.");
                     var cell = table.CellToScreen(0, table.SelectedRow).Value;
                     var origin = ScreenOrigin(table);
@@ -1227,12 +1276,23 @@ namespace Intuner.TerminalGui.Tests
                         var tabs = (TabView)Field("tabs");
                         var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
                         var window = (Window)Field("window");
+                        var data = (DataTable)grid.GetType().GetField("Data").GetValue(grid);
+                        string firstLabel = Convert.ToString(data.Rows[first]["Option"]);
+                        string secondLabel = Convert.ToString(data.Rows[second]["Option"]);
+                        string secondVisibleLabel = keys[second] == "A" ? "Second option" : secondLabel;
                         window.LayoutSubviews();
                         window.Redraw(window.Bounds);
                         int selected = driver.MakeAttribute(Color.Black, Color.White).Value;
                         if (!table.HasFocus || !table.FullRowSelect || table.SelectedRow != first ||
-                            !Painted("First option", selected))
+                            !Painted(firstLabel, selected))
                             throw new Exception("Menu selection must initially highlight the first action as a full row.");
+                        if (data.Rows.Count == 12 && firstLabel == "Apps")
+                        {
+                            var lastMenuCell = table.CellToScreen(1, data.Rows.Count - 1);
+                            if (lastMenuCell == null)
+                                throw new Exception(String.Format("Every Global Search option must be visible without scrolling (rows={0}, table height={1}).",
+                                    data.Rows.Count, table.Frame.Height));
+                        }
                         if (keys[second] == "A" && !Painted("# Unused objects", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
                             throw new Exception("Hygiene section headings must remain visible and cyan.");
                         var cell = table.CellToScreen(0, first).Value;
@@ -1249,14 +1309,15 @@ namespace Intuner.TerminalGui.Tests
                             throw new Exception("Down must wrap to the first action, skipping headings and blank rows.");
                         driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
                         window.Redraw(window.Bounds);
-                        if (table.SelectedRow != second || !Painted("Second option", selected))
-                            throw new Exception("Menu navigation must skip headings and highlight the next action.");
+                        if (table.SelectedRow != second || !Painted(secondVisibleLabel, selected))
+                            throw new Exception(String.Format("Menu navigation must skip headings and highlight the next action (selected={0}, expected={1}, label={2}, highlighted={3}).",
+                                table.SelectedRow, second, secondVisibleLabel, Painted(secondVisibleLabel, selected)));
                         if (keys[second] == "A" &&
                             table.Style.GetOrCreateColumnStyle(table.Table.Columns["Option"]).MaxWidth <= 55)
                             throw new Exception("Long hygiene choices must remain available through horizontal scrolling.");
                         driver.SendKeys('\0', ConsoleKey.F1, false, false, false);
                         var help = (FrameView)Field("menuHelpPopup");
-                        if (help == null || !Descendants(help).OfType<TextView>().Single().Text.ToString().Contains("Second option"))
+                        if (help == null || !Descendants(help).OfType<TextView>().Single().Text.ToString().Contains(secondLabel))
                             throw new Exception("Submenu help must follow the selected action.");
                         driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
                         if (Field("menuHelpPopup") != null || table.SelectedRow != second)

@@ -101,16 +101,16 @@ Report category breadcrumbs use the category labels shown in the Reports menu: `
 
 ### MAIN MENU
 
-- Keep the Main Menu and its shortcuts. The native menu bar offers Main Menu, Global Search, Devices, Users, Settings Catalog, Reports, and Audit Log from every interactive view, with report categories and reports as nested choices. Separate visible entries with ` | ` and use the theme's navigation style for their labels. Highlight the current destination with the theme's table-row selection style, and show its page when opening a view or resizing.
+- Keep the Main Menu and its shortcuts. The native menu bar offers Main Menu, Search, Reports, Settings Catalog, and Audit Log from every interactive view. Search opens the Global Search category view directly; Reports contains its report categories and reports. Separate visible entries with ` | ` and use the theme's navigation style for their labels. Highlight the current destination with the theme's table-row selection style, and show its page when opening a view or resizing.
 - Open the menu bar with F9 or the mouse. Page through top-level entries with the visible `<` and `>` items when they do not fit. Display report-category submenus beside their parent menu when space permits; group Hygiene Scanner checks by their existing sections. Navigate directly when an item is selected; do not allow menu navigation while an operation is busy.
 - Separate Audit Log from About with a blank row.
 - Separate the final menu action from the `[E] Exit` option with a blank row.
-- Keep `[4] Settings Catalog` as a dedicated Main Menu entry, separate from Global Search.
+- Main Menu order is `[1] Search`, `[2] Reports`, `[3] Settings Catalog`, `[4] Audit Log`; Search contains category searches followed by `[9] Users`, a blank line, `[0] All categories`, and `[M] Multiple categories`. Selecting only `Devices` opens the existing Device Lookup UI.
 - Group the production and development news links under `[N] Intune News`, with `[P]` and `[D]` in its submenu.
 - Highlight the entire selected menu row using the theme's high-contrast selection style.
 - Wrap Up from the first menu action to the last and Down from the last to the first, skipping non-actionable headings and spacers at the boundaries.
 - Pressing F1 on a selected menu action opens local contextual help with its purpose, authentication and tenant requirements, relevant Graph scopes, and shortcut. Hide scope details for actions that do not access Graph; F1 or ESC closes help without activating the action.
-- Hide the actions sidebar entirely on Main Menu and use the available width for content. Settings selects Dracula, Transylvania, Old-School, Monokai or Redmondish for the current session. See [THEMES.md](THEMES.md) for theme names and their semantic color mappings.
+- Hide the actions sidebar entirely on Main Menu and use the available width for content. Settings selects Dracula, Gray-ish, Monokai, Old-School, Redmondish or Transylvania for the current session. See [THEMES.md](THEMES.md) for theme names and their semantic color mappings.
 - In Settings, present themes in a native dropdown and preferences as native checkboxes. Apply deliberate selections immediately and preserve the existing save-error feedback.
 
 ### SIDEBAR
