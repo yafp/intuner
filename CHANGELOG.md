@@ -58,6 +58,8 @@
   - [#40](https://github.com/yafp/intuner/issues/40) - Show info URL for each scope
 
 - **General/Misc:**
+  - [#64](https://github.com/yafp/intuner/issues/64) - Introduce Menubar
+  - [#65](https://github.com/yafp/intuner/issues/65) - Introduce Basic Help
   - [#58](https://github.com/yafp/intuner/issues/58) - Show tray notifications for CSV exports
   - [#59](https://github.com/yafp/intuner/issues/59) - Settings - New tab "Notifications"
   - [#60](https://github.com/yafp/intuner/issues/60) - Notifications - On Intune Service Health issues

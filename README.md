@@ -25,10 +25,10 @@ and a consistent responsive console UI.
 <b>Global Search:</b>
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_01_GlobalSearch.png)
 
-<b>Device Lookup:</b>
+<b>Devices:</b>
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_02_DeviceLookup.png)
 
-<b>User Lookup:</b>
+<b>Users:</b>
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_03_UserLookup.png)
 
 <b>Report Categories:</b>
@@ -53,12 +53,12 @@ and a consistent responsive console UI.
 ## FEATURES
 The following describes the Intuner functionality on a high-level. Only major functions are listed:
 - **Global Search**
-  - Global Search covers apps, policies, enrollment, Autopilot, scripts, remediations, and Windows updates. Selecting only Devices opens Device Lookup. Supports required words, quoted phrases, and * wildcards.
-- **Device Lookup**
-  - Device Lookup provides device details, policies, assignments, and manual sync. Requires device-read, additional configuration-read for policies, and Directory.Read.All application permission for app-only assignment queries.
-- **User Lookup**
-  - Provides user details and optional related data. User and Device Lookup support `*` wildcards; User Lookup's Reload action (`Ctrl+R`) clears its cached inventory for the next search.
-- **Settings Catalog Lookup**
+  - Global Search covers apps, policies, enrollment, Autopilot, scripts, remediations, and Windows updates. Selecting only Devices opens Devices. Supports required words, quoted phrases, and * wildcards.
+- **Devices**
+  - Provides device details, policies, assignments, and manual sync. Requires device-read, additional configuration-read for policies, and Directory.Read.All application permission for app-only assignment queries.
+- **Users**
+  - Provides user details and optional related data. Users and Devices support `*` wildcards; the Users Reload action (`Ctrl+R`) clears its cached inventory for the next search.
+- **Settings Catalog**
   - Searches Microsoft's Settings Catalog definitions independently of tenant policy inventory.
 - **Reports**
   - Offers a large number of pre-compiled reports
@@ -66,14 +66,11 @@ The following describes the Intuner functionality on a high-level. Only major fu
     - **Devices**: Device Compliance, OS Versions, Hardware Models, Device Sync Age, Enrollment-Age, Duplicated devices, Battery Capacity, No primary user, and Primary user mismatch.
     - **Policies**: Compliance policies.
     - **Scripts**: Windows remediation overview, remediation failures, and platform-script overview.
-- **Audit & Change History**
-  - Audit & Change History uses Intune audit events, not Entra directory audit logs. Activity by date supports a configurable lookback and either all activity or likely changes, alongside failed operations, administrator/policy/app changes, deleted objects, filtered remote device actions, and audit search. Coverage depends on retention and RBAC.
-- **Hygiene Scanner**
-  - Hygiene Scanner offers 16 review-only checks for unused objects and suspicious configuration. Findings never automatically change or delete objects. Partial coverage is not treated as a clean result.
-- **Microsoft - What's new in Production**
-  - Links to Microsoft's Intune blog
-- **Microsoft - What's new in Development**
-  - Opens Microsoft's Intune features in development page in the default browser.
+    - **Hygiene Scanner**: Hygiene Scanner offers 16 review-only checks for unused objects and suspicious configuration. Findings never automatically change or delete objects. Partial coverage is not treated as a clean result.
+- **Audit Log**
+  - Audit Log uses Intune audit events, not Entra directory audit logs. Activity by date supports a configurable lookback and either all activity or likely changes, alongside failed operations, administrator/policy/app changes, deleted objects, filtered remote device actions, and audit search. Coverage depends on retention and RBAC.
+- **Intune News**
+  - Offers browser links to Microsoft's Intune production news and features in development.
 - **Intune Service Health**
   - Gives insights about the current health state of the Intune service by Microsoft. Optional desktop notifications can report health-state transitions.
 - **Settings**
@@ -115,7 +112,7 @@ PowerShell 7 uses the pinned .NET 8 `System.Management` and `System.CodeDom` ass
 
 
 ### MICROSOFT GRAPH PERMISSIONS
-Permissions are checked per feature, so you don’t need every scope below for every task; use **About Intuner** to
+Permissions are checked per feature, so you don’t need every scope below for every task; use **About** to
 - see which are available
 - and request missing ones when needed (admin consent may be required).
 

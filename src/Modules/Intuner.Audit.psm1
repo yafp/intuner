@@ -5,7 +5,7 @@
 function Get-IntunerAuditViews {
 	<#
 	.SYNOPSIS
-	    Defines the Audit & Change History menu.
+	    Defines the Audit Log menu.
 	.DESCRIPTION
 	    Keeps view names and numeric choices shared by navigation and report headings.
 	.EXAMPLE
@@ -85,7 +85,7 @@ function Select-IntunerAuditRows {
 function Show-IntunerAuditHistory {
 	<#
 	.SYNOPSIS
-	    Displays one Audit & Change History query.
+	    Displays one Audit Log query.
 	.DESCRIPTION
 	    Checks Intune audit read permissions, limits the request by UTC time, follows all pages, and filters the selected activity type locally. Reload retains query parameters; ENTER/ESC returns to the audit menu. Remote-action filters reset on reload.
 	.PARAMETER mode
@@ -100,7 +100,7 @@ function Show-IntunerAuditHistory {
 	    https://learn.microsoft.com/graph/api/intune-auditing-auditevent-list
 	#>
 	param([ValidateRange(1, 8)][int]$mode = 1)
-	Show-IntunerHeader -View ('Audit & Change History -> {0}' -f @(Get-IntunerAuditViews)[$mode - 1])
+	Show-IntunerHeader -View ('Audit Log -> {0}' -f @(Get-IntunerAuditViews)[$mode - 1])
 	if (-not (Test-GraphAccess -RequiredScopes $script:auditHistoryScopes)) { return }
 	$days = 30
 	$inputDays = Read-IntunerInput -Prompt 'Enter audit lookback days (1-365): '
@@ -134,7 +134,7 @@ function Show-IntunerAuditHistory {
 		$rows = @($stagedRows.ToArray() | Sort-Object UTC -Descending)
 		$filterKey = '1'
 		do {
-			Show-IntunerHeader -View ('Audit & Change History -> {0}' -f @(Get-IntunerAuditViews)[$mode - 1])
+			Show-IntunerHeader -View ('Audit Log -> {0}' -f @(Get-IntunerAuditViews)[$mode - 1])
 			$patterns = @{ '2' = 'sync'; '3' = 'retire'; '4' = 'wipe'; '5' = 'reboot'; '6' = 'shut.?down'; '7' = 'lock'; '8' = 'locate' }
 			$visibleRows = if ($mode -eq 7 -and $patterns.ContainsKey($filterKey)) { @($rows | Where-Object { $_.Operation -match $patterns[$filterKey] }) } else { @($rows) }
 			if ($mode -eq 7) {
@@ -158,13 +158,13 @@ function Show-IntunerAuditHistory {
 		} while ($true)
 	}
 	catch { Write-Host ('Audit query failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
-	Wait-IntunerReport -ReturnMenu 'Audit & Change History'
+	Wait-IntunerReport -ReturnMenu 'Audit Log'
 }
 
 function Show-IntunerAuditMenu {
 	<#
 	.SYNOPSIS
-	    Offers the Audit & Change History menu.
+	    Offers the Audit Log menu.
 	.DESCRIPTION
 	    Displays eight audit queries in the requested order. Search is available on key 1; ENTER/ESC returns to Main Menu.
 	.EXAMPLE
@@ -177,7 +177,7 @@ function Show-IntunerAuditMenu {
 	    https://learn.microsoft.com/graph/api/intune-auditing-auditevent-list
 	#>
 	while ($true) {
-		Show-IntunerHeader -View 'Audit & Change History'
+		Show-IntunerHeader -View 'Audit Log'
 		$views = @(Get-IntunerAuditViews)
 		Write-IntunerMenuOption -Key '1' -Text $views[7]
 		for ($index = 0; $index -lt 7; $index++) {

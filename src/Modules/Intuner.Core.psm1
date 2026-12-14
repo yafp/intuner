@@ -177,7 +177,7 @@ function Write-IntunerMenuOption {
 		return
 	}
 	if ($script:irTerminalGuiActive -and
-		($script:irUiView -like 'Reports -> *' -or $script:irUiView -in @('Global Search', 'Audit & Change History', 'Hygiene Scanner'))) {
+		($script:irUiView -like 'Reports -> *' -or $script:irUiView -in @('Global Search', 'Audit Log', 'Intune News'))) {
 		$script:irUiMenuOptions.Add([pscustomobject]@{ Key = $key; Text = $text; Alert = $alert; LineIndex = $script:irUiLines.Count })
 	}
 
@@ -331,7 +331,7 @@ function Read-IntunerInput {
 	.SYNOPSIS
 	    Reads editable text or a single menu key, caching report parameters for reload.
 	.DESCRIPTION
-	    Reads editable text or a single menu key, caching report parameters for reload. Terminal.Gui owns interactive rendering and input.
+	    Reads editable text or a single menu key, caching report parameters for reload. Terminal.Gui owns interactive rendering and input; menu-bar navigation unwinds the active workflow.
 	.PARAMETER prompt
 	    Dialog text; navigation keys are rendered bold and magenta.
 	.PARAMETER singleKey
@@ -353,11 +353,20 @@ function Read-IntunerInput {
 	#>
 	param([Parameter(Mandatory)][string]$prompt, [switch]$singleKey, [int]$idleTimeoutSeconds = 0, [switch]$liveFilter, [string]$initialInputText = '')
 
+	if ($singleKey -and $null -ne $script:irMenuSelections -and $script:irMenuSelections.ContainsKey($script:irUiView)) {
+		$selection = $script:irMenuSelections[$script:irUiView]
+		[void]$script:irMenuSelections.Remove($script:irUiView)
+		return $selection
+	}
 	$cacheSelection = $null -ne $script:reportSelections -and $prompt -match '^Select a platform|^Enter battery-health threshold|^Select search categories|^Enter search term|^Search with words|^Enter audit|^Enter hygiene|^Select hygiene'
 	if ($cacheSelection -and $script:reportSelections.ContainsKey($prompt)) { return $script:reportSelections[$prompt] }
 	if ($script:irTerminalGuiActive) {
 		Write-IntunerPrompt -Prompt $prompt
 		$selection = $script:irTerminalGuiSession.Read((Get-IntunerTerminalGuiScreen -Prompt $prompt -SingleKey:$singleKey -IdleTimeoutSeconds $idleTimeoutSeconds -LiveFilter:$liveFilter -InitialInputText $initialInputText))
+		if ($selection.StartsWith(([string][char]1 + 'NAV:'))) {
+			$script:irMenuNavigation = $selection.Substring(5)
+			break intunerWorkflow
+		}
 		if ($cacheSelection -and -not $singleKey -and $selection -notin @('', 'ESC')) { $script:reportSelections[$prompt] = $selection }
 		return $selection
 	}
@@ -954,7 +963,7 @@ function Show-AboutIntuner {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	   while ($true) {
-		   Show-IntunerHeader -View 'About Intuner'
+		   Show-IntunerHeader -View 'About'
 		   $script:irUiNotice = 'Select a URL cell and press ENTER, or left-click it to open the link.'
 		   Write-Host ('{0,-14}{1}' -f 'NAME', $script:intunerName) -ForegroundColor White
 		   $irDescription = if ([string]::IsNullOrWhiteSpace($script:intunerDescriptionLong)) { $script:intunerDescription } else { $script:intunerDescriptionLong }
@@ -987,7 +996,7 @@ function Show-AboutIntuner {
 			   }
 			   if (-not (Connect-IntunerGraph)) { continue }
 			   if (Update-IntunerGraphScopes -Scopes $scopes) { Set-IntunerTenantHeader }
-			   [void](Read-IntunerInput -Prompt 'Press ENTER to return to About Intuner: ')
+			   [void](Read-IntunerInput -Prompt 'Press ENTER to return to About: ')
 			   continue
 		   }
 		   if ($action -ne 'M') { return }
@@ -1010,11 +1019,11 @@ function Show-AboutIntuner {
 		   Write-Host ('Requesting Microsoft Graph scope(s): {0}' -f ($missingScopes -join ', ')) -ForegroundColor Yellow
 		   try {
 			   Start-IntunerGraphScopeRequest -Scopes $missingScopes -LoginHint ([string]$context.Account) -ClientId ([string]$context.ClientId) -TenantId ([string]$context.TenantId) -Environment ([string]$context.Environment)
-			   Write-Host 'A separate PowerShell window was opened. Enter the reason in the approval window if prompted; use the reconnect action in About Intuner after approval.' -ForegroundColor Green
+			   Write-Host 'A separate PowerShell window was opened. Enter the reason in the approval window if prompted; use the reconnect action in About after approval.' -ForegroundColor Green
 		   }
 		   catch {
 			   Write-Host ('Could not open the Microsoft Graph scope request: {0}' -f $_.Exception.Message) -ForegroundColor Red
-			   [void](Read-IntunerInput -Prompt 'Press ENTER to return to About Intuner: ')
+			   [void](Read-IntunerInput -Prompt 'Press ENTER to return to About: ')
 		   }
 	   }
 }

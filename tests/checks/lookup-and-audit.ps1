@@ -43,7 +43,7 @@ try {
 			Write-IntunerTable -Rows @([pscustomobject]@{ Setting = 'Require secure boot'; Devices = 23; Platform = 'windows10AndLater' }) -Property @('Setting', 'Devices', 'Platform')
 			if ($irProbe.Lines[0].IndexOf('Devices') -lt ($irWidth - 32) -or $irProbe.Lines[2] -notmatch 'Require secure boot\s+23\s+windows10AndLater' -or @($irProbe.Lines | Where-Object { $_.Length -gt $irWidth }).Count) { throw 'Compliance settings must use spare width while retaining complete count and platform columns.' }
 		}
-		function Show-IntunerHeader { param($View) }
+		function Show-IntunerHeader { param($View) $irProbe.View = $View }
 		function Write-IntunerMenuOption { param($Key, $Text) Write-Host ("[$Key] $Text") }
 		function Read-IntunerMenuSelection { param($Prompt, $ChoiceCount) $irProbe.Prompt = $Prompt; return 'ESC' }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $irProbe.Prompt = $Prompt; return 'ESC' }
@@ -53,6 +53,7 @@ try {
 			$irAllIndex = $irProbe.Lines.FindIndex([Predicate[string]]{ param($irText) $irText -match '^\[0\]' })
 			if (($irMenu -eq 'Show-IntunerGlobalSearch' -and ($irAllIndex -le 0 -or $irProbe.Lines[$irAllIndex - 1] -ne '')) -or ($irMenu -eq 'Show-IntunerHygieneMenu' -and $irAllIndex -ge 0) -or @($irProbe.Lines | Where-Object { $_ -match '^\[[1-9A-G]\] \d+ - ' }).Count) { throw 'Search and Hygiene menus must show the correct All option and omit duplicate numbers.' }
 			if ($irMenu -eq 'Show-IntunerHygieneMenu') {
+				if ($irProbe.View -ne 'Reports -> Hygiene Scanner') { throw 'The Hygiene Scanner menu must use its report-category breadcrumb.' }
 				$unusedIndex = $irProbe.Lines.FindIndex([Predicate[string]]{ param($irText) $irText -eq '# Unused objects' })
 				$suspiciousIndex = $irProbe.Lines.FindIndex([Predicate[string]]{ param($irText) $irText -eq '# Suspicious configurations' })
 				if ($irProbe.Prompt -ne 'Select query: ' -or $unusedIndex -ne 0 -or $suspiciousIndex -le $unusedIndex -or $irProbe.Lines[$suspiciousIndex - 1] -ne '' -or @($irProbe.Lines | Where-Object { $_ -match '^\[M\]' }).Count) { throw 'Hygiene must omit the initial heading gap and multiple-query action while retaining its section separator.' }
@@ -649,11 +650,14 @@ catch { $failures.Add(('Main Menu idle health core regression: {0}' -f $_.Except
 
 try {
 	& {
-		$irParsedFunction = ($functions | Where-Object Name -eq 'Start-Intuner' | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
+		foreach ($irName in @('Start-Intuner', 'Show-IntunerNewsMenu')) {
+			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1)
+			Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
+		}
 		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Options = [collections.generic.list[string]]::new(); Urls = [collections.generic.list[string]]::new(); Messages = [collections.generic.list[string]]::new(); Fail = $false }
 		function Clear-Host { }
 		function Start-IntunerTerminalGui { }
-		function Connect-IntunerGraph { return $true }
+		function Connect-IntunerGraph { throw 'Intune News must not require Graph authentication.' }
 		function Set-IntunerTenantHeader { }
 		function Show-IntunerHeader { param($View) }
 		function Write-IntunerMenuOption { param($Key, $Text, $Alert) $irState.Options.Add(('{0}:{1}' -f $Key, $Text)) }
@@ -668,9 +672,9 @@ try {
 		)) {
 			foreach ($irFail in @($false, $true)) {
 				$irState.Fail = $irFail; $irState.Options.Clear(); $irState.Urls.Clear(); $irState.Messages.Clear(); $irState.Answers.Clear()
-				foreach ($irAnswer in $(if ($irFail) { @($irLink.Key, 'ESC', 'E') } else { @($irLink.Key, 'E') })) { $irState.Answers.Enqueue($irAnswer) }
+				foreach ($irAnswer in $(if ($irFail) { @('N', $irLink.Key, 'ESC', 'ESC', 'E') } else { @('N', $irLink.Key, 'ESC', 'E') })) { $irState.Answers.Enqueue($irAnswer) }
 				Start-Intuner
-				if (-not $irState.Options.Contains(('{0}:{1}' -f $irLink.Key, $irLink.Label)) -or $irState.Urls.Count -ne 1 -or $irState.Urls[0] -ne $irLink.Url) { throw "Shortcut $($irLink.Key) must display its menu entry and open the correct URL." }
+				if (-not $irState.Options.Contains('N:Intune News') -or -not $irState.Options.Contains(('{0}:{1}' -f $irLink.Key, $irLink.Label)) -or $irState.Urls.Count -ne 1 -or $irState.Urls[0] -ne $irLink.Url) { throw "Intune News shortcut $($irLink.Key) must display its submenu entry and open the correct URL." }
 				if ($irFail -and ($irState.Messages -join ' ') -notmatch 'Could not open the default browser: Browser launch failed') { throw "Shortcut $($irLink.Key) must report browser launch failures." }
 			}
 		}
@@ -699,7 +703,7 @@ try {
 		$irMembershipIndex = $irAssignmentBody.IndexOf('memberOf')
 		$irSnapshotIndex = $irAssignmentBody.IndexOf('$inventorySnapshot = $script:irDeviceAssignmentCategorySnapshots')
 		if ($irMembershipIndex -lt 0 -or $irSnapshotIndex -le $irMembershipIndex) { throw 'Device and user memberships must be refreshed before assignment inventories are reused.' }
-		if ($functionBodies['Invoke-DeviceLookup'] -match 'userExperienceAnalyticsDeviceScores|Write-EndpointAnalyticsScore') { throw 'Endpoint Analytics must not load in the basic Device Lookup view.' }
+		if ($functionBodies['Invoke-DeviceLookup'] -match 'userExperienceAnalyticsDeviceScores|Write-EndpointAnalyticsScore') { throw 'Endpoint Analytics must not load in the basic Devices view.' }
 		$irAuditViews = @(Get-IntunerAuditViews)
 		if ($irAuditViews.Count -ne 8 -or $irAuditViews[0] -ne 'Intune activity by date' -or $functionBodies['Show-IntunerAuditHistory'] -notmatch 'Enter audit lookback days \(1-365' -or $functionBodies['Show-IntunerAuditHistory'] -notmatch 'Changes only') { throw 'Audit must expose a configurable lookback and all-activity/changes-only choice.' }
 	}

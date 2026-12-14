@@ -14,7 +14,7 @@ foreach ($metadata in @{
 $headerText = $functionBodies['Write-IntunerScreen']
 
 $mainMenuText = $functionBodies['Start-Intuner']
-if ($mainMenuText -notmatch "Write-IntunerMenuOption\s+-Key\s+'E'\s+-Text\s+'Exit Intuner'" -or
+if ($mainMenuText -notmatch "Write-IntunerMenuOption\s+-Key\s+'E'\s+-Text\s+'Exit'" -or
 	$headerText -notmatch 'E to exit' -or $mainMenuText -notmatch "Write-IntunerMenuOption\s+-Key\s+'A'") {
 	$failures.Add('Main Menu must offer About and a visible E exit option.')
 }
@@ -30,31 +30,31 @@ $mainMenuOptions = @(foreach ($command in $mainMenuCommands) {
 	'{0}:{1}' -f $key, $text
 })
 $expectedMainMenuOptions = @(
-	'1:Global Search', '2:Device Lookup', '3:User Lookup', '4:Settings Catalog Lookup',
-	'5:Reports', '6:Audit & Change History', '7:Hygiene Scanner', 'A:About Intuner',
-	'S:Settings', 'H:Intune Service Health', "P:Microsoft - What's new in Production", "D:Microsoft - What's new in Development",
-	'E:Exit Intuner'
+	'1:Global Search', '2:Devices', '3:Users', '4:Settings Catalog',
+	'5:Reports', '6:Audit Log', 'A:About',
+	'S:Settings', 'H:Intune Service Health', 'N:Intune News',
+	'E:Exit'
 )
 if (($mainMenuOptions -join '|') -ne ($expectedMainMenuOptions -join '|')) {
 	$failures.Add('Main Menu options must match the requested entries and order.')
 }
-if ($mainMenuText -notmatch "(?s)Write-IntunerMenuOption -Key '7'.*?Write-IntunerMenuSpacer.*?Write-IntunerMenuOption -Key 'A'" -or
-	$mainMenuText -notmatch "(?s)Write-IntunerMenuOption -Key 'D'.*?Write-IntunerMenuSpacer.*?Write-IntunerMenuOption -Key 'E'") {
+if ($mainMenuText -notmatch "(?s)Write-IntunerMenuOption -Key '6'.*?Write-IntunerMenuSpacer.*?Write-IntunerMenuOption -Key 'A'" -or
+	$mainMenuText -notmatch "(?s)Write-IntunerMenuOption -Key 'N'.*?Write-IntunerMenuSpacer.*?Write-IntunerMenuOption -Key 'E'") {
 	$failures.Add('Main Menu must separate the About and Exit groups with blank lines.')
 }
-foreach ($menuFunction in @('Show-IntunerGlobalSearch', 'Show-IntunerCatalogSettingsLookup', 'Show-DeviceLookupMenu', 'Show-UserLookupMenu', 'Show-ReportCategoriesMenu', 'Show-IntunerAuditMenu', 'Show-IntunerHygieneMenu', 'Show-IntuneServiceHealthReport')) {
+foreach ($menuFunction in @('Show-IntunerGlobalSearch', 'Show-IntunerCatalogSettingsLookup', 'Show-DeviceLookupMenu', 'Show-UserLookupMenu', 'Show-ReportCategoriesMenu', 'Show-IntunerAuditMenu', 'Show-IntuneServiceHealthReport', 'Show-IntunerNewsMenu')) {
 	if ($mainMenuText -notmatch [regex]::Escape($menuFunction)) {
 		$failures.Add(('Main Menu must route to {0}.' -f $menuFunction))
 	}
 }
-if ($mainMenuText -notmatch 'Start-Process.*learn\.microsoft\.com/en-us/intune/whats-new/') {
-	$failures.Add('Main Menu P action must open Microsoft Intune news in the default browser.')
+if ($functionBodies['Show-IntunerNewsMenu'] -notmatch 'Start-Process.*learn\.microsoft\.com/en-us/intune/whats-new/') {
+	$failures.Add('Intune News must open Microsoft Intune news in the default browser.')
 }
 
 $categoryMenuText = $functionBodies['Show-ReportCategoriesMenu']
 $categoryMatches = [regex]::Matches($categoryMenuText, "Write-IntunerMenuOption -Key '\d+' -Text '([^']+)'")
 $categoryNames = @($categoryMatches | ForEach-Object { $_.Groups[1].Value })
-$expectedCategories = @('Applications', 'Devices', 'Policies', 'Scripts')
+$expectedCategories = @('Applications', 'Devices', 'Policies', 'Scripts', 'Hygiene Scanner')
 if (($categoryNames -join '|') -ne ($expectedCategories -join '|')) {
 	$failures.Add('Report categories are missing or out of the required order.')
 }
@@ -74,7 +74,7 @@ foreach ($scopeVariable in [regex]::Matches($source, '(?m)^\$script:(?<name>\w+S
 	}
 }
 if ($aboutText -notmatch '\$script:userLookupScopes') {
-	$failures.Add('ABOUT must list the User Lookup Graph scope.')
+	$failures.Add('ABOUT must list the Users Graph scope.')
 }
 
 $globalSearchText = $functionBodies['Show-IntunerGlobalSearch']
@@ -102,7 +102,7 @@ if ($userLookupText -notmatch 'Test-GraphAccess' -or
 	$userLookupText -notmatch 'singleDigitSelection' -or
 	$functionBodies['Write-IntunerSearchMatch'] -notmatch 'RegexOptions\]::IgnoreCase' -or
 	$functionBodies['Write-IntunerSearchMatch'] -notmatch 'ForegroundColor Green') {
-	$failures.Add('User Lookup must highlight search matches, color disabled accounts, and select single-digit results immediately.')
+	$failures.Add('Users must highlight search matches, color disabled accounts, and select single-digit results immediately.')
 }
 if ($aboutText -notmatch 'Press ENTER to return to Main Menu') {
 	$failures.Add('ABOUT must show its Main Menu navigation options.')
@@ -233,7 +233,7 @@ if ($readme -notmatch $irVersionPattern) {
 }
 
 $documentedFeatures = @(
-	'Global Search', 'Device Lookup', 'User Lookup', 'Reports', 'Audit & Change History', 'Hygiene Scanner'
+	'Global Search', 'Devices', 'Users', 'Reports', 'Audit Log'
 )
 foreach ($featureName in $documentedFeatures) {
 	if ($readme -notmatch ('(?m)^-\s+(?:\*\*)?' + [regex]::Escape($featureName) + '(?:\*\*)?\s*\r?$')) {
@@ -261,7 +261,7 @@ if ($deviceDetailsText -notmatch 'Get-OsVersionLabel' -or $deviceDetailsText -no
 	$failures.Add('Device details must use friendly OS labels and color unavailable values without coloring property labels.')
 }
 if ($deviceDetailsText -match "Write-Host\r?\n\s*Write-IntunerBold -Text \('Device:") {
-	$failures.Add('Device Lookup must not add an extra blank line before the device heading.')
+	$failures.Add('Devices must not add an extra blank line before the device heading.')
 }
 $spinnerText = $functionBodies['Invoke-WithSpinner']
 if ($spinnerText -notmatch '\.\.\. fetching data \.\.\.' -or $spinnerText -notmatch 'ConsoleColor\.Magenta') {

@@ -239,7 +239,7 @@ try {
 		$irProbe.Category = 'Devices'
 		$readsBeforeDeviceRoute = $irProbe.InputReads
 		Show-IntunerGlobalSearch
-		if ($irProbe.Routed -ne 1 -or $irProbe.InputReads -ne $readsBeforeDeviceRoute) { throw 'Selecting only Devices must open Device Lookup without starting Global Search.' }
+		if ($irProbe.Routed -ne 1 -or $irProbe.InputReads -ne $readsBeforeDeviceRoute) { throw 'Selecting only Devices must open Devices without starting Global Search.' }
 	}
 }
 catch { $failures.Add(('Search refresh navigation core regression: {0}' -f $_.Exception.Message)) }
@@ -271,7 +271,7 @@ try {
 				if ($index -ne 3) { $probe.Inputs.Enqueue('test') }
 				Show-IntunerGlobalSearch
 				if ($index -eq 3) {
-					if ($probe.DeviceLookupOpens -ne 1) { throw 'Selecting the Devices category must open Device Lookup.' }
+					if ($probe.DeviceLookupOpens -ne 1) { throw 'Selecting the Devices category must open Devices.' }
 					continue
 				}
 				if (($probe.Selected -join ',') -ne $expectedNames[$index]) { throw "Shortcut $($keys[$index]) selected the wrong category." }
@@ -340,7 +340,7 @@ try {
 		if (-not $denied -or $irProbe.Urls.Count) { throw 'Device benchmark must require a device ID before querying Graph.' }
 	}
 }
-catch { $failures.Add(('Device Lookup page benchmark core regression: {0}' -f $_.Exception.Message)) }
+catch { $failures.Add(('Devices page benchmark core regression: {0}' -f $_.Exception.Message)) }
 
 try {
 	& {

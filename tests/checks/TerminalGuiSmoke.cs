@@ -85,6 +85,20 @@ namespace Intuner.TerminalGui.Tests
                 .Any(background => Painted(text, driver.MakeAttribute(foreground, background).Value));
         }
 
+        private static bool Displayed(string text)
+        {
+            var contents = driver.Contents;
+            for (int y = 0; y < contents.GetLength(0); y++)
+                for (int x = 0; x <= contents.GetLength(1) - text.Length; x++)
+                {
+                    bool match = true;
+                    for (int i = 0; i < text.Length; i++)
+                        if (contents[y, x + i, 0] != text[i]) { match = false; break; }
+                    if (match) return true;
+                }
+            return false;
+        }
+
         private static bool PaintedAt(int x, int y, string text, int attribute)
         {
             var contents = driver.Contents;
@@ -177,7 +191,7 @@ namespace Intuner.TerminalGui.Tests
                 throw new Exception("Single-key and busy views must not show an input border.");
         }
 
-        public static void Run(Type sessionType, object selection, object actions, object menu, object healthAlertMenu, object health, object userActions, object userClean, object about, object[] navigationScreens, object settings, object report, object catalog)
+        public static void Run(Type sessionType, object selection, object actions, object menu, object healthAlertMenu, object health, object userActions, object userClean, object about, object[] navigationScreens, object settings, object report, object catalog, string[] reportMenuNames)
         {
             type = sessionType;
             driver = new SmokeDriver();
@@ -192,7 +206,445 @@ namespace Intuner.TerminalGui.Tests
                 var insecureRepository = new UriBuilder("https://github.com/yafp/intuner") { Scheme = Uri.UriSchemeHttp, Port = 80 }.Uri.AbsoluteUri;
                 foreach (var url in new[] { insecureRepository, "https://github.com/yafp/intuner/issues", "https://github.com/yafp/other", "https://github.com/yafp/intuner?test=1", "https://example.com/" })
                     if ((bool)approved.Invoke(null, new object[] { url })) throw new Exception("Unapproved links must remain blocked.");
-                string result = Read(selection, () =>
+                string result = Read(menu, () =>
+                {
+                    var window = (Window)Field("window");
+                    var bar = (MenuBar)Field("menuBar");
+                    window.LayoutSubviews();
+                    window.Redraw(window.Bounds);
+                    var breadcrumb = Descendants(window).OfType<Label>().Single(label => label.Text.ToString() == "VIEW: ").SuperView;
+                    var barOrigin = ScreenOrigin(bar);
+                    if (bar.Frame.Y != 0 || breadcrumb.Frame.Y != 2 || ((View)Field("notice")).Frame.Y != 3 ||
+                        ((View)Field("body")).Frame.Y != 4 || ((View)Field("actions")).Frame.Y != 4 ||
+                        Enumerable.Range(barOrigin.X, bar.Frame.Width).Any(x => driver.Contents[barOrigin.Y + 1, x, 0] != ' '))
+                        throw new Exception("A blank row must separate the menu bar from breadcrumbs, notices, and content.");
+                    var expected = new[] { "Main Menu", "Global Search", "Devices", "Users", "Settings Catalog", "Reports", "Audit Log" };
+                    var originalFrame = window.Frame;
+                    var pageField = type.GetField("menuPage", BindingFlags.NonPublic | BindingFlags.Instance);
+                    var update = type.GetMethod("UpdateMenuBar", BindingFlags.NonPublic | BindingFlags.Instance);
+                    foreach (int width in new[] { 56, 64, originalFrame.Width })
+                    {
+                        window.Frame = new Rect(0, 0, width, originalFrame.Height);
+                        window.LayoutSubviews();
+                        type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                        var actual = new List<string>();
+                        for (int page = 0; page < expected.Length; page++)
+                        {
+                            pageField.SetValue(session, page);
+                            update.Invoke(session, null);
+                            var titles = bar.Menus.Select(item => item.Title.ToString().TrimEnd()).ToArray();
+                            if (bar.Menus.Sum(item => item.Title.ToString().Length + 2) > bar.Frame.Width)
+                                throw new Exception("Every menu page, including its paging controls, must fit the terminal width.");
+                            window.Redraw(window.Bounds);
+                            var separatorOrigin = ScreenOrigin(bar);
+                            int offset = 0;
+                            for (int i = 0; i < bar.Menus.Length - 1; i++)
+                            {
+                                offset += bar.Menus[i].Title.ToString().Length + 2;
+                                if (driver.Contents[separatorOrigin.Y, separatorOrigin.X + offset - 2, 0] != ' ' ||
+                                    driver.Contents[separatorOrigin.Y, separatorOrigin.X + offset - 1, 0] != '|' ||
+                                    driver.Contents[separatorOrigin.Y, separatorOrigin.X + offset, 0] != ' ')
+                                    throw new Exception("Menu items and paging controls must be separated by space, pipe, space.");
+                            }
+                            actual.AddRange(titles.Where(title => title != "<" && title != ">"));
+                            if (!titles.Contains(">")) break;
+                        }
+                        if (!actual.SequenceEqual(expected)) throw new Exception("Menu paging must expose exactly the requested destinations in order.");
+                    }
+                    window.Frame = originalFrame;
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    pageField.SetValue(session, 0);
+                    update.Invoke(session, null);
+                    driver.SendKeys('\0', ConsoleKey.F9, false, false, false);
+                    if (!(bool)Field("waiting")) throw new Exception("F9 must not activate a workflow by itself.");
+                    if (!bar.IsMenuOpen) throw new Exception("F9 must open the native menu bar.");
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                    if (!(bool)Field("waiting")) throw new Exception("Closing the menu bar must not leave the current view.");
+                    var origin = ScreenOrigin(bar);
+                    var processMouse = typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + 2, Y = origin.Y, Flags = MouseFlags.Button1Pressed } });
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + 2, Y = origin.Y, Flags = MouseFlags.Button1Clicked } });
+                });
+                if (result != "\u0001NAV:MAIN") throw new Exception("The Main Menu bar item must return the Main Menu route.");
+
+                var activeViews = new[]
+                {
+                    new[] { "Main Menu", "Main Menu", "Transylvania" },
+                    new[] { "Global Search -> Results", "Global Search", "Dracula" },
+                    new[] { "Devices -> Device", "Devices", "Old-School" },
+                    new[] { "Users -> User", "Users", "Dracula" },
+                    new[] { "Settings Catalog -> Results", "Settings Catalog", "Monokai" },
+                    new[] { "Reports -> Devices -> Hardware Models", "Reports", "Redmondish" },
+                    new[] { "Audit Log -> Events", "Audit Log", "Transylvania" },
+                    new[] { "Reports -> Hygiene Scanner -> Results", "Reports", "Transylvania" },
+                    new[] { "Settings", "", "Transylvania" }
+                };
+                foreach (var activeView in activeViews)
+                {
+                    var model = Activator.CreateInstance(menu.GetType());
+                    foreach (var field in menu.GetType().GetFields()) field.SetValue(model, field.GetValue(menu));
+                    model.GetType().GetField("View").SetValue(model, activeView[0]);
+                    model.GetType().GetField("Theme").SetValue(model, activeView[2]);
+                    result = Read(model, () =>
+                    {
+                        var window = (Window)Field("window");
+                        var originalFrame = window.Frame;
+                        window.Frame = new Rect(0, 0, 64, originalFrame.Height);
+                        window.LayoutSubviews();
+                        type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                        window.Redraw(window.Bounds);
+                        var bar = (MenuBar)Field("menuBar");
+                        var origin = ScreenOrigin(bar);
+                        var palette = type.Assembly.GetType(type.Namespace + ".ThemePalette", true);
+                        int selectionColor = ((Terminal.Gui.Attribute)palette.GetProperty("Selection").GetValue(null, null)).Value;
+                        int x = 0;
+                        bool found = false;
+                        foreach (var item in bar.Menus)
+                        {
+                            string label = item.Title.ToString().TrimEnd();
+                            bool highlighted = PaintedAt(origin.X + x + 1, origin.Y, label, selectionColor);
+                            if (label == activeView[1]) { found = true; if (!highlighted) throw new Exception("The current menu destination must use the table selection colors."); }
+                            else if (highlighted) throw new Exception("Unrelated menu items must not use the current-view highlight.");
+                            x += item.Title.ToString().Length + 2;
+                        }
+                        if (activeView[1] != "" && !found)
+                            throw new Exception("The current destination must be visible after opening or resizing its view.");
+                        if (activeView[0] == "Main Menu")
+                        {
+                            driver.SendKeys('\0', ConsoleKey.F9, false, false, false);
+                            window.Redraw(window.Bounds);
+                            if (!bar.IsMenuOpen || !PaintedAt(origin.X + 1, origin.Y, "Main Menu", selectionColor))
+                                throw new Exception("Opening the menu must retain the current-view highlight.");
+                            driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                        }
+                        window.Frame = originalFrame;
+                        window.LayoutSubviews();
+                        type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                        driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                    });
+                    if (result != "ESC") throw new Exception("Active-view highlighting must preserve normal navigation.");
+                }
+
+                var routes = new Dictionary<string, string>
+                {
+                    { "Global Search", "1" }, { "Devices", "2" }, { "Users", "3" },
+                    { "Settings Catalog", "4" }, { "Audit Log", "6" }
+                };
+                foreach (var route in routes)
+                {
+                    result = Read(menu, () =>
+                    {
+                        var items = (MenuBarItem[])type.GetMethod("NavigationItems", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                        items.Single(item => item.Title.ToString() == route.Key).Action();
+                    });
+                    if (result != "\u0001NAV:" + route.Value)
+                        throw new Exception("The menu item must open its corresponding workflow: " + route.Key);
+                }
+
+                var idleMenu = Activator.CreateInstance(menu.GetType());
+                foreach (var field in menu.GetType().GetFields()) field.SetValue(idleMenu, field.GetValue(menu));
+                idleMenu.GetType().GetField("IdleTimeoutSeconds").SetValue(idleMenu, 1);
+                result = Read(idleMenu, () =>
+                {
+                    var bar = (MenuBar)Field("menuBar");
+                    driver.SendKeys('\0', ConsoleKey.F9, false, false, false);
+                    Application.MainLoop.AddTimeout(TimeSpan.FromMilliseconds(1500), timeout =>
+                    {
+                        if (!(bool)Field("waiting") || !bar.IsMenuOpen)
+                            throw new Exception("The idle connection timer must pause while the menu is open.");
+                        driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                        driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                        return false;
+                    });
+                });
+                if (result != "ESC") throw new Exception("Closing the menu must restore normal navigation.");
+
+                Rect originalMenuFrame = new Rect();
+                result = Read(menu, () =>
+                {
+                    var window = (Window)Field("window");
+                    originalMenuFrame = window.Frame;
+                    window.Frame = new Rect(0, 0, 64, 18);
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    var bar = (MenuBar)Field("menuBar");
+                    int x = bar.Menus.Take(bar.Menus.Length - 1).Sum(item => item.Title.ToString().Length + 2) + 1;
+                    if (bar.Menus.Last().Title.ToString() != ">") throw new Exception("The first menu page must expose its next-page control.");
+                    var origin = ScreenOrigin(bar);
+                    var processMouse = typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + x, Y = origin.Y, Flags = MouseFlags.Button1Pressed } });
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + x, Y = origin.Y, Flags = MouseFlags.Button1Clicked } });
+                    Application.MainLoop.AddTimeout(TimeSpan.FromMilliseconds(300), timeout =>
+                    {
+                        if ((int)Field("menuPage") != 1 || bar.Menus[0].Title.ToString().TrimEnd() != "<")
+                            throw new Exception("Clicking next must display the next page and its previous-page control.");
+                        var action = bar.Menus[1].Action;
+                        type.GetField("menuPage", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(session, 0);
+                        window.Frame = originalMenuFrame;
+                        window.LayoutSubviews();
+                        type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                        action();
+                        return false;
+                    });
+                });
+                if (!result.StartsWith("\u0001NAV:")) throw new Exception("Paged menu entries must remain actionable.");
+
+                result = Read(menu, () =>
+                {
+                    var window = (Window)Field("window");
+                    var frame = window.Frame;
+                    window.Frame = new Rect(0, 0, 64, 18);
+                    window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    var bar = (MenuBar)Field("menuBar");
+                    driver.SendKeys('\0', ConsoleKey.F9, false, false, false);
+                    for (int i = 1; i < bar.Menus.Length; i++)
+                        driver.SendKeys('\0', ConsoleKey.RightArrow, false, false, false);
+                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                    Application.MainLoop.AddTimeout(TimeSpan.FromMilliseconds(300), timeout =>
+                    {
+                        if ((int)Field("menuPage") != 1) throw new Exception("Keyboard navigation must reach the next menu page.");
+                        var action = bar.Menus[1].Action;
+                        type.GetField("menuPage", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(session, 0);
+                        window.Frame = frame;
+                        window.LayoutSubviews();
+                        type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                        action();
+                        return false;
+                    });
+                });
+                if (!result.StartsWith("\u0001NAV:")) throw new Exception("Keyboard-paged entries must remain actionable.");
+
+                result = Read(menu, () =>
+                {
+                    var items = (MenuBarItem[])type.GetMethod("NavigationItems", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    var reports = items.Single(item => item.Title.ToString() == "Reports");
+                    var devices = reports.Children.OfType<MenuBarItem>().Single(item => item.Title.ToString() == "Devices");
+                    var categories = reports.Children.OfType<MenuBarItem>().ToArray();
+                    if (!categories.Select(item => item.Title.ToString()).SequenceEqual(new[] { "Applications", "Devices", "Policies", "Scripts", "Hygiene Scanner" }) ||
+                        !categories.Take(4).Select(item => String.Join("\n", item.Children.Skip(1).Select(child => child.Title.ToString()))).SequenceEqual(reportMenuNames.Take(4)) ||
+                        !categories[4].Children.OfType<MenuBarItem>().Select(item => item.Title.ToString()).SequenceEqual(new[] { "Unused objects", "Suspicious configurations" }) ||
+                        !categories[4].Children.OfType<MenuBarItem>().Select(section => String.Join("\n", section.Children.Select(child => child.Title.ToString()))).SequenceEqual(reportMenuNames.Skip(4)))
+                        throw new Exception("Report dropdowns must match the existing report menus.");
+                    devices.Children.Single(item => item.Title.ToString() == "Hardware Models").Action();
+                });
+                if (result != "\u0001NAV:5/2/3") throw new Exception("Report submenus must target their existing report workflow.");
+
+                result = Read(menu, () =>
+                {
+                    var items = (MenuBarItem[])type.GetMethod("NavigationItems", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    var reports = items.Single(item => item.Title.ToString() == "Reports");
+                    var hygiene = reports.Children.OfType<MenuBarItem>().Single(item => item.Title.ToString() == "Hygiene Scanner");
+                    hygiene.Children.Single(item => item.Title.ToString() == "Open Hygiene Scanner").Action();
+                });
+                if (result != "\u0001NAV:5/5") throw new Exception("The Reports menu must open the Hygiene Scanner category.");
+
+                var hygieneChecks = String.Join("\n", reportMenuNames.Skip(4)).Split('\n');
+                for (int i = 0; i < hygieneChecks.Length; i++)
+                {
+                    string name = hygieneChecks[i];
+                    string route = "5/5/" + (i + 1);
+                    result = Read(menu, () =>
+                    {
+                        var items = (MenuBarItem[])type.GetMethod("NavigationItems", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                        var reports = items.Single(item => item.Title.ToString() == "Reports");
+                        var hygiene = reports.Children.OfType<MenuBarItem>().Single(item => item.Title.ToString() == "Hygiene Scanner");
+                        hygiene.Children.OfType<MenuBarItem>().SelectMany(section => section.Children).Single(item => item.Title.ToString() == name).Action();
+                    });
+                    if (result != "\u0001NAV:" + route) throw new Exception("Hygiene check must route to its existing workflow: " + name);
+                }
+
+                result = Read(menu, () =>
+                {
+                    var bar = (MenuBar)Field("menuBar");
+                    var window = (Window)Field("window");
+                    var pageField = type.GetField("menuPage", BindingFlags.NonPublic | BindingFlags.Instance);
+                    var update = type.GetMethod("UpdateMenuBar", BindingFlags.NonPublic | BindingFlags.Instance);
+                    int page = 0;
+                    while (!bar.Menus.Any(item => item.Title.ToString().TrimEnd() == "Reports"))
+                    {
+                        pageField.SetValue(session, ++page);
+                        update.Invoke(session, null);
+                    }
+                    window.LayoutSubviews();
+                    int index = Array.FindIndex(bar.Menus, item => item.Title.ToString().TrimEnd() == "Reports");
+                    int x = bar.Menus.Take(index).Sum(item => item.Title.ToString().Length + 2) + 1;
+                    var origin = ScreenOrigin(bar);
+                    var processMouse = typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + x, Y = origin.Y, Flags = MouseFlags.Button1Pressed } });
+                    if (!bar.IsMenuOpen) throw new Exception("Clicking Reports must open its native submenu.");
+                    driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
+                    driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
+                    driver.SendKeys('\0', ConsoleKey.RightArrow, false, false, false);
+                    Application.Refresh();
+                    if (!Displayed("Applications") || !Displayed("Hardware Models"))
+                        throw new Exception("Report categories and the selected category's reports must remain visible together.");
+                    for (int i = 0; i < 3; i++) driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
+                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                });
+                if (result != "\u0001NAV:5/2/3") throw new Exception("Nested report navigation must work through the native dropdown: " + result);
+
+                result = Read(menu, () =>
+                {
+                    var bar = (MenuBar)Field("menuBar");
+                    var pageField = type.GetField("menuPage", BindingFlags.NonPublic | BindingFlags.Instance);
+                    var update = type.GetMethod("UpdateMenuBar", BindingFlags.NonPublic | BindingFlags.Instance);
+                    int page = 0;
+                    while (!bar.Menus.Any(item => item.Title.ToString().TrimEnd() == "Reports"))
+                    {
+                        pageField.SetValue(session, ++page);
+                        update.Invoke(session, null);
+                    }
+                    var window = (Window)Field("window");
+                    window.LayoutSubviews();
+                    int index = Array.FindIndex(bar.Menus, item => item.Title.ToString().TrimEnd() == "Reports");
+                    int x = bar.Menus.Take(index).Sum(item => item.Title.ToString().Length + 2) + 1;
+                    var origin = ScreenOrigin(bar);
+                    var processMouse = typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + x, Y = origin.Y, Flags = MouseFlags.Button1Pressed } });
+                    var parent = Descendants(Application.Top).Single(view => view.GetType().Name == "Menu");
+                    var parentOrigin = ScreenOrigin(parent);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = parentOrigin.X + 2, Y = parentOrigin.Y + 3, Flags = MouseFlags.Button1Pressed } });
+                    Application.Refresh();
+                    if (!Displayed("Applications") || !Displayed("Hardware Models"))
+                        throw new Exception("Clicking a report category must keep its parent and child menus visible.");
+                    for (int i = 0; i < 3; i++) driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
+                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                });
+                if (result != "\u0001NAV:5/2/3") throw new Exception("A clicked category's reports must remain navigable: " + result);
+
+                result = Read(menu, () =>
+                {
+                    var bar = (MenuBar)Field("menuBar");
+                    var pageField = type.GetField("menuPage", BindingFlags.NonPublic | BindingFlags.Instance);
+                    var update = type.GetMethod("UpdateMenuBar", BindingFlags.NonPublic | BindingFlags.Instance);
+                    int page = 0;
+                    while (!bar.Menus.Any(item => item.Title.ToString().TrimEnd() == "Reports"))
+                    {
+                        pageField.SetValue(session, ++page);
+                        update.Invoke(session, null);
+                    }
+                    var window = (Window)Field("window");
+                    window.LayoutSubviews();
+                    int index = Array.FindIndex(bar.Menus, item => item.Title.ToString().TrimEnd() == "Reports");
+                    int x = bar.Menus.Take(index).Sum(item => item.Title.ToString().Length + 2) + 1;
+                    var origin = ScreenOrigin(bar);
+                    var processMouse = typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + x, Y = origin.Y, Flags = MouseFlags.Button1Pressed } });
+                    if (!bar.IsMenuOpen) throw new Exception("Clicking Reports must open its native submenu.");
+                    for (int i = 0; i < 5; i++) driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
+                    driver.SendKeys('\0', ConsoleKey.RightArrow, false, false, false);
+                    Application.Refresh();
+                    if (!Displayed("Hygiene Scanner") || !Displayed("Unused objects") || !Displayed("Suspicious configurations"))
+                        throw new Exception("The Hygiene Scanner sections must appear alongside the report categories.");
+                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                });
+                if (result != "\u0001NAV:5/5") throw new Exception("Hygiene Scanner must be reachable through the native Reports dropdown: " + result);
+
+                result = Read(menu, () =>
+                {
+                    var bar = (MenuBar)Field("menuBar");
+                    var pageField = type.GetField("menuPage", BindingFlags.NonPublic | BindingFlags.Instance);
+                    var update = type.GetMethod("UpdateMenuBar", BindingFlags.NonPublic | BindingFlags.Instance);
+                    int page = 0;
+                    while (!bar.Menus.Any(item => item.Title.ToString().TrimEnd() == "Reports"))
+                    {
+                        pageField.SetValue(session, ++page);
+                        update.Invoke(session, null);
+                    }
+                    var window = (Window)Field("window");
+                    window.LayoutSubviews();
+                    int index = Array.FindIndex(bar.Menus, item => item.Title.ToString().TrimEnd() == "Reports");
+                    int x = bar.Menus.Take(index).Sum(item => item.Title.ToString().Length + 2) + 1;
+                    var origin = ScreenOrigin(bar);
+                    var processMouse = typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + x, Y = origin.Y, Flags = MouseFlags.Button1Pressed } });
+                    var parent = Descendants(Application.Top).Single(view => view.GetType().Name == "Menu");
+                    var parentOrigin = ScreenOrigin(parent);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = parentOrigin.X + 2, Y = parentOrigin.Y + 6, Flags = MouseFlags.Button1Pressed } });
+                    Application.Refresh();
+                    if (!Displayed("Unused objects")) throw new Exception("Clicking Hygiene Scanner must open its sections.");
+                    var section = Descendants(Application.Top).Where(view => view.GetType().Name == "Menu").Last();
+                    var sectionOrigin = ScreenOrigin(section);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = sectionOrigin.X + 2, Y = sectionOrigin.Y + 3, Flags = MouseFlags.Button1Pressed } });
+                    Application.Refresh();
+                    if (!Displayed("App assignment overlap")) throw new Exception("Clicking a Hygiene Scanner section must open its checks.");
+                    var checkMenu = Descendants(Application.Top).Where(view => view.GetType().Name == "Menu").Last();
+                    var checkOrigin = ScreenOrigin(checkMenu);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = checkOrigin.X + 2, Y = checkOrigin.Y + 1, Flags = MouseFlags.Button1Pressed } });
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = checkOrigin.X + 2, Y = checkOrigin.Y + 1, Flags = MouseFlags.Button1Clicked } });
+                });
+                if (result != "\u0001NAV:5/5/7") throw new Exception("A Hygiene Scanner check must be clickable through the cascading menus.");
+
+                result = Read(selection, () =>
+                {
+                    var input = (TextField)Field("input");
+                    input.Text = "preserved";
+                    type.GetMethod("RequestNavigation", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, new object[] { "5/2/3" });
+                    if ((bool)Field("waiting")) throw new Exception("Menu navigation must leave the active view immediately.");
+                });
+                if (result != "\u0001NAV:5/2/3") throw new Exception("Direct navigation must return the selected report route.");
+
+                result = Read(selection, () =>
+                {
+                    var bar = (MenuBar)Field("menuBar");
+                    type.GetField("menuPage", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(session, 0);
+                    type.GetMethod("UpdateMenuBar", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    var origin = ScreenOrigin(bar);
+                    var processMouse = typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + 2, Y = origin.Y, Flags = MouseFlags.Button1Pressed } });
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + 2, Y = origin.Y, Flags = MouseFlags.Button1Clicked } });
+                });
+                if (result != "\u0001NAV:MAIN") throw new Exception("A menu click must immediately reach the Main Menu.");
+
+                result = Read(selection, () =>
+                {
+                    var bar = (MenuBar)Field("menuBar");
+                    type.GetField("menuPage", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(session, 0);
+                    type.GetMethod("UpdateMenuBar", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    int index = Array.FindIndex(bar.Menus, item => item.Title.ToString().TrimEnd() == "Global Search");
+                    if (index < 0) throw new Exception("The first menu page must expose Global Search.");
+                    int x = bar.Menus.Take(index).Sum(item => item.Title.ToString().Length + 2) + 1;
+                    var origin = ScreenOrigin(bar);
+                    var processMouse = typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + x, Y = origin.Y, Flags = MouseFlags.Button1Pressed } });
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + x, Y = origin.Y, Flags = MouseFlags.Button1Clicked } });
+                });
+                if (result != "\u0001NAV:1") throw new Exception("A Global Search click must immediately reach its workflow.");
+
+                result = Read(selection, () =>
+                {
+                    var bar = (MenuBar)Field("menuBar");
+                    var pageField = type.GetField("menuPage", BindingFlags.NonPublic | BindingFlags.Instance);
+                    var update = type.GetMethod("UpdateMenuBar", BindingFlags.NonPublic | BindingFlags.Instance);
+                    int page = 0;
+                    while (!bar.Menus.Any(item => item.Title.ToString().TrimEnd() == "Reports"))
+                    {
+                        pageField.SetValue(session, ++page);
+                        update.Invoke(session, null);
+                    }
+                    var window = (Window)Field("window");
+                    window.LayoutSubviews();
+                    int index = Array.FindIndex(bar.Menus, item => item.Title.ToString().TrimEnd() == "Reports");
+                    int x = bar.Menus.Take(index).Sum(item => item.Title.ToString().Length + 2) + 1;
+                    var origin = ScreenOrigin(bar);
+                    var processMouse = typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic);
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + x, Y = origin.Y, Flags = MouseFlags.Button1Pressed } });
+                    if (!bar.IsMenuOpen) throw new Exception("Reports must open its submenu from an active workflow.");
+                    for (int i = 0; i < 5; i++) driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
+                    driver.SendKeys('\0', ConsoleKey.RightArrow, false, false, false);
+                    for (int i = 0; i < 2; i++) driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
+                    driver.SendKeys('\0', ConsoleKey.RightArrow, false, false, false);
+                    for (int i = 0; i < 9; i++) driver.SendKeys('\0', ConsoleKey.DownArrow, false, false, false);
+                    Application.Refresh();
+                    if (!Displayed("Policies without descriptions"))
+                        throw new Exception("The last Hygiene Scanner check must remain visible and reachable.");
+                    driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                });
+                if (result != "\u0001NAV:5/5/16") throw new Exception("A Hygiene Scanner check must navigate immediately.");
+
+                result = Read(selection, () =>
                 {
                     AssertInputBorder();
                     var tabs = (TabView)Field("tabs");
@@ -230,6 +682,9 @@ namespace Intuner.TerminalGui.Tests
                     var popup = (FrameView)Field("recordDetailsPopup");
                     if (popup == null)
                         throw new Exception("SPACE must open details for a selected record in any native data table.");
+                    type.GetMethod("RequestNavigation", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, new object[] { "MAIN" });
+                    if (!(bool)Field("waiting") || ((MenuBar)Field("menuBar")).Enabled)
+                        throw new Exception("Record details must continue to block menu navigation while open.");
                     var detailsView = Descendants(popup).OfType<TextView>().Single();
                     var details = detailsView.Text.ToString().Replace("\r\n", "\n").Replace("\r", "\n");
                     if (!details.Contains("Number:\n2") || !details.Contains("Name:\nTest device 2") ||
@@ -449,6 +904,8 @@ namespace Intuner.TerminalGui.Tests
                     driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
                     if (Field("menuHelpPopup") != null || !table.HasFocus || table.SelectedRow != 0)
                         throw new Exception("Closing help must restore menu focus and selection without invoking the action.");
+                    if (Field("menuBar") == null || !((MenuBar)Field("menuBar")).Enabled)
+                        throw new Exception("Closing help must restore the menu bar.");
                     driver.SendKeys('\0', ConsoleKey.F1, false, false, false);
                     var originalFrame = window.Frame;
                     window.Frame = new Rect(0, 0, originalFrame.Width, 9);
@@ -459,7 +916,8 @@ namespace Intuner.TerminalGui.Tests
                     window.Frame = originalFrame;
                     window.LayoutSubviews();
                     type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
-                    if (((View)Field("sizeWarning")).Visible || table.SelectedRow != 0)
+                    if (((View)Field("sizeWarning")).Visible || table.SelectedRow != 0 ||
+                        Field("menuBar") == null || !((MenuBar)Field("menuBar")).Enabled)
                         throw new Exception("Restoring the terminal must retain the menu selection.");
                     driver.SendKeys('\0', ConsoleKey.UpArrow, false, false, false);
                     if (table.SelectedRow != 2) throw new Exception("Main menu Up must wrap to the last action.");
@@ -538,6 +996,19 @@ namespace Intuner.TerminalGui.Tests
                         }
                         var paletteType = sessionType.Assembly.GetType(sessionType.Namespace + ".ThemePalette", true);
                         var foregroundMethod = paletteType.GetMethod("Foreground", BindingFlags.Public | BindingFlags.Static);
+                        var bar = (MenuBar)Field("menuBar");
+                        var barOrigin = ScreenOrigin(bar);
+                        int separatorColor = driver.MakeAttribute((Color)foregroundMethod.Invoke(null, new object[] { Color.Gray }), background).Value;
+                        int navigationColor = driver.MakeAttribute((Color)foregroundMethod.Invoke(null, new object[] { Color.BrightCyan }), background).Value;
+                        int offset = 0;
+                        for (int i = 0; i < bar.Menus.Length - 1; i++)
+                        {
+                            offset += bar.Menus[i].Title.ToString().Length + 2;
+                            if (!PaintedAt(barOrigin.X + offset - 1, barOrigin.Y, "|", separatorColor))
+                                throw new Exception("Menu items must have theme-colored separators in " + theme + ".");
+                        }
+                        if (!PaintedAt(barOrigin.X + 1, barOrigin.Y, bar.Menus[0].Title.ToString().TrimEnd(), navigationColor))
+                            throw new Exception("Menu labels must use the theme's navigation color in " + theme + ".");
                         if (theme == "Monokai" &&
                             ((Color)foregroundMethod.Invoke(null, new object[] { Color.BrightMagenta }) != Color.Blue ||
                                 (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightBlue }) != Color.Magenta))
@@ -783,7 +1254,7 @@ namespace Intuner.TerminalGui.Tests
                     if (!Painted("DEVICE DETAILS", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
                         throw new Exception("The selected tab must remain cyan when the tab bar has focus.");
                     if (!Painted("VIEW: ", driver.MakeAttribute(Color.White, Color.Black).Value) ||
-                        !Painted("Device Lookup", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value) ||
+                        !Painted("Devices", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value) ||
                         !Painted(" > ", driver.MakeAttribute(Color.White, Color.Black).Value) ||
                         !Painted("Native test", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
                         throw new Exception("Breadcrumb labels must be cyan and separators white.");
@@ -1032,13 +1503,16 @@ namespace Intuner.TerminalGui.Tests
                     window.Redraw(window.Bounds);
                     if (tabs.SelectedTab.Text.ToString().Trim() != "Licenses (1)" ||
                         !Painted("Licenses", driver.MakeAttribute(Color.BrightCyan, Color.Black).Value))
-                        throw new Exception("The selected action tab must remain visible when the tab bar overflows.");
+                        throw new Exception(String.Format("The selected action tab must remain visible when the tab bar overflows: selected={0}, tabs={1}, offset={2}, body={3}, bounds={4}, lastHeight={5}, footer={6}, border={7}.", tabs.SelectedTab.Text, tabs.Frame, tabs.TabScrollOffset, ((View)Field("body")).Frame, window.Bounds, Field("lastHeight"), Field("fullFooterHeight"), Field("hasInputBorder")));
+                    if (((View)Field("body")).Frame.Height < 2 || ((View)Field("footerView")).Visible)
+                        throw new Exception("Compact editable views must retain their content viewport by hiding footer hints.");
                     tabs.SelectedTab = tabs.Tabs.First();
                     tabs.EnsureSelectedTabIsVisible();
                     if (tabs.TabScrollOffset != 0) throw new Exception("The default tab must remain reachable when the tab bar overflows.");
                     window.Frame = userWindowFrame;
                     window.LayoutSubviews();
                     type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+                    if (!((View)Field("footerView")).Visible) throw new Exception("Footer hints must return when the terminal is enlarged.");
                     driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
                 });
                 if (result != "ESC") throw new Exception("Overflowing user tabs must remain navigable.");
@@ -1235,7 +1709,7 @@ namespace Intuner.TerminalGui.Tests
 
                 var selectionFilter = Activator.CreateInstance(selection.GetType());
                 foreach (var field in selection.GetType().GetFields()) field.SetValue(selectionFilter, field.GetValue(selection));
-                selectionFilter.GetType().GetField("View").SetValue(selectionFilter, "Device Lookup -> Filter smoke");
+                selectionFilter.GetType().GetField("View").SetValue(selectionFilter, "Devices -> Filter smoke");
                 selectionFilter.GetType().GetField("Grids").SetValue(selectionFilter, copiedGrids);
                 selectionFilter.GetType().GetField("LiveFilter").SetValue(selectionFilter, true);
                 selectionFilter.GetType().GetField("SeparateLiveFilter").SetValue(selectionFilter, true);
@@ -1267,9 +1741,15 @@ namespace Intuner.TerminalGui.Tests
                     var original = window.Frame;
                     window.Frame = new Rect(0, 0, 56, 12);
                     window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
                     if (!input.Visible || !filter.Visible) throw new Exception("Both selection inputs must remain visible at minimum size.");
+                    var compactBody = (View)Field("body");
+                    var compactPrompt = (View)Field("promptView");
+                    if (compactBody.Frame.Height < 2 || compactBody.Frame.Y + compactBody.Frame.Height > compactPrompt.Frame.Y)
+                        throw new Exception("The compact filter layout must preserve content without overlapping its prompt.");
                     window.Frame = original;
                     window.LayoutSubviews();
+                    type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
                 if (result != "199") throw new Exception("Filtering must select the original displayed row number.");
@@ -1319,7 +1799,7 @@ namespace Intuner.TerminalGui.Tests
 
                 var editableReload = Activator.CreateInstance(selection.GetType());
                 foreach (var field in selection.GetType().GetFields()) field.SetValue(editableReload, field.GetValue(selection));
-                editableReload.GetType().GetField("View").SetValue(editableReload, "User Lookup");
+                editableReload.GetType().GetField("View").SetValue(editableReload, "Users");
                 editableReload.GetType().GetField("LiveFilter").SetValue(editableReload, false);
                 editableReload.GetType().GetField("SeparateLiveFilter").SetValue(editableReload, false);
                 editableReload.GetType().GetField("EditableReload").SetValue(editableReload, true);
@@ -1469,7 +1949,15 @@ namespace Intuner.TerminalGui.Tests
                 if (result != "ESC") throw new Exception("Escape must return to the workflow.");
                 type.GetMethod("Busy").Invoke(session, new[] { selection });
                 int firstFrame = 0;
-                Dispatch(() => { AssertNoInputBorder(); firstFrame = (int)Field("frame"); });
+                Dispatch(() =>
+                {
+                    AssertNoInputBorder();
+                    if (((MenuBar)Field("menuBar")).Enabled) throw new Exception("The menu bar must be disabled while data is loading.");
+                    var answerBefore = Field("answer");
+                    type.GetMethod("RequestNavigation", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, new object[] { "MAIN" });
+                    if (!Object.Equals(answerBefore, Field("answer"))) throw new Exception("Busy views must not navigate.");
+                    firstFrame = (int)Field("frame");
+                });
                 Thread.Sleep(350);
                 Dispatch(() =>
                 {

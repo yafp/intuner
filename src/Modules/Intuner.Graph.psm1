@@ -401,7 +401,7 @@ function Test-GraphAccess {
 				Write-Host 'Ask an administrator to grant the required application permissions to this app, then reconnect.' -ForegroundColor Yellow
 			}
 			else {
-				Write-Host 'In Main Menu > About Intuner, use the action to request all missing listed permissions; administrator approval may be needed.' -ForegroundColor Yellow
+				Write-Host 'In Main Menu > About, use the action to request all missing listed permissions; administrator approval may be needed.' -ForegroundColor Yellow
 				Write-Host 'After approval, use the reconnect action to load all listed permissions.' -ForegroundColor Yellow
 			}
 			[void](Read-IntunerInput -Prompt 'Press ENTER to return: ')
@@ -636,7 +636,7 @@ function Start-IntunerGraphScopeRequest {
 	  .EXAMPLE
 		  Get-Help Start-IntunerGraphScopeRequest -Full
 	  .NOTES
-		  No access token is passed to the child process. Use the reconnect action in About Intuner after consent to load newly granted scopes.
+		  No access token is passed to the child process. Use the reconnect action in About after consent to load newly granted scopes.
 	  .LINK
 		  https://learn.microsoft.com/powershell/module/microsoft.graph.authentication/connect-mggraph
 	  #>

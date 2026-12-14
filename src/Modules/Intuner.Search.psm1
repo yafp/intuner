@@ -379,9 +379,9 @@ function Write-IntunerCatalogSearchResults {
 function Show-IntunerGlobalSearch {
 	<#
 	.SYNOPSIS
-	    Runs the Global Search or Settings Catalog Lookup workflow.
+	    Runs the Global Search or Settings Catalog workflow.
 	.DESCRIPTION
-	    Global Search accepts immediate category shortcuts, 0 for ALL or M for comma-separated numbers. Selecting only Devices opens Device Lookup directly. CatalogOnly searches the Settings Catalog reference category. Both search workflows accept words and quoted phrases, check only required read scopes, use the shared spinner, and rank matches.
+	    Global Search accepts immediate category shortcuts, 0 for ALL or M for comma-separated numbers. Selecting only Devices opens Devices directly. CatalogOnly searches the Settings Catalog reference category. Both search workflows accept words and quoted phrases, check only required read scopes, use the shared spinner, and rank matches.
 	.PARAMETER catalogOnly
 	    Search only available Settings Catalog definitions instead of showing the Global Search category menu.
 	.EXAMPLE
@@ -396,7 +396,7 @@ function Show-IntunerGlobalSearch {
 	    https://learn.microsoft.com/graph/api/overview?view=graph-rest-beta
 	#>
 	param([switch]$catalogOnly)
-	$searchView = if ($catalogOnly) { 'Settings Catalog Lookup' } else { 'Global Search' }
+	$searchView = if ($catalogOnly) { 'Settings Catalog' } else { 'Global Search' }
 	Show-IntunerHeader -View $searchView
 	if ($catalogOnly) {
 		$selectedCategories = @(Get-IntunerCatalogSettingsCategory)
@@ -446,7 +446,7 @@ function Show-IntunerGlobalSearch {
 	$highlightTerm = ($queryTerms | ForEach-Object { [string]$_.Text }) -join ' '
 	try { $results = @(Invoke-WithSpinner -Action { Get-IntunerSearchResults -Categories $selectedCategories -SearchTerm $searchTerm.Trim() }) }
 	catch {
-		Write-Host ('{0} failed: {1}' -f $(if ($catalogOnly) { 'Settings Catalog Lookup' } else { 'Global Search' }), (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red
+		Write-Host ('{0} failed: {1}' -f $(if ($catalogOnly) { 'Settings Catalog' } else { 'Global Search' }), (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red
 		$irNavigationChoice = ''
 		Wait-IntunerReport -ReturnMenu 'Main Menu' -AllowNextSearch -NavigationChoice ([ref]$irNavigationChoice)
 		if ($irNavigationChoice -eq 'R') { $script:irSearchInventoryCache = @{} }

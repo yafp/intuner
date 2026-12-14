@@ -274,12 +274,12 @@ try {
 		$irAcknowledgements.Clear()
 		if (Test-GraphAccess -RequiredScopes @('User.Read.All', 'Device.Read.All', 'Group.Read.All')) { throw 'Missing permissions must block access.' }
 		$irText = $irAccessMessages -join ' '
-		if ($irText -notmatch 'Device\.Read\.All' -or $irText -notmatch 'Group\.Read\.All' -or $irText -match 'User\.Read\.All' -or $irText -notmatch 'About Intuner' -or $irText -notmatch 'all missing listed' -or $irText -notmatch 'reconnect action' -or $irAcknowledgements.Count -ne 1) { throw 'Delegated missing-scope feedback must identify only missing scopes and explain the explicit About workflow.' }
+		if ($irText -notmatch 'Device\.Read\.All' -or $irText -notmatch 'Group\.Read\.All' -or $irText -match 'User\.Read\.All' -or $irText -notmatch 'About' -or $irText -notmatch 'all missing listed' -or $irText -notmatch 'reconnect action' -or $irAcknowledgements.Count -ne 1) { throw 'Delegated missing-scope feedback must identify only missing scopes and explain the explicit About workflow.' }
 		$irProbe.Context.AuthType = 'AppOnly'
 		$irAccessMessages.Clear()
 		if (Test-GraphAccess -RequiredScopes @('Device.Read.All')) { throw 'Missing application permissions must block access.' }
 		$irText = $irAccessMessages -join ' '
-		if ($irText -notmatch 'application permissions' -or $irText -notmatch 'administrator' -or $irText -match 'About Intuner') { throw 'Application permission feedback must direct the user to an administrator, not delegated consent.' }
+		if ($irText -notmatch 'application permissions' -or $irText -notmatch 'administrator' -or $irText -match 'About') { throw 'Application permission feedback must direct the user to an administrator, not delegated consent.' }
 		$irProbe.Context.AuthType = 'UserProvidedAccessToken'
 		$irAccessMessages.Clear()
 		if (Test-GraphAccess -RequiredScopes @('Device.Read.All')) { throw 'Missing token permissions must block access.' }
@@ -358,7 +358,7 @@ try {
 		if ($functionBodies['Show-DeviceLookupMenu'] -notmatch '\* = wildcard' -or $functionBodies['Show-UserLookupMenu'] -notmatch '\* = wildcard' -or
 			$functionBodies['Get-IntunerUserDevices'] -notmatch 'serialNumber' -or
 			$functionBodies['Get-IntunerUserDevices'] -notmatch 'Serial = \$device\.serialNumber' -or
-			$functionBodies['Invoke-UserLookup'] -notmatch "'Name', 'Serial'") { throw 'Device Lookup must explain * wildcards and user device results must include serial numbers.' }
+			$functionBodies['Invoke-UserLookup'] -notmatch "'Name', 'Serial'") { throw 'Devices must explain * wildcards and user device results must include serial numbers.' }
 	}
 }
 catch { $failures.Add(('Substring lookup core regression: {0}' -f $_.Exception.Message)) }
@@ -538,16 +538,16 @@ try {
 			$irTest.Requests.Clear(); $irTest.Rows.Clear(); $irTest.Events.Clear()
 			if ($irCollection -eq 'users') { Show-UserLookupMenu } else { Show-DeviceLookupMenu }
 			if (($irTest.Events -join ',') -ne 'prompt' -or $irTest.Requests.Count -ne 0 -or $irTest.Rows.Count -ne 0) {
-				throw 'User Lookup must show its search prompt without loading or rendering directory totals.'
+				throw 'Users must show its search prompt without loading or rendering directory totals.'
 			}
 		}
 		$irTest.Requests.Clear(); $irTest.Rows.Clear(); $irTest.Events.Clear()
 		Show-DeviceLookupMenu
-		if ($irTest.View -ne 'Device Lookup') { throw 'Device Lookup must use the concise heading.' }
-		if (($irTest.Events -join ',') -ne 'prompt' -or $irTest.Requests.Count -ne 0 -or $irTest.Rows.Count -ne 0) { throw 'Device Lookup must show its search prompt without loading or rendering counts.' }
+		if ($irTest.View -ne 'Devices') { throw 'Devices must use the concise heading.' }
+		if (($irTest.Events -join ',') -ne 'prompt' -or $irTest.Requests.Count -ne 0 -or $irTest.Rows.Count -ne 0) { throw 'Devices must show its search prompt without loading or rendering counts.' }
 		[void](Find-IntunerLookupMatches -Collection devices -SearchTerm '*' -Select $script:irDeviceLookupSelect)
 		if ($irTest.Requests.Count -ne 2 -or @($irTest.Requests | Where-Object { $_.Uri -match '/\$count' }).Count -ne 0) {
-			throw 'Device Lookup must defer its managed-device inventory query until the user starts a search.'
+			throw 'Devices must defer its managed-device inventory query until the user starts a search.'
 		}
 		foreach ($irMode in @('Empty', 'Failure', 'PageFailure')) {
 			$irTest.Mode = $irMode; $irTest.Rows.Clear(); $irTest.Messages.Clear()

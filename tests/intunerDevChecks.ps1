@@ -49,10 +49,10 @@ foreach ($category in $categories) {
 '@)
 $irDeviceLookupBenchmark = [scriptblock]::Create(@'
 param($DeviceId, $AppId, $EntraDeviceId, $UserId)
-if ([string]::IsNullOrWhiteSpace($DeviceId)) { throw 'Device Lookup benchmark requires -BenchmarkDeviceId.' }
+if ([string]::IsNullOrWhiteSpace($DeviceId)) { throw 'Devices benchmark requires -BenchmarkDeviceId.' }
 $requiredScopes = @(Get-IntunerAssignmentRequiredScopes -AdditionalScopes @($script:deviceLookupScopes + $script:policyReportScopes + $script:appReportScopes + $script:scriptReportScopes))
 if (-not (Test-GraphAccess -RequiredScopes $requiredScopes -NoWaitOnMissingScopes)) {
-	throw 'Device Lookup benchmark requires an existing Graph connection with the lookup, policy, app, script and assignment scopes.'
+	throw 'Devices benchmark requires an existing Graph connection with the lookup, policy, app, script and assignment scopes.'
 }
 $device = [uri]::EscapeDataString($DeviceId)
 $sources = @(
@@ -99,7 +99,7 @@ foreach ($source in $sources) {
 $irLookupAuditBenchmark = [scriptblock]::Create(@'
 $requiredScopes = @($script:userLookupScopes + $script:auditHistoryScopes | Sort-Object -Unique)
 if (-not (Test-GraphAccess -RequiredScopes $requiredScopes -NoWaitOnMissingScopes)) {
-	throw 'User Lookup and Audit benchmark requires an existing Graph connection with user and Intune audit read scopes.'
+	throw 'Users and Audit benchmark requires an existing Graph connection with user and Intune audit read scopes.'
 }
 $since = [datetimeoffset]::UtcNow.AddDays(-7).ToString('yyyy-MM-ddTHH:mm:ssZ')
 $filter = [uri]::EscapeDataString('activityDateTime ge ' + $since)
@@ -215,11 +215,11 @@ if ($DeviceLookupPageBenchmark -and $failures.Count -eq 0) {
 			Write-Output ('{0} | top={1} | requests={2} pages={3} retries={4} throttles={5} items={6} elapsedMs={7}' -f $row.Endpoint, $row.PageSize, $row.Requests, $row.Pages, $row.Retries, $row.Throttles, $row.Items, $row.ElapsedMs)
 			if ($row.Error) {
 				Write-Output ('  ERROR: {0}' -f $row.Error)
-				$failures.Add(('Device Lookup page benchmark failed for {0}, top={1}.' -f $row.Endpoint, $row.PageSize))
+				$failures.Add(('Devices page benchmark failed for {0}, top={1}.' -f $row.Endpoint, $row.PageSize))
 			}
 		}
 	}
-	catch { $failures.Add(('Device Lookup page benchmark: {0}' -f $_.Exception.Message)) }
+	catch { $failures.Add(('Devices page benchmark: {0}' -f $_.Exception.Message)) }
 	finally { if ($null -ne $irBenchmarkModule) { Remove-Module -ModuleInfo $irBenchmarkModule -Force -ErrorAction SilentlyContinue } }
 }
 

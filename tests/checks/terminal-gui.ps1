@@ -68,7 +68,7 @@ try {
 		function Write-Host { param($Object, $ForegroundColor) $events.Add([string]$Object) }
 		$menu = [System.Collections.Generic.List[string]]::new()
 		$answers = [System.Collections.Generic.Queue[string]]::new()
-		foreach ($answer in @('1', '2', 'T', '3', '4', '5', '6', '7', 'A', 'H', 'S', '2', '3', '4', '5', '1', 'ESC', 'E')) { $answers.Enqueue($answer) }
+		foreach ($answer in @('1', '2', 'T', '3', '4', '5', '6', 'A', 'H', 'S', '2', '3', '4', '5', '1', 'ESC', 'E')) { $answers.Enqueue($answer) }
 		$script:irTheme = 'Transylvania'
 		$script:irThemeOptions = @('Dracula', 'Monokai', 'Old-School', 'Redmondish', 'Transylvania')
 		$script:irThemePreferenceWarning = ''
@@ -122,16 +122,16 @@ try {
 			$script:irThemePreferencePath = $originalThemePreferencePath
 			$script:irThemePreferenceWarning = ''
 		}
-		if ($menu[1] -ne '2|Device Lookup' -or $menu[2] -ne '3|User Lookup' -or @($menu | Where-Object { $_ -like 'T|*' }).Count -ne 0 -or
-			$menu[-8] -ne 'Spacer' -or $menu[-7] -ne 'A|About Intuner' -or $menu[-6] -ne 'S|Settings' -or $menu[-5] -ne 'H|Intune Service Health' -or
-			$menu[-4] -ne "P|Microsoft - What's new in Production" -or $menu[-3] -ne "D|Microsoft - What's new in Development" -or
-			$menu[-2] -ne 'Spacer' -or $menu[-1] -ne 'E|Exit Intuner' -or
+		if ($menu[1] -ne '2|Devices' -or $menu[2] -ne '3|Users' -or @($menu | Where-Object { $_ -like 'T|*' }).Count -ne 0 -or
+			$menu[-7] -ne 'Spacer' -or $menu[-6] -ne 'A|About' -or $menu[-5] -ne 'S|Settings' -or $menu[-4] -ne 'H|Intune Service Health' -or
+			$menu[-3] -ne 'N|Intune News' -or
+			$menu[-2] -ne 'Spacer' -or $menu[-1] -ne 'E|Exit' -or
 			$script:irTerminalGuiActive -or $null -ne $script:irTerminalGuiSession -or $events[-1] -ne 'Disposed') {
 			throw 'The main menu must show the requested groups and exit row, then release its native session.'
 		}
 		if (@($events | Where-Object { $_ -eq 'Native lookup opened' }).Count -ne 1 -or 'Invalid menu selection.' -notin $events) { throw 'Only the standard device lookup shortcut must open the shared native workflow.' }
 		if (($themeSelections -join ',') -ne 'Transylvania,Monokai,Old-School,Redmondish,Transylvania,Dracula' -or $themePrompts.Count -ne 6 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme or preference with ENTER: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
-		foreach ($event in @('User lookup opened', 'Catalog lookup opened', 'Reports opened', 'Audit opened', 'Hygiene opened', 'About opened', 'Search opened', 'Health opened')) {
+		foreach ($event in @('User lookup opened', 'Catalog lookup opened', 'Reports opened', 'Audit opened', 'About opened', 'Search opened', 'Health opened')) {
 			if (@($events | Where-Object { $_ -eq $event }).Count -ne 1) { throw ('Native main menu did not invoke {0} exactly once.' -f $event) }
 		}
 		function Connect-IntunerGraph { throw 'Expected startup failure' }
@@ -167,6 +167,119 @@ try {
 			'Search opened' -in $events -or $script:irTerminalGuiActive -or $null -ne $script:irTerminalGuiSession) {
 			throw 'Declining first-use Graph sign-in must return to the Main Menu without opening the feature or closing INTUNER.'
 		}
+		$menu.Clear(); $events.Clear()
+		function Connect-IntunerGraph { return $true }
+		function Show-DeviceLookupMenu {
+			try { $script:irMenuNavigation = '5/2/3'; break intunerWorkflow }
+			finally { $events.Add('Lookup cleanup') }
+		}
+		function Show-ReportCategoriesMenu {
+			if ($script:irMenuSelections['Reports -> Report Categories'] -ne '2' -or
+				$script:irMenuSelections['Reports -> Devices'] -ne '3') { throw 'Report navigation route was not passed to its existing menus.' }
+			$events.Add('Routed to hardware models')
+		}
+		$answers.Enqueue('2'); $answers.Enqueue('E')
+		Start-Intuner
+		if ('Lookup cleanup' -notin $events -or 'Routed to hardware models' -notin $events -or $events[-1] -ne 'Disposed') {
+			throw 'Menu navigation must unwind the current workflow and route through normal report navigation.'
+		}
+		$menu.Clear(); $events.Clear()
+		function Show-DeviceLookupMenu {
+			try { $script:irMenuNavigation = '5/5'; break intunerWorkflow }
+			finally { $events.Add('Lookup cleanup') }
+		}
+		function Show-ReportCategoriesMenu {
+			if ($script:irMenuSelections['Reports -> Report Categories'] -ne '5') { throw 'Hygiene navigation must select the report category.' }
+			$events.Add('Routed to hygiene')
+		}
+		$answers.Enqueue('2'); $answers.Enqueue('E')
+		Start-Intuner
+		if ('Lookup cleanup' -notin $events -or 'Routed to hygiene' -notin $events -or $events[-1] -ne 'Disposed') {
+			throw 'Hygiene navigation must unwind the workflow and route through report categories.'
+		}
+		$menu.Clear(); $events.Clear()
+		function Show-DeviceLookupMenu { $script:irMenuNavigation = '5/5/10'; break intunerWorkflow }
+		function Show-ReportCategoriesMenu {
+			if ($script:irMenuSelections['Reports -> Report Categories'] -ne '5' -or
+				$script:irMenuSelections['Reports -> Hygiene Scanner'] -ne '10') { throw 'Hygiene check navigation must select the category and check.' }
+			$events.Add('Routed to hygiene check')
+		}
+		$answers.Enqueue('2'); $answers.Enqueue('E')
+		Start-Intuner
+		if ('Routed to hygiene check' -notin $events -or $events[-1] -ne 'Disposed') {
+			throw 'Hygiene check navigation must unwind to the existing scanner workflow.'
+		}
+		$menu.Clear(); $events.Clear()
+		function Show-DeviceLookupMenu {
+			try { $script:irMenuNavigation = 'MAIN'; break intunerWorkflow }
+			finally { $events.Add('Lookup cleanup') }
+		}
+		$answers.Enqueue('2'); $answers.Enqueue('E')
+		Start-Intuner
+		if ('Lookup cleanup' -notin $events -or @($events | Where-Object { $_ -eq 'Main Menu' }).Count -ne 2 -or
+			'Invalid menu selection.' -in $events -or $events[-1] -ne 'Disposed') {
+			throw 'Main Menu navigation must unwind the current workflow and redisplay the Main Menu.'
+		}
+		$definition = $functions | Where-Object Name -eq 'Read-IntunerInput' | Select-Object -First 1
+		Set-Item -LiteralPath 'Function:\Read-IntunerInput' -Value $definition.Body.GetScriptBlock()
+		$script:irTerminalGuiActive = $true
+		$script:reportSelections = $null
+		$script:irUiView = 'Devices'
+		$script:irMenuSelections = @{}
+		$script:irTerminalGuiSession = [pscustomobject]@{}
+		$script:irTerminalGuiSession | Add-Member ScriptMethod Read { param($screen) return ([string][char]1 + 'NAV:5/2/3') }
+		$interrupted = $false
+		:captureNavigation while ($true) {
+			:intunerWorkflow while ($true) {
+				try { [void](Read-IntunerInput -Prompt 'Search: '); throw 'Navigation did not interrupt input.' }
+				catch { throw 'Navigation must not be handled as a workflow error.' }
+				finally { $interrupted = $true }
+			}
+			break captureNavigation
+		}
+		if (-not $interrupted -or $script:irMenuNavigation -ne '5/2/3') { throw 'Navigation must run workflow cleanup without being caught as an error.' }
+		$script:irMenuSelections = @{ 'Reports -> Report Categories' = '2'; 'Reports -> Devices' = '3' }
+		$script:irUiView = 'Reports -> Report Categories'
+		if ((Read-IntunerInput -Prompt 'Select a category: ' -SingleKey) -ne '2') { throw 'Report category route must select the existing menu choice.' }
+		$script:irUiView = 'Reports -> Devices'
+		if ((Read-IntunerInput -Prompt 'Select an option: ' -SingleKey) -ne '3' -or $script:irMenuSelections.Count -ne 0) { throw 'Report route must select the existing report once.' }
+		foreach ($name in @('Show-ReportCategoriesMenu', 'Show-DeviceReportsMenu')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
+		}
+		function Show-IntunerHeader { param($View) $script:irUiView = $View }
+		function Invoke-IntunerReport { param($Action) & $Action }
+		function Show-HardwareModelsReport { $events.Add('Hardware report invoked') }
+		$script:irTerminalGuiSession = [pscustomobject]@{}
+		$script:irTerminalGuiSession | Add-Member ScriptMethod Read { param($screen) return 'ESC' }
+		$script:irMenuSelections = @{ 'Reports -> Report Categories' = '2'; 'Reports -> Devices' = '3' }
+		Show-ReportCategoriesMenu
+		if ('Hardware report invoked' -notin $events -or $script:irMenuSelections.Count -ne 0) {
+			throw 'A report menu route must invoke the existing report workflow and preserve normal return navigation.'
+		}
+		$events.Clear()
+		function Import-IntunerFeatureModules { param($Group) $events.Add("Imported $Group") }
+		$script:irMenuSelections = @{ 'Reports -> Report Categories' = '5' }
+		Show-ReportCategoriesMenu
+		if ('Imported Hygiene' -notin $events -or 'Hygiene opened' -notin $events -or $script:irMenuSelections.Count -ne 0) {
+			throw 'The Hygiene Scanner category must load its feature and open its existing menu.'
+		}
+		$definition = $functions | Where-Object Name -eq 'Show-IntunerHygieneMenu' | Select-Object -First 1
+		Set-Item -LiteralPath 'Function:\Show-IntunerHygieneMenu' -Value $definition.Body.GetScriptBlock()
+		function Get-IntunerHygieneChecks { 1..16 | ForEach-Object { @{ Id = $_; Section = 'Checks'; Name = "Check $_" } } }
+		function Write-IntunerBold { param($Text, $ForegroundColor) }
+		function Show-IntunerHygieneScan { param($Checks) $events.Add("Hygiene check $($Checks[0].Id)") }
+		foreach ($id in @(1, 10, 16)) {
+			$events.Clear()
+			$script:irMenuSelections = @{ 'Reports -> Report Categories' = '5'; 'Reports -> Hygiene Scanner' = [string]$id }
+			Show-ReportCategoriesMenu
+			if ("Hygiene check $id" -notin $events -or $script:irMenuSelections.Count -ne 0) {
+				throw "Hygiene submenu route must invoke check $id through the existing scanner."
+			}
+		}
+		$script:irTerminalGuiActive = $false
+		$script:irTerminalGuiSession = $null
+		$script:irMenuSelections = $null
 	}
 }
 catch { $failures.Add(('Terminal.Gui adapter core regression: {0}' -f $_.Exception.Message)) }
@@ -313,7 +426,7 @@ if ($TerminalGuiSmokeTest) {
 			if ($script:irTerminalGuiSessionType -ne $originalBridge) { throw 'Returning to an already loaded bridge version must reuse it.' }
 			$script:irTheme = 'Transylvania'
 			$script:irTenantDisplayName = 'Example Tenant'
-			Show-IntunerHeader -View 'Device Lookup -> Native test'
+			Show-IntunerHeader -View 'Devices -> Native test'
 			$rows = @(1..200 | ForEach-Object {
 				$state = if ($_ -eq 1) { 'failed' } elseif ($_ -eq 2) { 'compliant' } elseif ($_ -eq 3) { 'pending' } else { 'compliant' }
 				[pscustomobject]@{ Number = $_; Name = "Test device $_"; State = $state }
@@ -334,7 +447,7 @@ if ($TerminalGuiSmokeTest) {
 				$actions.Shortcuts[1].Key -ne '2' -or $actions.Shortcuts[1].Action -ne 'C') {
 				throw 'Native numeric shortcuts must preserve the existing action handler.'
 			}
-			Show-IntunerHeader -View 'User Lookup -> Native test'
+			Show-IntunerHeader -View 'Users -> Native test'
 			Write-IntunerSearchMatch -Rows @([pscustomobject]@{ Number = 1; Name = 'User'; UPN = 'user@example.invalid'; State = 'enabled' }) -SearchTerm 'user'
 			$userScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select a user number: ' -SingleKey
 			if ($userScreen.Grids.Count -ne 1 -or -not $userScreen.Grids[0].ActivateNumber -or
@@ -360,7 +473,7 @@ if ($TerminalGuiSmokeTest) {
 				$reportScreen.Grids[2].DetailLinkUrls[0] -ne 'https://learn.microsoft.com/graph/api/resources/intune-deviceconfig-devicemanagementconfigurationsettingdefinition?view=graph-rest-beta') {
 				throw 'Native reports must retain distinct count groups and catalog setting details.'
 			}
-			Show-IntunerHeader -View 'Settings Catalog Lookup -> Available Catalog Settings -> network'
+			Show-IntunerHeader -View 'Settings Catalog -> Available Catalog Settings -> network'
 			Write-IntunerBold -Text 'Available Catalog Settings: 2 detected' -ForegroundColor Cyan
 			Write-IntunerCatalogSearchResults -Rows @(
 				[pscustomobject]@{ Rank = 1; Name = 'Setting one'; Category = 'Network'; Type = 'Policy'; Description = 'Details'; Id = 'setting-one' }
@@ -496,7 +609,7 @@ if ($TerminalGuiSmokeTest) {
 			if ($healthWarning.Notice -notmatch 'review Overall Status') {
 				throw 'Health warnings must point to the Overall Status tab.'
 			}
-			Show-IntunerHeader -View 'About Intuner'
+			Show-IntunerHeader -View 'About'
 			Write-Host 'INTUNER metadata'
 			Write-IntunerTable -Rows @(
 				[pscustomobject]@{ Scope = 'User.Read.All'; Status = 'In session'; URL = 'https://example.com/first' }
@@ -515,7 +628,7 @@ if ($TerminalGuiSmokeTest) {
 				throw 'About warnings must point to the Overview tab.'
 			}
 			$aboutScreen.Grids[0].LinkUrls = @('https://example.com/first')
-			Show-IntunerHeader -View 'User Lookup -> Native tabs'
+			Show-IntunerHeader -View 'Users -> Native tabs'
 			Write-IntunerTable -Rows @([pscustomobject]@{ Property = 'Name'; Value = 'Person' }) -Property @('Property', 'Value') -TabTitle 'Profile'
 			Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'HOST-01' }) -Property @('Name') -TabTitle 'Devices'
 			Write-IntunerTable -Rows @([pscustomobject]@{ License = 'Microsoft 365' }) -Property @('License') -TabTitle 'Licenses'
@@ -535,7 +648,7 @@ if ($TerminalGuiSmokeTest) {
 			Show-IntunerHeader -View 'Main Menu'
 			Write-IntunerMenuOption -Key '1' -Text 'Global Search'
 			Write-IntunerMenuSpacer
-			Write-IntunerMenuOption -Key '2' -Text 'Device Lookup'
+			Write-IntunerMenuOption -Key '2' -Text 'Devices'
 			$mainMenuScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey
 			$script:irTerminalGuiActive = $false
 			if ($mainMenuScreen.Grids.Count -ne 1 -or -not $mainMenuScreen.Grids[0].ActivateMenu -or
@@ -547,7 +660,7 @@ if ($TerminalGuiSmokeTest) {
 			$searchHelp = $mainMenuScreen.Grids[0].MenuHelp[0]
 			$deviceHelp = $mainMenuScreen.Grids[0].MenuHelp[2]
 			$settingsHelp = Get-IntunerMenuHelp -View 'Main Menu' -Option @{ Key = 'S'; Text = 'Settings' }
-			$hygieneHelp = Get-IntunerMenuHelp -View 'Hygiene Scanner' -Option @{ Key = '5'; Text = 'Empty groups targeted' }
+			$hygieneHelp = Get-IntunerMenuHelp -View 'Reports -> Hygiene Scanner' -Option @{ Key = '5'; Text = 'Empty groups targeted' }
 			$platformHelp = Get-IntunerMenuHelp -View 'Reports -> Policy Reports -> Compliance policies -> Platform selection' -Option @{ Key = '1'; Text = 'Windows' }
 			if ($searchHelp -notmatch 'live tenant' -or $searchHelp -notmatch 'categories selected' -or
 				$deviceHelp -notmatch 'DeviceManagementManagedDevices.Read.All' -or
@@ -558,7 +671,7 @@ if ($TerminalGuiSmokeTest) {
 			}
 			$script:irTerminalGuiActive = $true
 			Show-IntunerHeader -View 'Main Menu'
-			Write-IntunerMenuOption -Key 'E' -Text 'Exit Intuner'
+			Write-IntunerMenuOption -Key 'E' -Text 'Exit'
 			Write-IntunerMenuOption -Key 'H' -Text 'Intune Service Health' -Alert '(current issues reported)'
 			$healthAlertMenuScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey
 			$script:irTerminalGuiActive = $false
@@ -572,19 +685,19 @@ if ($TerminalGuiSmokeTest) {
 			$navigationScreens = @(
 				foreach ($view in @('Global Search', 'Reports -> Report Categories', 'Reports -> Applications', 'Reports -> Devices',
 					'Reports -> Policies', 'Reports -> Scripts', 'Reports -> Devices -> OS Versions -> Platform selection',
-					'Reports -> Devices -> Device Sync Age -> Windows -> View selection', 'Audit & Change History', 'Hygiene Scanner')) {
+					'Reports -> Devices -> Device Sync Age -> Windows -> View selection', 'Audit Log', 'Intune News', 'Reports -> Hygiene Scanner')) {
 					Show-IntunerHeader -View $view
-					if ($view -eq 'Hygiene Scanner') {
+					if ($view -eq 'Reports -> Hygiene Scanner') {
 						Write-IntunerBold -Text '# Unused objects' -ForegroundColor Cyan
 					}
-					$firstKey = if ($view -eq 'Audit & Change History') { '0' } else { '1' }
+					$firstKey = if ($view -eq 'Audit Log') { '0' } elseif ($view -eq 'Intune News') { 'P' } else { '1' }
 					Write-IntunerMenuOption -Key $firstKey -Text 'First option'
-					if ($view -eq 'Hygiene Scanner') {
+					if ($view -eq 'Reports -> Hygiene Scanner') {
 						Write-Host
 						Write-IntunerBold -Text '# Suspicious configuration' -ForegroundColor Cyan
 					}
-					$secondKey = if ($view -eq 'Hygiene Scanner') { 'A' } else { '2' }
-					$secondLabel = if ($view -eq 'Hygiene Scanner') { 'Second option ' + ('x' * 70) } else { 'Second option' }
+					$secondKey = if ($view -eq 'Reports -> Hygiene Scanner') { 'A' } elseif ($view -eq 'Intune News') { 'D' } else { '2' }
+					$secondLabel = if ($view -eq 'Reports -> Hygiene Scanner') { 'Second option ' + ('x' * 70) } else { 'Second option' }
 					Write-IntunerMenuOption -Key $secondKey -Text $secondLabel
 					Write-Host
 					$menuScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey
@@ -594,7 +707,7 @@ if ($TerminalGuiSmokeTest) {
 						-not [string]::IsNullOrWhiteSpace($menuScreen.Text)) {
 						throw ('Menu selection must project structured choices: {0}.' -f $view)
 					}
-					if ($view -eq 'Hygiene Scanner' -and
+					if ($view -eq 'Reports -> Hygiene Scanner' -and
 						(@($menuScreen.Grids[0].MenuTextColors | Where-Object { $_ -eq 'Cyan' }).Count -ne 2 -or
 						'M' -in $actionKeys)) { throw 'Hygiene sections must remain available without a multiple-query action.' }
 					$menuScreen
@@ -611,7 +724,27 @@ if ($TerminalGuiSmokeTest) {
 			if ($PSVersionTable.PSVersion.Major -gt 5) { $parameters.CompilerOptions = @('/nowarn:1701') }
 			$references = @($references | Where-Object { $_ })
 			Add-Type -TypeDefinition $testCode -ReferencedAssemblies $references @parameters -ErrorAction Stop
-			[Intuner.TerminalGui.Tests.NativeSmoke]::Run($script:irTerminalGuiSessionType, $screen, $actions, $mainMenuScreen, $healthAlertMenuScreen, $healthScreen, $userActionsScreen, $userCleanScreen, $aboutScreen, $navigationScreens, $settingsScreen, $namedReport, $reportScreen)
+			Import-IntunerFeatureModules -Group @('ReportViews', 'Hygiene')
+			$menuLabels = {
+				param($name)
+				$ast = (Get-Command $name -CommandType Function).ScriptBlock.Ast
+				foreach ($command in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Write-IntunerMenuOption' }, $true)) {
+					for ($index = 0; $index -lt $command.CommandElements.Count - 1; $index++) {
+						if ($command.CommandElements[$index] -is [System.Management.Automation.Language.CommandParameterAst] -and $command.CommandElements[$index].ParameterName -eq 'Text') {
+							$label = $command.CommandElements[$index + 1]
+							if ($label -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { throw "Menu label in $name must be statically defined for navigation parity." }
+							$label.Value
+						}
+					}
+				}
+			}
+			$reportMenuNames = @(foreach ($name in @('Show-AppReportsMenu', 'Show-DeviceReportsMenu', 'Show-PolicyReportsMenu', 'Show-ScriptReportsMenu')) { @(& $menuLabels $name) -join "`n" })
+			$hygieneChecks = @(Get-IntunerHygieneChecks)
+			$reportMenuNames += @('Unused objects', 'Suspicious configurations' | ForEach-Object {
+				$section = $_
+				@($hygieneChecks | Where-Object { $_.Section -eq $section } | ForEach-Object { $_.Name }) -join "`n"
+			})
+			[Intuner.TerminalGui.Tests.NativeSmoke]::Run($script:irTerminalGuiSessionType, $screen, $actions, $mainMenuScreen, $healthAlertMenuScreen, $healthScreen, $userActionsScreen, $userCleanScreen, $aboutScreen, $navigationScreens, $settingsScreen, $namedReport, $reportScreen, $reportMenuNames)
 			$script:irUiActive = $false
 		}
 		Write-Output 'Terminal.Gui native smoke checks passed: controls, editing, row selection, record details and browsing, themes, shortcuts, resize, activity, errors and teardown.'

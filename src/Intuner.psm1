@@ -294,13 +294,55 @@ function Import-IntunerFeatureModules {
 
 Import-IntunerFeatureModules -Group Core
 
+function Show-IntunerNewsMenu {
+	<#
+	.SYNOPSIS
+	    Opens Microsoft Intune production and development news.
+	.DESCRIPTION
+	    Offers browser links to Microsoft's Intune news pages without requiring Graph authentication.
+	.EXAMPLE
+	    Show-IntunerNewsMenu
+	.EXAMPLE
+	    Get-Help Show-IntunerNewsMenu -Full
+	.NOTES
+	    Requires PowerShell 5.1 or newer and a configured browser.
+	.LINK
+	    https://learn.microsoft.com/en-us/intune/whats-new/
+	#>
+	while ($true) {
+		Show-IntunerHeader -View 'Intune News'
+		Write-IntunerMenuOption -Key 'P' -Text "Microsoft - What's new in Production"
+		Write-IntunerMenuOption -Key 'D' -Text "Microsoft - What's new in Development"
+		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
+		switch ($choice) {
+			'P' {
+				try { Start-Process -FilePath 'https://learn.microsoft.com/en-us/intune/whats-new/' -ErrorAction Stop }
+				catch {
+					Write-Host ('Could not open the default browser: {0}' -f $_.Exception.Message) -ForegroundColor Red
+					[void](Read-IntunerInput -Prompt 'Press ENTER to return: ' -SingleKey)
+				}
+			}
+			'D' {
+				try { Start-Process -FilePath 'https://learn.microsoft.com/en-us/intune/whats-new/in-development' -ErrorAction Stop }
+				catch {
+					Write-Host ('Could not open the default browser: {0}' -f $_.Exception.Message) -ForegroundColor Red
+					[void](Read-IntunerInput -Prompt 'Press ENTER to return: ' -SingleKey)
+				}
+			}
+			{ $_ -in @('', 'ESC') } { return }
+			default { Write-Host 'Invalid menu selection.' -ForegroundColor Yellow }
+		}
+	}
+}
+
 function Start-Intuner {
 	<#
 	.SYNOPSIS
 	    Starts the interactive Intuner application.
 	.DESCRIPTION
 	    Opens Intuner's Terminal.Gui menu for Microsoft Intune searches, device and
-	    user lookup, reports, audit history, configuration hygiene, and a Themes settings view.
+	    user lookup, reports, audit history, configuration hygiene, Intune news,
+	    and a Themes settings view.
 
 	    The Main Menu opens before Microsoft Graph is loaded or connected. After
 	    three seconds of inactivity, or immediately on a Graph-backed action,
@@ -310,7 +352,7 @@ function Start-Intuner {
 	    required permissions without silently requesting additional consent.
 
 	    Press E in the main menu to exit. Intuner offers to disconnect Microsoft Graph
-	    when exiting.
+	    when exiting. The menu bar provides an additional way to reach these workflows.
 	.EXAMPLE
 	    Import-Module .\src\Intuner.psd1
 	    Start-Intuner
@@ -345,32 +387,57 @@ function Start-Intuner {
 		Set-IntunerTenantHeader
 		return $true
 	}
+	$script:irMenuNavigation = ''
 	while ($true) {
+		$irRoute = $script:irMenuNavigation
+		$script:irMenuNavigation = ''
+		$script:irMenuSelections = @{}
+		$irNextMenuChoice = ''
+		if ($irRoute) {
+			$irRouteParts = $irRoute.Split('/')
+			$irNextMenuChoice = if ($irRouteParts[0] -eq 'MAIN') { '' } else { $irRouteParts[0] }
+			if ($irRouteParts.Count -gt 1) {
+				$irCategories = @{ '1' = 'Applications'; '2' = 'Devices'; '3' = 'Policies'; '4' = 'Scripts'; '5' = 'Hygiene Scanner' }
+				if ($irNextMenuChoice -ne '5' -or -not $irCategories.ContainsKey($irRouteParts[1]) -or $irRouteParts.Count -gt 3) {
+					throw ('Invalid menu navigation route: {0}' -f $irRoute)
+				}
+				$script:irMenuSelections['Reports -> Report Categories'] = $irRouteParts[1]
+				if ($irRouteParts.Count -eq 3) {
+					$script:irMenuSelections[('Reports -> {0}' -f $irCategories[$irRouteParts[1]])] = $irRouteParts[2]
+				}
+			}
+		}
+	:intunerWorkflow while ($true) {
+		if ($irNextMenuChoice) {
+			$choice = $irNextMenuChoice
+			$irNextMenuChoice = ''
+		}
+		else {
+		$script:irMenuSelections.Clear()
 		if ($script:irGraphConnectionAttempted) { $irStartupGraphPromptPending = $false }
 		Show-IntunerHeader -View 'Main Menu'
 		if ($script:irTenantHeaderWarning) { Write-Host $script:irTenantHeaderWarning -ForegroundColor Yellow }
 		if ($script:irThemePreferenceWarning) { Write-Host $script:irThemePreferenceWarning -ForegroundColor Yellow }
 		Write-IntunerMenuOption -Key '1' -Text 'Global Search'
-		Write-IntunerMenuOption -Key '2' -Text 'Device Lookup'
-		Write-IntunerMenuOption -Key '3' -Text 'User Lookup'
-		Write-IntunerMenuOption -Key '4' -Text 'Settings Catalog Lookup'
+		Write-IntunerMenuOption -Key '2' -Text 'Devices'
+		Write-IntunerMenuOption -Key '3' -Text 'Users'
+		Write-IntunerMenuOption -Key '4' -Text 'Settings Catalog'
 		Write-IntunerMenuOption -Key '5' -Text 'Reports'
-		Write-IntunerMenuOption -Key '6' -Text 'Audit & Change History'
-		Write-IntunerMenuOption -Key '7' -Text 'Hygiene Scanner'
+		Write-IntunerMenuOption -Key '6' -Text 'Audit Log'
 		Write-IntunerMenuSpacer
-		Write-IntunerMenuOption -Key 'A' -Text 'About Intuner'
+		Write-IntunerMenuOption -Key 'A' -Text 'About'
 		Write-IntunerMenuOption -Key 'S' -Text 'Settings'
 		Write-IntunerMenuOption -Key 'H' -Text 'Intune Service Health' -Alert $irHealthAlert
 		if ($irHealthError) { Write-Host $irHealthError -ForegroundColor Yellow }
-		Write-IntunerMenuOption -Key 'P' -Text "Microsoft - What's new in Production"
-		Write-IntunerMenuOption -Key 'D' -Text "Microsoft - What's new in Development"
+		Write-IntunerMenuOption -Key 'N' -Text 'Intune News'
 		Write-IntunerMenuSpacer
-		Write-IntunerMenuOption -Key 'E' -Text 'Exit Intuner'
+		Write-IntunerMenuOption -Key 'E' -Text 'Exit'
 		$idleTimeoutSeconds = if ($irStartupGraphPromptPending) {
 			[Math]::Max(1, [Math]::Ceiling(($irStartupGraphPromptAt - [DateTime]::UtcNow).TotalSeconds))
 		}
 		else { if ($irHealthChecked) { 0 } else { 30 } }
 		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey -IdleTimeoutSeconds $idleTimeoutSeconds
+		}
 
 		switch ($choice) {
 			'IDLE' {
@@ -442,29 +509,11 @@ function Start-Intuner {
 				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Audit })
 				Show-IntunerAuditMenu
 			}
-			'7' {
-				if (-not (& $ensureGraphConnection)) { continue }
-				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Hygiene })
-				Show-IntunerHygieneMenu
-			}
 			'A' {
 				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Reports })
 				Show-AboutIntuner
 			}
-			'P' {
-				try { Start-Process -FilePath 'https://learn.microsoft.com/en-us/intune/whats-new/' -ErrorAction Stop }
-				catch {
-					Write-Host ('Could not open the default browser: {0}' -f $_.Exception.Message) -ForegroundColor Red
-					[void](Read-IntunerInput -Prompt 'Press ENTER to return: ' -SingleKey)
-				}
-			}
-			'D' {
-				try { Start-Process -FilePath 'https://learn.microsoft.com/en-us/intune/whats-new/in-development' -ErrorAction Stop }
-				catch {
-					Write-Host ('Could not open the default browser: {0}' -f $_.Exception.Message) -ForegroundColor Red
-					[void](Read-IntunerInput -Prompt 'Press ENTER to return: ' -SingleKey)
-				}
-			}
+			'N' { Show-IntunerNewsMenu }
 			'H' {
 				if (-not (& $ensureGraphConnection)) { continue }
 				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group ServiceHealth })
@@ -481,8 +530,12 @@ function Start-Intuner {
 			default { Write-Host 'Invalid menu selection.' -ForegroundColor Yellow }
 		}
 	}
+	if (-not $script:irMenuNavigation) { break }
+	}
 	}
 	finally {
+		$script:irMenuNavigation = ''
+		$script:irMenuSelections = $null
 		try {
 			if (Get-Command Close-IntunerDesktopNotifications -ErrorAction SilentlyContinue) { Close-IntunerDesktopNotifications }
 		}

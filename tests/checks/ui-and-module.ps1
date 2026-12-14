@@ -307,7 +307,7 @@ if ($script:irNotificationCalls.Count -ne 1 -or $script:irNotificationCalls[0] -
 			$irElement = $irCommand.CommandElements[$irIndex]
 			if ($irElement -is [System.Management.Automation.Language.CommandParameterAst] -and $irElement.ParameterName -eq 'Text') {
 				$irMenuText = $irCommand.CommandElements[$irIndex + 1].SafeGetValue()
-				if ($irMenuText -notin @('About Intuner', 'Exit Intuner')) { $irMenuText }
+				if ($irMenuText -notin @('About', 'Exit')) { $irMenuText }
 			}
 		}
 	})
@@ -355,7 +355,7 @@ try {
 		try {
 			Show-IntunerHeader -View 'Main Menu'
 			Write-IntunerMenuOption -Key '1' -Text 'Reports'
-			Write-IntunerMenuOption -Key '2' -Text 'Device Lookup'
+			Write-IntunerMenuOption -Key '2' -Text 'Devices'
 			Write-IntunerPrompt -Prompt 'Select an option: '
 			if ($irDraws.Count -ne 0) { throw 'View construction must buffer output without drawing incomplete frames.' }
 			if ($script:irUiLines.Count -ne 2 -or $script:irUiActions.Count -ne 0 -or $script:irUiPromptSegments.Count -eq 0) { throw 'Deferred drawing must preserve content without registering menu options or footer navigation as Sidebar actions.' }
@@ -406,7 +406,7 @@ try {
 			if ([regex]::Matches($irFrameText, 'Reports').Count -ne 1 -or $irFrameText -match 'ACTIONS|Use Sidebar actions|ESC to return' -or $irFrameText -notmatch 'E to exit') { throw 'Main Menu must retain content without mirroring options into the Sidebar or advertising return navigation.' }
 			$irLayout = Get-IntunerLayout -Width $Host.UI.RawUI.WindowSize.Width -Height $Host.UI.RawUI.WindowSize.Height
 			if ($irLayout.HasSidebar -and -not $irFrameText.Contains(("{0}[6;{1}H{0}[0;90m|" -f $irEscape, (2 + $irLayout.ContentWidth)))) { throw 'An empty Main Menu Sidebar must retain its template divider.' }
-			foreach ($irMenuView in @('Global Search', 'Settings Catalog Lookup', 'Device Lookup', 'User Lookup', 'Reports -> Report Categories', 'Reports -> Devices', 'Audit & Change History', 'Hygiene Scanner')) {
+			foreach ($irMenuView in @('Global Search', 'Settings Catalog', 'Devices', 'Users', 'Reports -> Report Categories', 'Reports -> Devices', 'Audit Log', 'Reports -> Hygiene Scanner')) {
 				[void]$irCapture.GetStringBuilder().Clear()
 				Show-IntunerHeader -View $irMenuView
 				Write-IntunerMenuOption -Key '1' -Text 'Menu item'
@@ -587,7 +587,7 @@ try {
 		$irPreviousName = $script:intunerName
 		try {
 			$script:intunerName = 'INTUNER'
-			Show-IntunerHeader -View 'User Lookup -> Test'
+			Show-IntunerHeader -View 'Users -> Test'
 			Write-IntunerTable -Rows @([pscustomobject]@{ Property = 'Account enabled'; Value = $true }, [pscustomobject]@{ Property = 'Account enabled'; Value = $false }, [pscustomobject]@{ Property = 'Other'; Value = $false }) -Property @('Property', 'Value') -HighlightFalseValue
 			Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'A very long device name for testing'; OS = 'Windows'; Relationship = 'owned'; Management = 'Intune'; Compliance = 'compliant'; LastSync = '2026-11-12' }) -Property @('Name', 'OS', 'Relationship', 'Management', 'Compliance', 'LastSync') -ColorCompliance -ColorManagement
 			Write-IntunerSearchMatch -Rows @([pscustomobject]@{ Number = 1; Name = 'Long name'; UPN = 'person.long.email.address@example.com'; State = 'enabled' }) -SearchTerm 'person'
@@ -648,7 +648,7 @@ try {
 			Write-IntunerScreen
 			if ($irCapture.ToString() -notmatch ($irSeparatorPrefix + '-{100}' + [regex]::Escape([string]$irEscape))) { throw 'A separator must expand after resize.' }
 			$irContentWidth = 42
-			Show-IntunerHeader -View 'Audit & Change History -> Changes during last x days'
+			Show-IntunerHeader -View 'Audit Log -> Changes during last x days'
 			Write-Host 'UTC period: test; 281 matching events'
 			Write-IntunerTable -Rows @(1..281 | ForEach-Object { [pscustomobject]@{ Name = ('EVENT-{0}' -f $_); Value = if ($_ -eq 1) { 'Long event detail ' * 100 } else { 'Event detail' } } }) -Property @('Name', 'Value')
 			[void]$irCapture.GetStringBuilder().Clear()

@@ -176,15 +176,16 @@ function Get-IntunerMenuHelp {
 			'4' { $description = 'Search available Settings Catalog definitions and their metadata.'; $scopes = $script:policyReportScopes }
 			'5' { $description = 'Browse application, device, policy and script reports.'; $scopeNote = 'Depend on the report selected.' }
 			'6' { $description = 'Explore Intune audit events and administrative changes.'; $scopes = $script:auditHistoryScopes }
-			'7' { $description = 'Review potentially unused objects and suspicious Intune configurations without modifying them.'; $scopeNote = 'Depend on the check selected.' }
 			'A' { $description = 'View application information and Graph permissions. Optional permission and reconnect actions require authentication.' }
 			'S' { $description = 'Change the theme, timing display and notification preferences.' }
 			'H' { $description = 'View the Intune service health overview and issues.'; $scopes = $script:serviceHealthScopes; $scopeNote = 'An authorized service-health role is also required.' }
-			'P' { $description = 'Open Microsoft Intune production news in a browser.' }
-			'D' { $description = 'Open Microsoft Intune features in development in a browser.' }
-			'E' { $description = 'Exit Intuner, with an option to disconnect an existing Graph session.' }
+			'N' { $description = 'Browse Microsoft Intune production and development news.' }
+			'E' { $description = 'Exit, with an option to disconnect an existing Graph session.' }
 		}
-		if ([string]$option.Key -in @('1', '2', '3', '4', '5', '6', '7', 'H')) { $requirement = 'Authentication and a live tenant are required.' }
+		if ([string]$option.Key -in @('1', '2', '3', '4', '5', '6', 'H')) { $requirement = 'Authentication and a live tenant are required.' }
+	}
+	elseif ($view -eq 'Intune News') {
+		$description = if ($option.Key -eq 'P') { 'Open Microsoft Intune production news in a browser.' } else { 'Open Microsoft Intune features in development in a browser.' }
 	}
 	elseif ($view -eq 'Global Search') {
 		$description = if ($option.Key -eq 'M') { 'Choose multiple inventory categories to search.' } elseif ($option.Key -eq '0') { 'Search all available inventory categories.' } else { 'Search the selected Intune inventory category by name.' }
@@ -193,7 +194,7 @@ function Get-IntunerMenuHelp {
 		else { $scopes = @($categories | Where-Object { $option.Key -eq '0' -or $_.Name -eq $text } | ForEach-Object { $_.Scopes } | Sort-Object -Unique) }
 		$requirement = 'Authentication and a live tenant are required for the search.'
 	}
-	elseif ($view -eq 'Hygiene Scanner') {
+	elseif ($view -eq 'Reports -> Hygiene Scanner') {
 		$description = 'Review findings for {0}. The scan does not modify or delete objects.' -f $text.ToLowerInvariant()
 		$check = @(Get-IntunerHygieneChecks | Where-Object { $_.Name -eq $text } | Select-Object -First 1)
 		if ($check.Count) {
@@ -203,7 +204,7 @@ function Get-IntunerMenuHelp {
 		}
 		$requirement = 'Authentication and a live tenant are required for the scan.'
 	}
-	elseif ($view -eq 'Audit & Change History') {
+	elseif ($view -eq 'Audit Log') {
 		$description = 'Query Intune audit events for {0}. Results depend on retention and RBAC.' -f $text.ToLowerInvariant()
 		$scopes = $script:auditHistoryScopes
 		$requirement = 'Authentication and a live tenant are required for the query.'
@@ -307,10 +308,10 @@ function Get-IntunerTerminalGuiScreen {
 	$screen.Theme = $script:irTheme
 	$screen.SelectedTab = $script:irUiSelectedTab
 	$script:irUiSelectedTab = ''
-	$screen.TextAboveTables = $script:irUiView -eq 'About Intuner'
+	$screen.TextAboveTables = $script:irUiView -eq 'About'
 	$screen.Prompt = if ($prompt -and $script:irUiPromptSegments.Count) { @($script:irUiPromptSegments | ForEach-Object { $_.Text }) -join '' } else { $prompt }
 	$screen.SingleKey = $singleKey.IsPresent
-	$screen.EditableReload = -not $singleKey -and $script:irUiView -eq 'User Lookup' -and @($script:irUiActions | Where-Object { $_.Key -eq 'R' }).Count -gt 0
+	$screen.EditableReload = -not $singleKey -and $script:irUiView -eq 'Users' -and @($script:irUiActions | Where-Object { $_.Key -eq 'R' }).Count -gt 0
 	$screen.IdleTimeoutSeconds = $idleTimeoutSeconds
 	$screen.LiveFilter = $liveFilter.IsPresent
 	$screen.InitialInputText = $initialInputText
@@ -394,11 +395,11 @@ function Get-IntunerTerminalGuiScreen {
 					$caption = if ($prompt -eq 'Select a device number: ') { 'Matching devices' } elseif ($prompt -eq 'Select a user number: ') { 'Matching users' } elseif ($tableCaption) { $tableCaption.Trim() } else { 'Results' }
 					$grid.Title = if ($block.Parameters.ContainsKey('tabTitle') -and $block.Parameters.tabTitle) {
 						[string]$block.Parameters.tabTitle
-					} elseif ($script:irUiView -eq 'About Intuner') {
+					} elseif ($script:irUiView -eq 'About') {
 						'Overview'
 					} elseif ($script:irUiView -eq 'Intune Service Health') {
 						'Recent issues'
-					} elseif ($block.Writer -eq 'Write-IntunerCatalogSearchResults' -and $viewParts.Count -ge 2 -and $viewParts[0] -eq 'Settings Catalog Lookup') {
+					} elseif ($block.Writer -eq 'Write-IntunerCatalogSearchResults' -and $viewParts.Count -ge 2 -and $viewParts[0] -eq 'Settings Catalog') {
 						$catalogRowCount = @($block.Parameters.rows).Count
 						'{0} ({1})' -f $viewParts[1], $catalogRowCount
 					} elseif ($reportTitle) {
@@ -503,7 +504,7 @@ function Get-IntunerTerminalGuiScreen {
 		$menuGrid.MenuHelp = @($script:irUiMenuOptions | ForEach-Object { if ($_.Spacer) { '' } else { Get-IntunerMenuHelp -View $script:irUiView -Option $_ } })
 		$screen.Grids = @($menuGrid) + @($screen.Grids)
 	}
-	$isDataView = $script:irUiView -match '^(Global Search|Settings Catalog Lookup|Reports ->|Device Lookup|User Lookup|Audit & Change History ->|Hygiene Scanner ->|Intune Service Health)'
+	$isDataView = $script:irUiView -match '^(Global Search|Settings Catalog|Reports ->|Devices|Users|Audit Log ->|Intune Service Health)'
 	if ($isDataView -and -not $structuredMenu -and $screen.Grids.Count -gt 0 -and @($screen.Grids | Where-Object { $_.ActivateMenu }).Count -eq 0) {
 		foreach ($grid in $screen.Grids) {
 			if ($grid.Title -ne 'Profile' -and $grid.Title -notmatch '\(\d+(?: apps)?\)$') { $grid.Title = '{0} ({1})' -f $grid.Title, $grid.Data.Rows.Count }

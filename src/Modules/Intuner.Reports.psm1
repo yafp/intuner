@@ -138,6 +138,7 @@ function Show-ReportCategoriesMenu {
 		Write-IntunerMenuOption -Key '2' -Text 'Devices'
 		Write-IntunerMenuOption -Key '3' -Text 'Policies'
 		Write-IntunerMenuOption -Key '4' -Text 'Scripts'
+		Write-IntunerMenuOption -Key '5' -Text 'Hygiene Scanner'
 		Write-Host
 		Write-Host
 		$choice = Read-IntunerInput -Prompt 'Select a category: ' -SingleKey
@@ -146,6 +147,10 @@ function Show-ReportCategoriesMenu {
 			'2' { Show-DeviceReportsMenu }
 			'3' { Show-PolicyReportsMenu }
 			'4' { Show-ScriptReportsMenu }
+			'5' {
+				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Hygiene })
+				Show-IntunerHygieneMenu
+			}
 			{ $_ -in @('', 'ESC') } { return }
 		}
 	}
@@ -156,7 +161,7 @@ function Get-IntunerReportDevices {
 	.SYNOPSIS
 	    Retrieves selected managed-device fields for a report.
 	.DESCRIPTION
-	    Reuses a complete, compatible Device Lookup snapshot when fresh; a report reload bypasses it.
+	    Reuses a complete, compatible Devices snapshot when fresh; a report reload bypasses it.
 	.PARAMETER platforms
 	    Operating systems selected for the report.
 	.PARAMETER select

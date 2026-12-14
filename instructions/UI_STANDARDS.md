@@ -28,6 +28,8 @@ All interactive views must follow this structure:
 ```text
 +------------------------------------------------------------------------------+
 |                                      INTUNER | Version / Tenant              |
+| Menu bar                                                                     |
+|                                                                              |
 | VIEW: Breadcrumbs                                                            |
 |                                                        Notices               |
 | Content tabs (details and structured tables)                  | Actions      |
@@ -41,7 +43,7 @@ All interactive views must follow this structure:
 The following elements are global and must always be controlled by the UI layer:
 
 1. Frame and header
-2. Breadcrumbs and notices
+2. Menu bar, breadcrumbs and notices
 3. Content tabs and actions sidebar
 4. Prompt, input, activity and navigation information
 
@@ -61,7 +63,7 @@ The following elements are global and must always be controlled by the UI layer:
 
 ### BREADCRUMBS
 
-- Breadcrumbs must always be displayed directly below the Header.
+- Display breadcrumbs below the menu bar, separated by one blank line.
 - Breadcrumbs must represent the complete navigation path from the Main Menu entry to the current view.
 - Keep the complete path in view state and prevent it from overwriting the frame.
 - Format:
@@ -76,10 +78,10 @@ Examples:
 
 - `VIEW: Reports > Devices > Hardware Models > App Platforms`
 - `VIEW: Reports > Devices > Hardware Models > Windows`
-- `VIEW: Device Lookup`
-- `VIEW: Hygiene Scanner > Unassigned Applications`
+- `VIEW: Devices`
+- `VIEW: Reports > Hygiene Scanner > Unassigned Applications`
 
-Report category breadcrumbs use the category labels shown in the Reports menu: `Applications`, `Devices`, `Policies`, and `Scripts`.
+Report category breadcrumbs use the category labels shown in the Reports menu: `Applications`, `Devices`, `Policies`, `Scripts`, and `Hygiene Scanner`.
 
 ### CONTENT AREA
 
@@ -99,9 +101,12 @@ Report category breadcrumbs use the category labels shown in the Reports menu: `
 
 ### MAIN MENU
 
-- Separate the Hygiene Scanner from About Intuner with a blank row.
-- Separate the final menu action from the `[E] Exit Intuner` option with a blank row.
-- Keep `[4] Settings Catalog Lookup` as a dedicated Main Menu entry, separate from Global Search.
+- Keep the Main Menu and its shortcuts. The native menu bar offers Main Menu, Global Search, Devices, Users, Settings Catalog, Reports, and Audit Log from every interactive view, with report categories and reports as nested choices. Separate visible entries with ` | ` and use the theme's navigation style for their labels. Highlight the current destination with the theme's table-row selection style, and show its page when opening a view or resizing.
+- Open the menu bar with F9 or the mouse. Page through top-level entries with the visible `<` and `>` items when they do not fit. Display report-category submenus beside their parent menu when space permits; group Hygiene Scanner checks by their existing sections. Navigate directly when an item is selected; do not allow menu navigation while an operation is busy.
+- Separate Audit Log from About with a blank row.
+- Separate the final menu action from the `[E] Exit` option with a blank row.
+- Keep `[4] Settings Catalog` as a dedicated Main Menu entry, separate from Global Search.
+- Group the production and development news links under `[N] Intune News`, with `[P]` and `[D]` in its submenu.
 - Highlight the entire selected menu row using the theme's high-contrast selection style.
 - Wrap Up from the first menu action to the last and Down from the last to the first, skipping non-actionable headings and spacers at the boundaries.
 - Pressing F1 on a selected menu action opens local contextual help with its purpose, authentication and tenant requirements, relevant Graph scopes, and shortcut. Hide scope details for actions that do not access Graph; F1 or ESC closes help without activating the action.
@@ -179,14 +184,15 @@ When terminal dimensions change:
 
 ### CONTENT NAVIGATION
 
-- Highlight the entire selected row using the theme's high-contrast selection style in report categories and report-selection menus, Audit & Change History, and Hygiene Scanner. Keep section headings non-actionable.
+- Highlight the entire selected row using the theme's high-contrast selection style in report categories and report-selection menus, Audit Log, and Hygiene Scanner. Keep section headings non-actionable.
 - Use arrows and `PAGE UP` / `PAGE DOWN` to navigate native tables and text.
 - In native data tables, `SPACE` opens or closes a centered overlay showing every configured field for the selected record. Subtly dim the background in the active theme while the overlay is open, and restore it on close. Allow text selection and right-click copying in the overlay, and report clipboard failures there. While open, `PAGE UP` and `PAGE DOWN` move to the previous or next record without closing the overlay; `SPACE` or `ESC` closes it. Show the `SPACE` hint in the footer tips for these tables. Action-menu tables do not open record details.
 - Preserve the filter, selected table row, and tab when returning from details or another view where possible.
 - Open links by left-clicking their text or selecting their cell and pressing `ENTER`; other clicks must not open a link, and right-click must not activate or close a view.
-- In About Intuner's Overview table, keep selection in the URL column while retaining the other columns for display.
-- Keep the User Lookup profile in Default View and each action in its own stable tab, replacing only that action's previous results.
+- In About's Overview table, keep selection in the URL column while retaining the other columns for display.
+- Keep the Users profile in Default View and each action in its own stable tab, replacing only that action's previous results.
 - Resizing must not discard loaded rows, the current selection, or editable input.
+- At minimum height, the timing row and footer hints may be hidden while an editable input is visible so the content viewport remains usable.
 
 ### RESPONSIVE TABLES & COLUMNS
 
@@ -319,7 +325,8 @@ Present report categories in the following order:
 2. `Devices`
 3. `Policies`
 4. `Scripts`
-5. Navigation options
+5. `Hygiene Scanner`
+6. Navigation options
 
 Do not change the category order unless explicitly requested.
 

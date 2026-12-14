@@ -175,6 +175,35 @@ namespace Intuner.TerminalGui
         public string[] Backgrounds;
     }
 
+    internal sealed class StyledMenuBar : MenuBar
+    {
+        public string ActiveTitle;
+
+        public override void Redraw(Rect bounds)
+        {
+            base.Redraw(bounds);
+            if (Menus == null) return;
+            int x = 0;
+            for (int i = 0; i < Menus.Length; i++)
+            {
+                string title = Menus[i].Title.ToString();
+                string label = title.TrimEnd();
+                if (label == ActiveTitle && x + 1 + label.Length <= Bounds.Width)
+                {
+                    Move(x + 1, 0);
+                    Driver.SetAttribute(ThemePalette.Selection);
+                    Driver.AddStr(label);
+                }
+                x += title.Length + 2;
+                if (i == Menus.Length - 1) break;
+                if (x - 1 >= Bounds.Width) break;
+                Move(x - 1, 0);
+                Driver.SetAttribute(ThemePalette.Make(Color.Gray, Color.Black));
+                Driver.AddRune('|');
+            }
+        }
+    }
+
     internal sealed class StyledWindow : Window
     {
         public override void Redraw(Rect bounds)
@@ -592,6 +621,12 @@ namespace Intuner.TerminalGui
         private Label activity;
         private View actions;
         private View body;
+        private View promptView;
+        private View footerView;
+        private View inputContainer;
+        private int fullFooterHeight;
+        private bool hasInputBorder;
+        private bool hasSeparateFilter;
         private Label sizeWarning;
         private Label notice;
         private FrameView recordDetailsPopup;
@@ -603,6 +638,9 @@ namespace Intuner.TerminalGui
         private FrameView menuHelpPopup;
         private View menuHelpBackdrop;
         private TableView menuHelpTable;
+        private MenuBar menuBar;
+        private int menuPage;
+        private bool showActiveMenuPage;
         private Screen screen;
         private bool waiting;
         private bool loading;
@@ -662,7 +700,8 @@ namespace Intuner.TerminalGui
                     if (loading && activity != null)
                         activity.Text = "... fetching data ... " + "|/-\\"[(frame++) % 4];
                     Resize();
-                    if (waiting && menuHelpPopup == null && screen.IdleTimeoutSeconds > 0)
+                    if (waiting && menuHelpPopup == null &&
+                        (menuBar == null || !menuBar.IsMenuOpen) && screen.IdleTimeoutSeconds > 0)
                     {
                         if (window.Bounds.Width < 54 || window.Bounds.Height < 10) lastInput = DateTime.UtcNow;
                         else if ((DateTime.UtcNow - lastInput).TotalSeconds >= screen.IdleTimeoutSeconds) Complete("IDLE");
@@ -851,6 +890,123 @@ namespace Intuner.TerminalGui
             return (char)(key & Key.CharMask) == ' ';
         }
 
+        private MenuBarItem NavigationItem(string title, string route)
+        {
+            return new MenuBarItem(title, "", () => RequestNavigation(route));
+        }
+
+        private MenuBarItem ReportCategory(string title, string category, string[] reports)
+        {
+            var children = new List<MenuItem> { new MenuItem("Open " + title, "", () => RequestNavigation("5/" + category)) };
+            for (int i = 0; i < reports.Length; i++)
+            {
+                string route = "5/" + category + "/" + (i + 1);
+                children.Add(new MenuItem(reports[i], "", () => RequestNavigation(route)));
+            }
+            return new MenuBarItem(title, children.ToArray());
+        }
+
+        private MenuBarItem HygieneSection(string title, int firstId, string[] checks)
+        {
+            return new MenuBarItem(title, checks.Select((name, index) =>
+            {
+                string route = "5/5/" + (firstId + index);
+                return new MenuItem(name, "", () => RequestNavigation(route));
+            }).ToArray());
+        }
+
+        private MenuBarItem[] NavigationItems()
+        {
+            return new[]
+            {
+                NavigationItem("Main Menu", "MAIN"),
+                NavigationItem("Global Search", "1"),
+                NavigationItem("Devices", "2"),
+                NavigationItem("Users", "3"),
+                NavigationItem("Settings Catalog", "4"),
+                new MenuBarItem("Reports", new MenuItem[]
+                {
+                    new MenuItem("Open Reports", "", () => RequestNavigation("5")),
+                    ReportCategory("Applications", "1", new[] { "Deployment Health", "App overview and assignment audit", "App updates - Windows only" }),
+                    ReportCategory("Devices", "2", new[] { "Device Compliance", "OS Versions", "Hardware Models", "Device Sync Age", "Enrollment-Age", "Duplicated devices", "Battery Capacity", "Primary user - none", "Primary user - mismatches" }),
+                    ReportCategory("Policies", "3", new[] { "Compliance policies" }),
+                    ReportCategory("Scripts", "4", new[] { "Remediations", "Remediation failures", "Platform scripts" }),
+                    new MenuBarItem("Hygiene Scanner", new MenuItem[]
+                    {
+                        new MenuItem("Open Hygiene Scanner", "", () => RequestNavigation("5/5")),
+                        HygieneSection("Unused objects", 1, new[]
+                        {
+                            "Applications", "Policies", "Scripts", "Assignment filters", "Empty groups targeted",
+                            "Policies with no successful device status"
+                        }),
+                        HygieneSection("Suspicious configurations", 7, new[]
+                        {
+                            "App assignment overlap", "Group included and excluded overlap",
+                            "All user assignments for device-settings", "All devices assignments for user-settings",
+                            "Configurations using /beta capabilities", "Scripts containing possible secrets", "Missing script metadata",
+                            "Assignments missing intended filters", "Policies with zero applicable devices", "Policies without descriptions"
+                        })
+                    })
+                }),
+                NavigationItem("Audit Log", "6")
+            };
+        }
+
+        private void UpdateMenuBar()
+        {
+            if (menuBar == null) return;
+            var items = NavigationItems();
+            int available = Math.Max(1, window.Bounds.Width - 10);
+            var pages = new List<List<MenuBarItem>>();
+            var page = new List<MenuBarItem>();
+            int used = 0;
+            foreach (var item in items)
+            {
+                int width = item.Title.ToString().Length + 3;
+                if (page.Count > 0 && used + width > available)
+                {
+                    pages.Add(page);
+                    page = new List<MenuBarItem>();
+                    used = 0;
+                }
+                page.Add(item);
+                used += width;
+            }
+            if (page.Count > 0) pages.Add(page);
+            if (showActiveMenuPage)
+            {
+                string activeTitle = ((StyledMenuBar)menuBar).ActiveTitle;
+                int activePage = pages.FindIndex(itemsOnPage => itemsOnPage.Any(item => item.Title.ToString() == activeTitle));
+                if (activePage >= 0) menuPage = activePage;
+                showActiveMenuPage = false;
+            }
+            menuPage = Math.Min(menuPage, pages.Count - 1);
+            var visible = new List<MenuBarItem>();
+            if (menuPage > 0) visible.Add(new MenuBarItem("<", "", () => ChangeMenuPage(-1)));
+            visible.AddRange(pages[menuPage]);
+            if (menuPage < pages.Count - 1) visible.Add(new MenuBarItem(">", "", () => ChangeMenuPage(1)));
+            for (int i = 0; i < visible.Count - 1; i++)
+                visible[i].Title = visible[i].Title.ToString() + " ";
+            menuBar.Menus = visible.ToArray();
+            menuBar.SetNeedsDisplay();
+        }
+
+        private void ChangeMenuPage(int direction)
+        {
+            menuPage += direction;
+            lastInput = DateTime.UtcNow;
+            var currentBar = menuBar;
+            Application.MainLoop.AddIdle(() => { if (menuBar == currentBar) UpdateMenuBar(); return false; });
+        }
+
+        private void RequestNavigation(string route)
+        {
+            if (!waiting || window.Bounds.Width < 54 || window.Bounds.Height < 10 ||
+                menuHelpPopup != null || recordDetailsPopup != null) return;
+            lastInput = DateTime.UtcNow;
+            Complete("\u0001NAV:" + route);
+        }
+
         private void ShowMenuHelp(TableView table, string help)
         {
             var text = new TextView
@@ -873,6 +1029,7 @@ namespace Intuner.TerminalGui
             menuHelpTable = table;
             menuHelpBackdrop = new DimmedBackdrop { Width = Dim.Fill(), Height = Dim.Fill() };
             window.Add(menuHelpBackdrop, menuHelpPopup);
+            RefreshMenuBarEnabled();
             text.SetFocus();
             window.SetNeedsDisplay();
         }
@@ -888,6 +1045,7 @@ namespace Intuner.TerminalGui
             menuHelpBackdrop = null;
             menuHelpTable.SetFocus();
             menuHelpTable = null;
+            RefreshMenuBarEnabled();
             lastInput = DateTime.UtcNow;
             window.SetNeedsDisplay();
         }
@@ -968,6 +1126,7 @@ namespace Intuner.TerminalGui
             recordDetailsGrid = grid;
             recordDetailsBackdrop = new DimmedBackdrop { Width = Dim.Fill(), Height = Dim.Fill() };
             window.Add(recordDetailsBackdrop, recordDetailsPopup);
+            RefreshMenuBarEnabled();
             recordDetailsPopup.SetFocus();
             window.SetNeedsDisplay();
         }
@@ -1016,7 +1175,15 @@ namespace Intuner.TerminalGui
             recordDetailsGrid = null;
             if (recordDetailsTable != null) recordDetailsTable.SetFocus();
             recordDetailsTable = null;
+            RefreshMenuBarEnabled();
             window.SetNeedsDisplay();
+        }
+
+        private void RefreshMenuBarEnabled()
+        {
+            if (menuBar != null)
+                menuBar.Enabled = !busyView && window.Bounds.Width >= 54 && window.Bounds.Height >= 10 &&
+                    menuHelpPopup == null && recordDetailsPopup == null;
         }
 
         private void SavePosition()
@@ -1065,7 +1232,11 @@ namespace Intuner.TerminalGui
             gridEmptyLabels.Clear();
             window.Title = " | INTUNER | " + value.Header + " | ";
 
-            var breadcrumb = new View { X = 0, Y = 0, Width = Dim.Fill(), Height = 1 };
+            menuBar = new StyledMenuBar { X = 0, Y = 0, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.BrightCyan), Enabled = !busy, UseSubMenusSingleFrame = false, ActiveTitle = value.View.Split(new[] { " -> " }, StringSplitOptions.None)[0] };
+            showActiveMenuPage = true;
+            menuBar.MenuOpening += args => lastInput = DateTime.UtcNow;
+            menuBar.MenuAllClosed += () => lastInput = DateTime.UtcNow;
+            var breadcrumb = new View { X = 0, Y = 2, Width = Dim.Fill(), Height = 1 };
             var crumbWhite = ColorsFor(Color.White);
             crumbWhite.Normal = ThemePalette.Make(Color.White, Color.Black);
             breadcrumb.Add(new Label("VIEW: ") { X = 0, Y = 0, Width = 6, Height = 1, ColorScheme = crumbWhite });
@@ -1081,12 +1252,15 @@ namespace Intuner.TerminalGui
                 breadcrumb.Add(new Label(crumbs[i]) { X = crumbOffset, Width = crumbs[i].Length, Height = 1, ColorScheme = ColorsFor(Color.BrightCyan) });
                 crumbOffset += crumbs[i].Length;
             }
-            notice = new Label(value.Notice) { X = 0, Y = 1, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White) };
+            notice = new Label(value.Notice) { X = 0, Y = 3, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White) };
             if (value.Notice != null && value.Notice.Contains("warning/error")) notice.ColorScheme = CellColors("unavailable");
             bool showInput = (!value.SingleKey || value.LiveFilter) && !busy;
             bool borderInput = showInput;
             int footerHeight = borderInput ? (value.SeparateLiveFilter ? 7 : 6) : 4;
-            body = new View { X = 0, Y = 2, Width = Dim.Fill(), Height = Dim.Fill(footerHeight), ColorScheme = ColorsFor(Color.White) };
+            fullFooterHeight = footerHeight;
+            hasInputBorder = borderInput;
+            hasSeparateFilter = value.SeparateLiveFilter;
+            body = new View { X = 0, Y = 4, Width = Dim.Fill(), Height = Dim.Fill(footerHeight), ColorScheme = ColorsFor(Color.White) };
             tabs = new StyledTabView { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), ColorScheme = ColorsFor(Color.White) };
             tabs.ColorScheme.Focus = tabs.ColorScheme.Normal;
             var tabColors = ColorsFor(Color.White);
@@ -1133,7 +1307,7 @@ namespace Intuner.TerminalGui
                         args.Handled = true;
                         return;
                     }
-                    if (value.View == "About Intuner" && grid.LinkColumn != null &&
+                    if (value.View == "About" && grid.LinkColumn != null &&
                         (args.KeyEvent.Key == Key.CursorLeft || args.KeyEvent.Key == Key.CursorRight))
                     {
                         args.Handled = true;
@@ -1267,7 +1441,7 @@ namespace Intuner.TerminalGui
                     table.SelectedRow = Math.Min(position[0], grid.Data.Rows.Count - 1);
                     table.SelectedColumn = Math.Min(position[1], grid.Data.Columns.Count - 1);
                 }
-                if (value.View == "About Intuner" && grid.LinkColumn != null)
+                if (value.View == "About" && grid.LinkColumn != null)
                 {
                     int linkColumn = grid.Data.Columns.IndexOf(grid.LinkColumn);
                     if (linkColumn >= 0)
@@ -1348,9 +1522,10 @@ namespace Intuner.TerminalGui
                     if (Regex.Replace(StyledTabView.NameOf(tab), @" \(\d+(?: of \d+)?\)$", "") == value.SelectedTab) { tabs.SelectedTab = tab; break; }
             body.Add(tabs);
 
-            actions = new FrameView("Actions") { X = Pos.AnchorEnd(25), Y = 2, Width = 25, Height = Dim.Fill(footerHeight) };
+            actions = new FrameView("Actions") { X = Pos.AnchorEnd(25), Y = 4, Width = 25, Height = Dim.Fill(footerHeight) };
             actions.Add(CreateActions(value.Shortcuts, value.View != "Main Menu"));
             var prompt = CreateKeyLegend(value.Prompt);
+            promptView = prompt;
             prompt.Y = Pos.AnchorEnd(footerHeight);
             input = new TextField("") { X = 0, Y = borderInput ? (Pos)0 : Pos.AnchorEnd(3), Width = Dim.Fill(), Height = 1, Visible = showInput, ColorScheme = InputColors() };
             input.KeyPress += args =>
@@ -1369,7 +1544,7 @@ namespace Intuner.TerminalGui
             };
             if (value.LiveFilter && !value.SeparateLiveFilter) filterInput = input;
             if (!String.IsNullOrEmpty(value.InitialInputText)) input.Text = value.InitialInputText;
-            View inputContainer = input;
+            inputContainer = input;
             if (borderInput)
             {
                 var inputBorder = new FrameView { X = 0, Y = Pos.AnchorEnd(value.SeparateLiveFilter ? 6 : 5), Width = Dim.Fill(), Height = value.SeparateLiveFilter ? 4 : 3, ColorScheme = ColorsFor(Color.BrightMagenta) };
@@ -1399,22 +1574,24 @@ namespace Intuner.TerminalGui
             }
             activity = new Label(busy ? "... fetching data ... |" : "") { X = 0, Y = Pos.AnchorEnd(2), Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(busy ? Color.BrightMagenta : Color.Gray) };
             string footerText = value.View == "Main Menu"
-                ? "E to exit | F1: help | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll"
+                ? "F9: menu | E to exit | F1: help | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll"
                 : value.View != "Settings" && value.Grids.Any(grid => !grid.ActivateMenu)
-                    ? "Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | SPACE: details | ESC: return"
+                    ? "F9: menu | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | SPACE: details | ESC: return"
                     : value.Grids.Any(grid => grid.ActivateMenu)
-                        ? "F1: help | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | Enter: select | ESC: return"
-                        : "Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | Enter: select | ESC: return";
+                        ? "F9: menu | F1: help | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | Enter: select | ESC: return"
+                        : "F9: menu | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | Enter: select | ESC: return";
             var footer = CreateKeyLegend(footerText);
+            footerView = footer;
             footer.Y = Pos.AnchorEnd(1);
             sizeWarning = new Label("Terminal too small. Resize to at least 56 columns x 12 rows.")
                 { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), Visible = false, ColorScheme = CellColors("unavailable") };
-            window.Add(breadcrumb, notice, body, actions, prompt, inputContainer, activity, footer, sizeWarning);
+            window.Add(menuBar, breadcrumb, notice, body, actions, prompt, inputContainer, activity, footer, sizeWarning);
+            UpdateMenuBar();
             lastWidth = -1;
             lastHeight = -1;
             Resize();
             window.LayoutSubviews();
-            if (value.View == "About Intuner" && tables.Count > 0) tables[0].EnsureSelectedCellIsVisible();
+            if (value.View == "About" && tables.Count > 0) tables[0].EnsureSelectedCellIsVisible();
             tabs.TabScrollOffset = 0;
             tabs.EnsureSelectedTabIsVisible();
             body.Enabled = !busy;
@@ -1447,7 +1624,7 @@ namespace Intuner.TerminalGui
             var view = new View { X = 0, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White) };
             text = text ?? "";
             int offset = 0;
-            var pattern = IsHostnamePrompt(text) ? @"\*" : @"\b(ENTER|ESC|SPACE|F1|Tab|Arrows|PgUp|PgDn|[YN]|(?-i:[A-Z0-9])(?=\s+(?:to|for)\b))\b";
+            var pattern = IsHostnamePrompt(text) ? @"\*" : @"\b(ENTER|ESC|SPACE|F1|F9|Tab|Arrows|PgUp|PgDn|[YN]|(?-i:[A-Z0-9])(?=\s+(?:to|for)\b))\b";
             foreach (Match match in Regex.Matches(text, pattern, RegexOptions.IgnoreCase))
             {
                 if (match.Index > offset)
@@ -1595,11 +1772,26 @@ namespace Intuner.TerminalGui
             int height = window.Bounds.Height;
             bool tooSmall = width < 54 || height < 10;
             if (tooSmall) CloseMenuHelp();
+            RefreshMenuBarEnabled();
             sizeWarning.Visible = tooSmall;
             sizeWarning.Text = String.Format("Terminal too small: {0} x {1}. Required: 56 x 12. Resize to resume.", width + 2, height + 2);
             if (lastWidth == width && lastHeight == height) return;
+            if (lastWidth != width && menuBar != null)
+            {
+                if (menuBar.IsMenuOpen) menuBar.CloseMenu();
+                showActiveMenuPage = true;
+                UpdateMenuBar();
+            }
             lastWidth = width;
             lastHeight = height;
+            bool compactFooter = !tooSmall && height <= 12 && hasInputBorder;
+            int footerHeight = fullFooterHeight - (compactFooter ? 2 : 0);
+            promptView.Y = Pos.AnchorEnd(footerHeight);
+            if (hasInputBorder) inputContainer.Y = Pos.AnchorEnd((hasSeparateFilter ? 6 : 5) - (compactFooter ? 2 : 0));
+            activity.Visible = !compactFooter;
+            footerView.Visible = !compactFooter;
+            body.Height = Dim.Fill(footerHeight);
+            actions.Height = Dim.Fill(footerHeight);
             bool sidebar = width >= 54 && screen.View != "Main Menu";
             actions.Visible = sidebar;
             body.Width = sidebar ? Dim.Fill(25) : Dim.Fill();

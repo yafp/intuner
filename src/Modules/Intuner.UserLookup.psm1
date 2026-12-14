@@ -127,7 +127,7 @@ function Invoke-UserLookup {
 	    https://learn.microsoft.com/graph/api/user-list
 	#>
 	param([Parameter(Mandatory)][string]$identity)
-	Show-IntunerHeader -View ('User Lookup -> {0}' -f $identity.Trim())
+	Show-IntunerHeader -View ('Users -> {0}' -f $identity.Trim())
 	if (-not (Test-GraphAccess -RequiredScopes $script:userLookupScopes)) { return }
 	$select = 'id,displayName,userPrincipalName,mail,mailNickname,accountEnabled,userType,jobTitle,department,companyName,officeLocation,mobilePhone,businessPhones,usageLocation,onPremisesSyncEnabled,assignedLicenses'
 	try {
@@ -172,7 +172,7 @@ function Invoke-UserLookup {
 		$actionResults = [ordered]@{}
 		$selectedActionTab = 'Profile'
 		while ($true) {
-			Show-IntunerHeader -View ('User Lookup -> {0}' -f $user.userPrincipalName)
+			Show-IntunerHeader -View ('Users -> {0}' -f $user.userPrincipalName)
 			if ($script:irUiActive) {
 				foreach ($irAction in @(@('D', 'Devices'), @('L', 'Licenses'))) {
 					if (-not @($script:irUiActions | Where-Object { $_.Key -eq $irAction[0] }).Count) { $script:irUiActions.Add([pscustomobject]@{ Key = $irAction[0]; Text = $irAction[1] }) }
@@ -322,7 +322,7 @@ function Show-UserLookupMenu {
 	    https://learn.microsoft.com/graph/api/user-list
 	#>
 	while ($true) {
-		Show-IntunerHeader -View 'User Lookup'
+		Show-IntunerHeader -View 'Users'
 		$script:irUiActions.Add([pscustomobject]@{ Key = 'R'; Text = 'Reload' })
 		$identity = Read-IntunerInput -Prompt 'Search user (* = wildcard; Ctrl+R = reload): '
 		if ([string]::IsNullOrWhiteSpace($identity) -or $identity -eq 'ESC') { return }

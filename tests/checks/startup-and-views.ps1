@@ -622,7 +622,7 @@ try {
 		$irState.Answers.Enqueue('Defender'); $irState.Answers.Enqueue('ESC')
 		Show-IntunerCatalogSettingsLookup
 		$irGlobalCatalogOutput = @($irState.Colors | ForEach-Object { $_.Text }) -join ''
-		if ($irState.TableProperty.Count -gt 0 -or $irGlobalCatalogOutput -notmatch 'Network.*ID: setting-' -or $irState.SelectedCategories -join ',' -ne 'Available Catalog Settings') { throw 'The standalone Settings Catalog Lookup must use its category-aware result renderer.' }
+		if ($irState.TableProperty.Count -gt 0 -or $irGlobalCatalogOutput -notmatch 'Network.*ID: setting-' -or $irState.SelectedCategories -join ',' -ne 'Available Catalog Settings') { throw 'The standalone Settings Catalog must use its category-aware result renderer.' }
 		function New-ManagedDeviceCollectionUri { param($Platforms, $Select) return 'managedDevices' }
 		function Get-IntunerReportDevices { param($Platforms, $Select) Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $Platforms -Select $Select) }
 		function Get-IntunerAssignedObjects {

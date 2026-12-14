@@ -310,7 +310,7 @@ function Show-IntunerHygieneScan {
 	#>
 	param([Parameter(Mandatory)][object[]]$checks)
 	$checkPaths = @($checks | ForEach-Object { '{0} -> {1}' -f $_.Section, $_.Name })
-	Show-IntunerHeader -View ('Hygiene Scanner -> {0}' -f ($checkPaths -join '; '))
+	Show-IntunerHeader -View ('Reports -> Hygiene Scanner -> {0}' -f ($checkPaths -join '; '))
 	$checkIds = @($checks | ForEach-Object { $_.Id })
 	$categoryNames = @($checks | ForEach-Object { $_.Categories } | Sort-Object -Unique)
 	$requiredScopes = @(Get-IntunerSearchCategories | Where-Object { $_.Name -in $categoryNames } | ForEach-Object { $_.Scopes })
@@ -352,7 +352,7 @@ function Show-IntunerHygieneMenu {
 	.SYNOPSIS
 	    Offers the grouped Hygiene Scanner menu.
 	.DESCRIPTION
-	    Accepts one immediate numbered/letter shortcut. Keeps Unused objects and Suspicious configuration sections; ENTER/ESC returns to Main Menu.
+	    Accepts one immediate numbered/letter shortcut. Keeps Unused objects and Suspicious configuration sections; ENTER/ESC returns to report categories.
 	.EXAMPLE
 	    Show-IntunerHygieneMenu
 	.EXAMPLE
@@ -363,7 +363,7 @@ function Show-IntunerHygieneMenu {
 	    https://learn.microsoft.com/intune/intune-service/fundamentals/reports
 	#>
 	while ($true) {
-		Show-IntunerHeader -View 'Hygiene Scanner'
+		Show-IntunerHeader -View 'Reports -> Hygiene Scanner'
 		$checks = @(Get-IntunerHygieneChecks); $section = ''
 		foreach ($check in $checks) {
 			if ($check.Section -ne $section) {

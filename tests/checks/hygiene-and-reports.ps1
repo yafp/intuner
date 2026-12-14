@@ -178,7 +178,8 @@ try {
 		if (@($irData.Objects | Where-Object { $_.Id -eq 'assigned' -and $_.Assignments.Count -eq 1 -and $_.AssignmentsComplete }).Count -ne 1) { throw 'Paged app assignments must be preserved.' }
 
 		$irMessages = [collections.generic.list[string]]::new()
-		function Show-IntunerHeader { param($View) }
+		$irViews = [collections.generic.list[string]]::new()
+		function Show-IntunerHeader { param($View) $irViews.Add($View) }
 		function Test-GraphAccess { param($RequiredScopes) $true }
 		function Invoke-WithSpinner { param($Action) & $Action }
 		function Write-Host { param($Object, $ForegroundColor) $irMessages.Add([string]$Object) }
@@ -192,6 +193,7 @@ try {
 			$irScanFindings = $irCase.Rows
 			$irMessages.Clear()
 			Show-IntunerHygieneScan -Checks $irChecks
+			if ($irViews[-1] -ne ('Reports -> Hygiene Scanner -> {0} -> {1}' -f $irChecks[0].Section, $irChecks[0].Name)) { throw 'Hygiene findings must use their report-category breadcrumb.' }
 			if (@($irMessages | Where-Object { $_ -like 'Review findings before acting*' }).Count -ne $irCase.Expected) { throw 'Review warning must appear only for review findings.' }
 		}
 	}

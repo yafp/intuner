@@ -721,7 +721,7 @@ function Invoke-DeviceLookup {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	param([Parameter(Mandatory)][string]$deviceName)
-	Show-IntunerHeader -View ('Device Lookup -> {0}' -f $deviceName.Trim())
+	Show-IntunerHeader -View ('Devices -> {0}' -f $deviceName.Trim())
 
 	if (-not (Test-GraphAccess -RequiredScopes $script:deviceLookupScopes)) {
 		return
@@ -758,7 +758,7 @@ function Invoke-DeviceLookup {
 		}
 
 		foreach ($device in $devices) {
-			Show-IntunerHeader -View ('Device Lookup -> {0}' -f $device.deviceName)
+			Show-IntunerHeader -View ('Devices -> {0}' -f $device.deviceName)
 			$detailWarnings = [System.Collections.Generic.List[string]]::new()
 			$hardwareDetails = $null
 
@@ -797,7 +797,7 @@ function Invoke-DeviceLookup {
 				if ($actionChoice -in @('', 'ESC')) { return $actionChoice }
 				if ($actionChoice -notin @('C', 'P', 'A', 'T', 'L', 'H', 'X')) { continue }
 
-				Show-IntunerHeader -View ('Device Lookup -> {0}' -f $device.deviceName)
+				Show-IntunerHeader -View ('Devices -> {0}' -f $device.deviceName)
 				Write-IntunerDeviceDetails -Device $device -HardwareDetails $hardwareDetails
 				foreach ($warning in ($detailWarnings | Select-Object -Unique)) { Write-Host $warning -ForegroundColor Yellow }
 
@@ -1029,7 +1029,7 @@ function Show-DeviceLookupMenu {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	while ($true) {
-		Show-IntunerHeader -View 'Device Lookup'
+		Show-IntunerHeader -View 'Devices'
 		$deviceName = Read-IntunerInput -Prompt 'Enter hostname or part of hostname (* = wildcard): '
 		if ([string]::IsNullOrWhiteSpace($deviceName) -or $deviceName -eq 'ESC') {
 			return
