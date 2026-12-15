@@ -205,10 +205,11 @@ namespace Intuner.TerminalGui
             {
                 string title = Menus[i].Title.ToString();
                 string label = title.TrimEnd();
-                if (label == ActiveTitle && x + 1 + label.Length <= Bounds.Width)
+                if ((label == ActiveTitle || label == "Main Menu") && x + 1 + label.Length <= Bounds.Width)
                 {
                     Move(x + 1, 0);
-                    Driver.SetAttribute(ThemePalette.Selection);
+                    Driver.SetAttribute(label == ActiveTitle ? ThemePalette.Selection :
+                        Driver.MakeAttribute(Color.Black, ThemePalette.Foreground(Color.BrightMagenta)));
                     Driver.AddStr(label);
                 }
                 x += title.Length + 2;
@@ -218,6 +219,19 @@ namespace Intuner.TerminalGui
                 Driver.SetAttribute(ThemePalette.Make(Color.Gray, Color.Black));
                 Driver.AddRune('|');
             }
+        }
+    }
+
+    internal sealed class PreferenceCheckBox : CheckBox
+    {
+        public PreferenceCheckBox(string text, bool isChecked) : base("  " + text, isChecked) { }
+
+        public override void Redraw(Rect bounds)
+        {
+            base.Redraw(bounds);
+            Move(0, 0);
+            Driver.SetAttribute(HasFocus ? ColorScheme.Focus : ColorScheme.Normal);
+            Driver.AddStr(Checked ? "[x] " : "[ ] ");
         }
     }
 
@@ -691,6 +705,8 @@ namespace Intuner.TerminalGui
         private View menuHelpBackdrop;
         private TableView menuHelpTable;
         private MenuBar menuBar;
+        private FrameView confirmationPopup;
+        private View confirmationBackdrop;
         private int menuPage;
         private bool showActiveMenuPage;
         private Screen screen;
@@ -751,7 +767,7 @@ namespace Intuner.TerminalGui
                     if (loading && activityProgress != null && activityProgress.Frame.Width >= 3)
                         activityProgress.Pulse();
                     Resize();
-                    if (waiting && menuHelpPopup == null &&
+                    if (waiting && menuHelpPopup == null && confirmationPopup == null &&
                         (menuBar == null || !menuBar.IsMenuOpen) && screen.IdleTimeoutSeconds > 0)
                     {
                         if (window.Bounds.Width < 54 || window.Bounds.Height < 10) lastInput = DateTime.UtcNow;
@@ -803,6 +819,58 @@ namespace Intuner.TerminalGui
             Dispatch(() => { Build(value, false); lastInput = DateTime.UtcNow; waiting = true; });
             WaitHandle.WaitAny(new WaitHandle[] { answered, stopped });
             CheckFailure();
+            return answer;
+        }
+
+        public string ReadConfirmation(Screen value, string title, string message)
+        {
+            answered.Reset();
+            View previousFocus = null;
+            Dispatch(() =>
+            {
+                if (screen == null) Build(value, false);
+                previousFocus = window.MostFocused;
+                waiting = true;
+                lastInput = DateTime.UtcNow;
+                confirmationBackdrop = new DimmedBackdrop { Width = Dim.Fill(), Height = Dim.Fill() };
+                confirmationPopup = new FrameView(title)
+                {
+                    X = Pos.Center(), Y = Pos.Center(), Width = Dim.Percent(90), Height = 7,
+                    ColorScheme = ColorsFor(Color.White), CanFocus = true
+                };
+                confirmationPopup.Add(new Label(message ?? "") { X = 1, Y = 0, Width = Dim.Fill(2), Height = 1 });
+                string text = value.Prompt ?? "";
+                int choices = text.LastIndexOf(" (", StringComparison.Ordinal);
+                var legend = CreateKeyLegend(choices < 0 ? text : text.Substring(0, choices));
+                legend.X = 1;
+                legend.Y = 2;
+                confirmationPopup.Add(legend);
+                if (choices >= 0)
+                {
+                    var choiceLegend = CreateKeyLegend(text.Substring(choices + 1));
+                    choiceLegend.X = 1;
+                    choiceLegend.Y = 3;
+                    confirmationPopup.Add(choiceLegend);
+                }
+                window.Add(confirmationBackdrop, confirmationPopup);
+                RefreshMenuBarEnabled();
+                confirmationPopup.SetFocus();
+                window.SetNeedsDisplay();
+            });
+            WaitHandle.WaitAny(new WaitHandle[] { answered, stopped });
+            CheckFailure();
+            Dispatch(() =>
+            {
+                window.Remove(confirmationPopup);
+                confirmationPopup.Dispose();
+                confirmationPopup = null;
+                window.Remove(confirmationBackdrop);
+                confirmationBackdrop.Dispose();
+                confirmationBackdrop = null;
+                RefreshMenuBarEnabled();
+                if (previousFocus != null) previousFocus.SetFocus();
+                window.SetNeedsDisplay();
+            });
             return answer;
         }
 
@@ -873,6 +941,19 @@ namespace Intuner.TerminalGui
         private void HandleKey(View.KeyEventEventArgs args)
         {
             if (!waiting) { args.Handled = true; return; }
+            if (confirmationPopup != null)
+            {
+                var confirmationKey = args.KeyEvent.Key;
+                if (confirmationKey == Key.Enter) Complete("");
+                else if (confirmationKey == Key.Esc) Complete("ESC");
+                else
+                {
+                    var choice = ((char)(confirmationKey & Key.CharMask)).ToString().ToUpperInvariant();
+                    if ((confirmationKey & ~Key.CharMask) == 0 && (choice == "Y" || choice == "N")) Complete(choice);
+                }
+                args.Handled = true;
+                return;
+            }
             if (menuHelpPopup != null) { args.Handled = true; return; }
             lastInput = DateTime.UtcNow;
             var key = args.KeyEvent.Key;
@@ -1072,7 +1153,7 @@ namespace Intuner.TerminalGui
         private void RequestNavigation(string route)
         {
             if (!waiting || window.Bounds.Width < 54 || window.Bounds.Height < 10 ||
-                menuHelpPopup != null || recordDetailsPopup != null) return;
+                menuHelpPopup != null || recordDetailsPopup != null || confirmationPopup != null) return;
             lastInput = DateTime.UtcNow;
             Complete("\u0001NAV:" + route);
         }
@@ -1253,7 +1334,7 @@ namespace Intuner.TerminalGui
         {
             if (menuBar != null)
                 menuBar.Enabled = !busyView && window.Bounds.Width >= 54 && window.Bounds.Height >= 10 &&
-                    menuHelpPopup == null && recordDetailsPopup == null;
+                    menuHelpPopup == null && recordDetailsPopup == null && confirmationPopup == null;
         }
 
         private void SavePosition()
@@ -1618,9 +1699,9 @@ namespace Intuner.TerminalGui
                     foreach (DataRow row in grid.Data.Rows)
                     {
                         string action = Convert.ToString(row["Number"]);
-                        var checkBox = new CheckBox(Convert.ToString(row["Preference"]), Convert.ToString(row["Value"]) == "On")
+                        var checkBox = new PreferenceCheckBox(Convert.ToString(row["Preference"]), Convert.ToString(row["Value"]) == "On")
                         {
-                            X = 0, Y = rowIndex++, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White)
+                            X = 1, Y = rowIndex++, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White)
                         };
                         checkBox.Toggled += previous => Complete(action);
                         tableView.Add(checkBox);

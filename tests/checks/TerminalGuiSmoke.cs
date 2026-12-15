@@ -47,9 +47,11 @@ namespace Intuner.TerminalGui.Tests
             type.GetMethod("Dispatch", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, new object[] { action });
         }
 
-        private static string Read(object model, Action act)
+        private static string Read(object model, Action act, bool confirmation = false)
         {
-            var task = Task.Run(() => (string)type.GetMethod("Read").Invoke(session, new[] { model }));
+            var task = Task.Run(() => confirmation
+                ? (string)type.GetMethod("ReadConfirmation").Invoke(session, new object[] { model, "Microsoft Graph", "Graph connection" })
+                : (string)type.GetMethod("Read").Invoke(session, new[] { model }));
             var deadline = DateTime.UtcNow.AddSeconds(5);
             while (DateTime.UtcNow < deadline)
             {
@@ -58,7 +60,7 @@ namespace Intuner.TerminalGui.Tests
                 if (waiting)
                 {
                     Dispatch(act);
-                    if (!task.Wait(5000)) throw new Exception("Native input did not complete.");
+                    if (!task.Wait(5000)) throw new Exception("Native input did not complete (confirmation=" + confirmation + ").");
                     return task.Result;
                 }
                 Thread.Sleep(10);
@@ -307,6 +309,12 @@ namespace Intuner.TerminalGui.Tests
                             bool highlighted = PaintedAt(origin.X + x + 1, origin.Y, label, selectionColor);
                             if (label == activeView[1]) { found = true; if (!highlighted) throw new Exception("The current menu destination must use the table selection colors."); }
                             else if (highlighted) throw new Exception("Unrelated menu items must not use the current-view highlight.");
+                            if (label == "Main Menu" && label != activeView[1])
+                            {
+                                var action = (Color)palette.GetMethod("Foreground").Invoke(null, new object[] { Color.BrightMagenta });
+                                if (!PaintedAt(origin.X + x + 1, origin.Y, label, driver.MakeAttribute(Color.Black, action).Value))
+                                    throw new Exception("Inactive Main Menu must use the theme action accent background.");
+                            }
                             x += item.Title.ToString().Length + 2;
                         }
                         if (activeView[1] != "" && !found)
@@ -1048,7 +1056,8 @@ namespace Intuner.TerminalGui.Tests
                             if (!PaintedAt(barOrigin.X + offset - 1, barOrigin.Y, "|", separatorColor))
                                 throw new Exception("Menu items must have theme-colored separators in " + theme + ".");
                         }
-                        if (!PaintedAt(barOrigin.X + 1, barOrigin.Y, bar.Menus[0].Title.ToString().TrimEnd(), navigationColor))
+                        int firstNavigationOffset = bar.Menus[0].Title.ToString().Length + 2;
+                        if (!PaintedAt(barOrigin.X + firstNavigationOffset + 1, barOrigin.Y, bar.Menus[1].Title.ToString().TrimEnd(), navigationColor))
                             throw new Exception("Menu labels must use the theme's navigation color in " + theme + ".");
                         if (theme == "Monokai" &&
                             ((Color)foregroundMethod.Invoke(null, new object[] { Color.BrightMagenta }) != Color.Blue ||
@@ -1074,6 +1083,14 @@ namespace Intuner.TerminalGui.Tests
                     tabs.SelectedTab = tabs.Tabs.ElementAt(1);
                     var checkBox = tabs.SelectedTab.View.Subviews.OfType<CheckBox>().Single();
                     if (checkBox.Checked) throw new Exception("The preference checkbox must reflect its saved off state.");
+                    var window = (Window)Field("window");
+                    window.LayoutSubviews();
+                    window.Redraw(window.Bounds);
+                    var origin = ScreenOrigin(checkBox);
+                    if (checkBox.Frame.X != 1 || driver.Contents[origin.Y, origin.X - 1, 0] != ' ' ||
+                        driver.Contents[origin.Y, origin.X, 0] != '[' || driver.Contents[origin.Y, origin.X + 2, 0] != ']' ||
+                        !Displayed(Convert.ToString(preferenceData.Rows[0]["Preference"])))
+                        throw new Exception("Preferences must have a leading space and an outlined checkbox.");
                     checkBox.SetFocus();
                     driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
                 });
@@ -1085,7 +1102,11 @@ namespace Intuner.TerminalGui.Tests
                     if (tabs.SelectedTab != tabs.Tabs.ElementAt(1)) throw new Exception("Settings must restore the active tab.");
                     var checkBox = tabs.SelectedTab.View.Subviews.OfType<CheckBox>().Single();
                     if (!checkBox.Checked) throw new Exception("The rebuilt preference checkbox must reflect its saved on state.");
+                    ((Window)Field("window")).Redraw(((Window)Field("window")).Bounds);
                     var origin = ScreenOrigin(checkBox);
+                    if (driver.Contents[origin.Y, origin.X, 0] != '[' || driver.Contents[origin.Y, origin.X + 1, 0] != 'x' ||
+                        driver.Contents[origin.Y, origin.X + 2, 0] != ']')
+                        throw new Exception("Enabled preferences must retain their checkbox outline.");
                     typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic)
                         .Invoke(null, new object[] { new MouseEvent { X = origin.X, Y = origin.Y, Flags = MouseFlags.Button1Clicked } });
                 });
@@ -1761,24 +1782,45 @@ namespace Intuner.TerminalGui.Tests
                 {
                     var confirmation = Activator.CreateInstance(selection.GetType());
                     foreach (var field in selection.GetType().GetFields()) field.SetValue(confirmation, field.GetValue(selection));
+                    var underlyingScreen = Field("screen");
                     selection.GetType().GetField("Prompt").SetValue(confirmation, promptText);
                     selection.GetType().GetField("SingleKey").SetValue(confirmation, true);
                     selection.GetType().GetField("LiveFilter").SetValue(confirmation, false);
                     result = Read(confirmation, () =>
                     {
-                        AssertNoInputBorder();
                         var window = (Window)Field("window");
+                        var originalFrame = window.Frame;
+                        window.Frame = new Rect(0, 0, 56, originalFrame.Height);
+                        window.LayoutSubviews();
+                        type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
                         window.LayoutSubviews();
                         window.Redraw(window.Bounds);
+                        if (Field("confirmationPopup") == null || Field("confirmationBackdrop") == null || ((MenuBar)Field("menuBar")).Enabled)
+                            throw new Exception("Graph confirmations must be modal overlays with a dimmed backdrop.");
+                        if (!Object.ReferenceEquals(underlyingScreen, Field("screen")) ||
+                            !Painted("VIEW:", driver.MakeAttribute(Color.DarkGray, Color.Black).Value))
+                            throw new Exception("Graph confirmations must dim and preserve the underlying view.");
                         int magenta = driver.MakeAttribute(Color.BrightMagenta, Color.Black).Value;
                         bool highlighted = promptText.Contains("(Y/n)")
                             ? Painted("Y", magenta) && Painted("n", magenta)
                             : Painted("y", magenta) && Painted("N", magenta);
                         if (!highlighted)
                             throw new Exception("Both Graph confirmation keys, including default-case variants, must be magenta.");
+                        driver.SendKeys('X', ConsoleKey.X, false, false, false);
+                        if (!(bool)Field("waiting")) throw new Exception("Unrelated keys must not answer Graph confirmations.");
+                        window.Frame = originalFrame;
+                        window.LayoutSubviews();
+                        type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
                         driver.SendKeys('N', ConsoleKey.N, false, false, false);
-                    });
+                    }, true);
                     if (result != "N") throw new Exception("Graph confirmation choices must reach their existing handlers.");
+                    if (Field("confirmationPopup") != null || Field("confirmationBackdrop") != null)
+                        throw new Exception("Graph confirmation overlays must be removed after answering.");
+                }
+                foreach (var choice in new[] { new { Key = ConsoleKey.Enter, Character = '\r', Result = "" }, new { Key = ConsoleKey.Escape, Character = '\x1b', Result = "ESC" } })
+                {
+                    result = Read(selection, () => driver.SendKeys(choice.Character, choice.Key, false, false, false), true);
+                    if (result != choice.Result) throw new Exception("Graph confirmations must preserve Enter and Escape behavior.");
                 }
 
                 menuScreen.GetType().GetField("IdleTimeoutSeconds").SetValue(menuScreen, 1);

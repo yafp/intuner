@@ -342,6 +342,10 @@ function Read-IntunerInput {
 	    Filter the first displayed native table as the user edits the input.
 	.PARAMETER initialInputText
 	    Text prefilled in the editable input field.
+	.PARAMETER confirmationTitle
+	    Show a modal confirmation over the current native view with this title.
+	.PARAMETER confirmationMessage
+	    Optional explanatory text inside the confirmation.
 	.EXAMPLE
 	    Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
 	.EXAMPLE
@@ -351,7 +355,7 @@ function Read-IntunerInput {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
-	param([Parameter(Mandatory)][string]$prompt, [switch]$singleKey, [int]$idleTimeoutSeconds = 0, [switch]$liveFilter, [string]$initialInputText = '')
+	param([Parameter(Mandatory)][string]$prompt, [switch]$singleKey, [int]$idleTimeoutSeconds = 0, [switch]$liveFilter, [string]$initialInputText = '', [string]$confirmationTitle = '', [string]$confirmationMessage = '')
 
 	if ($singleKey -and $null -ne $script:irMenuSelections -and $script:irMenuSelections.ContainsKey($script:irUiView)) {
 		$selection = $script:irMenuSelections[$script:irUiView]
@@ -362,7 +366,9 @@ function Read-IntunerInput {
 	if ($cacheSelection -and $script:reportSelections.ContainsKey($prompt)) { return $script:reportSelections[$prompt] }
 	if ($script:irTerminalGuiActive) {
 		Write-IntunerPrompt -Prompt $prompt
-		$selection = $script:irTerminalGuiSession.Read((Get-IntunerTerminalGuiScreen -Prompt $prompt -SingleKey:$singleKey -IdleTimeoutSeconds $idleTimeoutSeconds -LiveFilter:$liveFilter -InitialInputText $initialInputText))
+		$screen = Get-IntunerTerminalGuiScreen -Prompt $prompt -SingleKey:$singleKey -IdleTimeoutSeconds $idleTimeoutSeconds -LiveFilter:$liveFilter -InitialInputText $initialInputText
+		$selection = if ($confirmationTitle) { $script:irTerminalGuiSession.ReadConfirmation($screen, $confirmationTitle, $confirmationMessage) }
+		else { $script:irTerminalGuiSession.Read($screen) }
 		if ($selection.StartsWith(([string][char]1 + 'NAV:'))) {
 			$script:irMenuNavigation = $selection.Substring(5)
 			break intunerWorkflow
@@ -894,7 +900,7 @@ function Exit-Intuner {
 	$context = if (Get-Module -Name 'Microsoft.Graph.Authentication') { Get-MgContext -ErrorAction SilentlyContinue }
 	if ($null -ne $context) {
 		Write-Host
-		$disconnect = Read-IntunerInput -Prompt 'Disconnect Microsoft Graph before exiting? (y/N): ' -SingleKey
+		$disconnect = Read-IntunerInput -Prompt 'Disconnect Microsoft Graph before exiting? (y/N): ' -SingleKey -ConfirmationTitle 'Microsoft Graph' -ConfirmationMessage 'An active Microsoft Graph connection was found.'
 		if ($disconnect -match '^(y|yes)$') {
 			if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
 				try {

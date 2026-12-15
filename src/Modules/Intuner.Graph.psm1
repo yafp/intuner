@@ -566,7 +566,7 @@ function Connect-IntunerGraph {
 	Show-IntunerHeader -View 'Connect to Microsoft Graph'
 	if ($null -eq $context) {
 		Write-Host 'No active Microsoft Graph connection was found.' -ForegroundColor Yellow
-		$connect = Read-IntunerInput -Prompt 'Connect to Microsoft Graph now? (Y/n): ' -SingleKey
+		$connect = Read-IntunerInput -Prompt 'Connect to Microsoft Graph now? (Y/n): ' -SingleKey -ConfirmationTitle 'Microsoft Graph' -ConfirmationMessage 'No active Microsoft Graph connection was found.'
 		if ([string]::IsNullOrWhiteSpace($connect)) { $connect = 'Y' }
 		if ($connect -notmatch '^(y|yes)$') {
 			Write-Host 'INTUNER will return to the Main Menu without a Graph connection.' -ForegroundColor Blue
