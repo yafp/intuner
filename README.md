@@ -18,27 +18,29 @@ and a consistent responsive console UI.
 
 </div>
 
-![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_00_MainMenu.png)
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___00_MainMenu.png)
+
 <details>
 <summary>Show all screenshots</summary>
 
-<b>Global Search:</b>
-![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_01_GlobalSearch.png)
+<b>Search:</b>
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___01_Search.png)
 
-<b>Devices:</b>
-![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_02_DeviceLookup.png)
+<b>Reports:</b>
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___02_Reports.png)
 
-<b>Users:</b>
-![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_03_UserLookup.png)
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___02_Reports_01.png)
 
-<b>Report Categories:</b>
-![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_04_Reports.png)
+<b>Settings Catalog:</b>
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___03_SettingsCatalog.png)
+
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___03_SettingsCatalog_01.png)
 
 <b>Audit:</b>
-![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_05_Audit.png)
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___04_Audit.png)
 
-<b>Hygiene:</b>
-![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_06_Hygiene.png)
+<b>Dialogs:</b>
+![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___05_Exit.png)
 
 </details>
 
