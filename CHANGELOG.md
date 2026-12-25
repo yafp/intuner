@@ -1,5 +1,11 @@
 # INTUNER - CHANGELOG.md
 
+
+## VERSION 0.4.20261225-175911
+- **Misc**
+  - [#70](https://github.com/yafp/intuner/issues/70) -  Report Tab names cleanup
+
+
 ## VERSION 0.4.20261225-170756
 - **Misc**
   - [#73](https://github.com/yafp/intuner/issues/73) -  Verify downloaded package

@@ -589,13 +589,44 @@ if ($TerminalGuiSmokeTest) {
 			if ($versionScreen.Grids.Count -ne 1 -or -not $versionScreen.Grids[0].ActivateEnter) {
 				throw 'OS version tables must activate the selected row with ENTER.'
 			}
-			Show-IntunerHeader -View 'Reports -> Devices -> Device Sync Age -> Windows'
-			Write-IntunerCountHeader -ItemName 'Windows devices'
-			Write-IntunerReportCount -Label '91-180 days' -Count 1 -Total 1 -ActivateEnter
-			$syncAgeScreen = Get-IntunerTerminalGuiScreen -SingleKey
-			if ($syncAgeScreen.Grids.Count -ne 1 -or -not $syncAgeScreen.Grids[0].ActivateEnter) {
-				throw 'Device sync-age count rows must activate the selected row with ENTER.'
+			$fixedCountScreens = [collections.generic.list[object]]::new()
+			foreach ($reportName in @('Device Compliance', 'Device Sync Age')) {
+				Show-IntunerHeader -View ('Reports -> Devices -> {0} -> Windows, iOS' -f $reportName)
+				Write-IntunerCountHeader -ItemName 'Windows devices'
+				Write-IntunerReportCount -Label 'Overall devices' -Count 35 -Total 35 -ActivateEnter:($reportName -eq 'Device Sync Age')
+				Write-IntunerReportCount -Label 'Other' -Count 4 -Total 35 -ActivateEnter:($reportName -eq 'Device Sync Age')
+				Write-Host
+				Write-IntunerCountHeader -ItemName 'iOS devices'
+				Write-IntunerReportCount -Label 'Overall devices' -Count 0 -Total 0 -ActivateEnter:($reportName -eq 'Device Sync Age')
+				$platformScreen = Get-IntunerTerminalGuiScreen -SingleKey
+				if (($platformScreen.Grids.Title -join '|') -ne 'Windows (35)|iOS (0)' -or
+					@($platformScreen.Grids | Where-Object { -not $_.PreserveTabTitleOnFilter }).Count -ne 0 -or
+					($reportName -eq 'Device Sync Age' -and -not $platformScreen.Grids[0].ActivateEnter)) {
+					throw "$reportName must use platform device totals as tab titles and preserve sync-age row activation."
+				}
+				$fixedCountScreens.Add($platformScreen)
+				Show-IntunerHeader -View ('Reports -> Devices -> {0} -> Windows' -f $reportName)
+				Write-IntunerCountHeader -ItemName 'Windows devices'
+				Write-IntunerReportCount -Label 'Overall devices' -Count 35 -Total 35
+				$singlePlatformScreen = Get-IntunerTerminalGuiScreen -SingleKey
+				if ($singlePlatformScreen.Grids.Count -ne 1 -or $singlePlatformScreen.Grids[0].Title -ne 'Windows (35)') {
+					throw "$reportName must use the platform total for a single selected platform."
+				}
 			}
+			Show-IntunerHeader -View 'Reports -> Devices -> Battery -> Windows'
+			Write-IntunerCountHeader -ItemName 'Windows devices'
+			Write-IntunerReportCount -Label 'Overall devices' -Count 35 -Total 35
+			Write-IntunerReportCount -Label 'Above threshold' -Count 4 -Total 35
+			$batteryScreen = Get-IntunerTerminalGuiScreen -SingleKey
+			if ($batteryScreen.Grids.Count -ne 1 -or $batteryScreen.Grids[0].Title -ne 'Battery Capacity') { throw 'Battery report must use the requested title without a row count.' }
+			Show-IntunerHeader -View 'Reports -> Policies -> Compliance Policies -> Windows, iOS'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Policy = 'Overall managed devices' }, [pscustomobject]@{ Policy = 'One' }, [pscustomobject]@{ Policy = 'Two' }) -Property @('Policy') -TabTitle 'Windows (2)'
+			Write-IntunerTable -Rows @([pscustomobject]@{ Policy = 'Overall managed devices' }) -Property @('Policy') -TabTitle 'iOS (0)'
+			$policyScreen = Get-IntunerTerminalGuiScreen -SingleKey
+			if (($policyScreen.Grids.Title -join '|') -ne 'Windows (2)|iOS (0)' -or @($policyScreen.Grids | Where-Object { -not $_.PreserveTabTitleOnFilter }).Count -ne 0) {
+				throw 'Compliance policy tabs must preserve their policy totals rather than count baseline rows.'
+			}
+			$fixedCountScreens.Add($policyScreen)
 			Show-IntunerHeader -View 'Reports -> Devices -> Enrollment-Age -> Windows, iOS'
 			Write-IntunerCountHeader -ItemName 'Windows devices'
 			Write-IntunerReportCount -Label 'Overall devices' -Count 1825 -Total 1825
@@ -611,10 +642,18 @@ if ($TerminalGuiSmokeTest) {
 				throw 'Enrollment-Age count tabs must identify each platform and its overall device total.'
 			}
 			Show-IntunerHeader -View 'Reports -> Devices -> Devices without primary user -> Windows'
-			Write-IntunerTable -Rows @() -Property @('Hostname', 'Last sync') -TabTitle 'Devices without primary user'
+			Write-IntunerTable -Rows @() -Property @('Hostname', 'Last sync') -TabTitle 'Devices'
 			$emptyReport = Get-IntunerTerminalGuiScreen -SingleKey
-			if ($emptyReport.Grids.Count -ne 1 -or $emptyReport.Grids[0].Title -ne 'Devices without primary user (0)' -or $emptyReport.Grids[0].Data.Rows.Count -ne 0) {
+			if ($emptyReport.Grids.Count -ne 1 -or $emptyReport.Grids[0].Title -ne 'Devices (0)' -or $emptyReport.Grids[0].Data.Rows.Count -ne 0) {
 				throw 'An empty named report must retain its tab and columns.'
+			}
+			foreach ($reportName in @('No primary user -> Windows', 'Primary user mismatch')) {
+				Show-IntunerHeader -View ('Reports -> Devices -> {0}' -f $reportName)
+				Write-IntunerTable -Rows @([pscustomobject]@{ Hostname = 'One' }, [pscustomobject]@{ Hostname = 'Two' }) -Property @('Hostname') -TabTitle 'Devices'
+				$deviceScreen = Get-IntunerTerminalGuiScreen -SingleKey
+				if ($deviceScreen.Grids.Count -ne 1 -or $deviceScreen.Grids[0].Title -ne 'Devices (2)') {
+					throw "$reportName must display the device count in its tab title."
+				}
 			}
 			Show-IntunerHeader -View 'Reports -> Devices -> Devices without primary user -> Windows'
 			Write-IntunerTable -Rows @([pscustomobject]@{ Hostname = 'Latest'; COMPLIANCE = 'noncompliant' }) -Property @('Hostname', 'COMPLIANCE') -ColorCompliance
@@ -865,7 +904,7 @@ if ($TerminalGuiSmokeTest) {
 				$section = $_
 				@($hygieneChecks | Where-Object { $_.Section -eq $section } | ForEach-Object { $_.Name }) -join "`n"
 			})
-			[Intuner.TerminalGui.Tests.NativeSmoke]::Run($script:irTerminalGuiSessionType, $screen, $actions, $mainMenuScreen, $healthAlertMenuScreen, $healthScreen, $userActionsScreen, $userCleanScreen, $aboutScreen, $navigationScreens, $settingsScreen, $namedReport, $reportScreen, $reportMenuNames)
+			[Intuner.TerminalGui.Tests.NativeSmoke]::Run($script:irTerminalGuiSessionType, $screen, $actions, $mainMenuScreen, $healthAlertMenuScreen, $healthScreen, $userActionsScreen, $userCleanScreen, $aboutScreen, $navigationScreens, $settingsScreen, $namedReport, $reportScreen, $reportMenuNames, $fixedCountScreens.ToArray())
 			$script:irUiActive = $false
 		}
 		Write-Output 'Terminal.Gui native smoke checks passed: controls, editing, row selection, record details and browsing, themes, shortcuts, resize, activity, errors and teardown.'

@@ -335,6 +335,7 @@ function Get-IntunerTerminalGuiScreen {
 	$structuredMenu = $script:irUiView -ne 'Main Menu' -and $script:irUiMenuOptions.Count -gt 0
 	$viewParts = @($script:irUiView -split ' -> ')
 	$reportTitle = if ($viewParts.Count -ge 3 -and $viewParts[0] -eq 'Reports' -and $viewParts[1] -in @('Applications', 'Devices', 'Policies', 'Scripts')) { $viewParts[2] } else { '' }
+	$platformDeviceCounts = $viewParts.Count -eq 4 -and $viewParts[0] -eq 'Reports' -and $viewParts[1] -eq 'Devices' -and $reportTitle -in @('Device Compliance', 'Device Sync Age')
 	$inlineReportText = [bool]$reportTitle -and -not $structuredMenu
 	$screen.TextBelowTables = $inlineReportText
 	$menuRows = [System.Collections.Generic.List[object]]::new()
@@ -352,8 +353,12 @@ function Get-IntunerTerminalGuiScreen {
 		if ($viewParts.Count -ge 4 -and $script:irUiView -like 'Reports -> Applications -> App overview and assignment audit -> *' -and $viewParts[3] -ne 'Assignment audit') {
 			$grid.Title = '{0} ({1})' -f $caption, $counts[0].Count
 		}
-		elseif ($script:irUiView -like 'Reports -> Devices -> Enrollment-Age -> *' -and $caption -match '^(?<platform>.+) devices$') {
+		elseif (($platformDeviceCounts -or $script:irUiView -like 'Reports -> Devices -> Enrollment-Age -> *') -and $caption -match '^(?<platform>.+) devices$') {
 			$grid.Title = '{0} ({1})' -f $Matches.platform, $counts[0].Count
+			$grid.PreserveTabTitleOnFilter = $platformDeviceCounts
+		}
+		elseif ($script:irUiView -eq 'Reports -> Devices -> Battery -> Windows') {
+			$grid.Title = 'Battery Capacity'
 		}
 		elseif ($script:irUiView -like 'Reports -> Scripts -> Remediations -> *') {
 			$grid.Title = $reportTitle
@@ -383,7 +388,7 @@ function Get-IntunerTerminalGuiScreen {
 			if ($block.Writer -ne 'Write-IntunerReportCount') { & $appendCounts }
 			switch ($block.Writer) {
 				'Write-IntunerCountHeader' {
-					if ($script:irUiView -like 'Reports -> Devices -> Enrollment-Age -> *') {
+					if ($platformDeviceCounts -or $script:irUiView -like 'Reports -> Devices -> Enrollment-Age -> *') {
 						$countCaption = [string]$block.Parameters.itemName
 					}
 					elseif ($viewParts.Count -ge 4 -and $script:irUiView -like 'Reports -> Applications -> App overview and assignment audit -> *' -and $viewParts[3] -ne 'Assignment audit') {
@@ -421,6 +426,7 @@ function Get-IntunerTerminalGuiScreen {
 						default { $block.Parameters.property }
 					}
 					$grid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $block.Parameters.rows -Property $properties
+					$grid.PreserveTabTitleOnFilter = $viewParts.Count -eq 4 -and $script:irUiView -like 'Reports -> Policies -> Compliance Policies -> *'
 					$grid.ActivateEnter = [bool]$block.Parameters.activateEnter
 					if ($block.Writer -eq 'Write-IntunerSearchMatch') {
 						$grid.SearchTerms = @([string]$block.Parameters.SearchTerm)
@@ -532,7 +538,7 @@ function Get-IntunerTerminalGuiScreen {
 	$isDataView = $script:irUiView -match '^(Search|Global Search|Settings Catalog|Reports ->|Devices|Users|Audit Log ->|Intune Service Health)'
 	if ($isDataView -and -not $structuredMenu -and $screen.Grids.Count -gt 0 -and @($screen.Grids | Where-Object { $_.ActivateMenu }).Count -eq 0) {
 		foreach ($grid in $screen.Grids) {
-			if ($grid.Title -ne 'Profile' -and $grid.Title -notmatch '\(\d+(?: apps)?\)$') { $grid.Title = '{0} ({1})' -f $grid.Title, $grid.Data.Rows.Count }
+			if ($grid.Title -ne 'Profile' -and -not ($script:irUiView -eq 'Reports -> Devices -> Battery -> Windows' -and $grid.Title -eq 'Battery Capacity') -and $grid.Title -notmatch '\(\d+(?: apps)?\)$') { $grid.Title = '{0} ({1})' -f $grid.Title, $grid.Data.Rows.Count }
 		}
 		if ($singleKey) { $screen.LiveFilter = $true }
 		elseif (-not $liveFilter -and @($screen.Grids | Where-Object { $_.ActivateNumber }).Count -gt 0) {

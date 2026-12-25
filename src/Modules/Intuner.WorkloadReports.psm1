@@ -579,7 +579,7 @@ function Show-CompliancePoliciesReport {
 			[pscustomobject]@{ Policy = $policyRow.Name; NonCompliantDevices = $failedDeviceDisplay; PercentOfPlatform = $percentage }
 			}
 		)
-		Write-IntunerTable -Rows @($displayRows) -Property @('Policy', 'NonCompliantDevices', 'PercentOfPlatform') -BoldFirstRow
+		Write-IntunerTable -Rows @($displayRows) -Property @('Policy', 'NonCompliantDevices', 'PercentOfPlatform') -BoldFirstRow -TabTitle ('{0} ({1})' -f $platform, $platformPolicies.Count)
 		Write-Host ('{0}: {1} compliance policies' -f $platform, $platformPolicies.Count) -ForegroundColor White
 		$unavailableOverviews = @($policyRows | Where-Object { -not $_.OverviewAvailable }).Count
 		if ($unavailableOverviews -gt 0) {

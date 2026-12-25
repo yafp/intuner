@@ -194,7 +194,7 @@ namespace Intuner.TerminalGui.Tests
                 throw new Exception("Single-key and busy views must not show an input border.");
         }
 
-        public static void Run(Type sessionType, object selection, object actions, object menu, object healthAlertMenu, object health, object userActions, object userClean, object about, object[] navigationScreens, object settings, object report, object catalog, string[] reportMenuNames)
+        public static void Run(Type sessionType, object selection, object actions, object menu, object healthAlertMenu, object health, object userActions, object userClean, object about, object[] navigationScreens, object settings, object report, object catalog, string[] reportMenuNames, object[] fixedCountScreens)
         {
             type = sessionType;
             driver = new SmokeDriver();
@@ -1007,6 +1007,40 @@ namespace Intuner.TerminalGui.Tests
                         driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
                     });
                     if (result != "ESC") throw new Exception("Health screen must remain navigable in every theme.");
+                    healthAlertMenu.GetType().GetField("TenantHasHealthIssues").SetValue(healthAlertMenu, false);
+                    result = Read(healthAlertMenu, () =>
+                    {
+                        var window = (Window)Field("window");
+                        window.Redraw(window.Bounds);
+                        var identity = healthTheme == "Dracula" || healthTheme == "Monokai" ? Color.Cyan :
+                            healthTheme == "Gray-ish" ? Color.BrightYellow :
+                            healthTheme == "Redmondish" ? Color.BrightBlue : Color.BrightCyan;
+                        if (!PaintedWithForeground("Contoso", identity))
+                            throw new Exception("A tenant without known health issues must use the identity color in " + healthTheme + ".");
+                        driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                    });
+                    if (result != "ESC") throw new Exception("Healthy tenant screen must remain navigable in every theme.");
+                    healthAlertMenu.GetType().GetField("TenantHasHealthIssues").SetValue(healthAlertMenu, true);
+                }
+
+                foreach (var fixedCountScreen in fixedCountScreens)
+                {
+                    var grids = (Array)fixedCountScreen.GetType().GetField("Grids").GetValue(fixedCountScreen);
+                    var expectedTitles = grids.Cast<object>().Select(grid => (string)grid.GetType().GetField("Title").GetValue(grid)).ToArray();
+                    result = Read(fixedCountScreen, () =>
+                    {
+                        var tabs = (TabView)Field("tabs");
+                        var filter = (TextField)Field("filterInput");
+                        foreach (var text in new[] { "", "no matching rows", "" })
+                        {
+                            filter.Text = text;
+                            var titles = tabs.Tabs.Select(tab => tab.Text.ToString().Trim()).ToArray();
+                            if (!expectedTitles.SequenceEqual(titles))
+                                throw new Exception("Platform totals must remain unchanged when summary rows are filtered or restored.");
+                        }
+                        driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                    });
+                    if (result != "ESC") throw new Exception("Filtered platform reports must remain navigable.");
                 }
 
                 var settingsGrids = (Array)settings.GetType().GetField("Grids").GetValue(settings);
@@ -1447,7 +1481,7 @@ namespace Intuner.TerminalGui.Tests
                     bool versionLabelWhite = PaintedAt(titleX + versionLabel, origin.Y, "Version: ", driver.MakeAttribute(Color.White, Color.Black).Value);
                     bool versionValueCyan = PaintedAt(titleX + versionLabel + 9, origin.Y, versionValue, driver.MakeAttribute(Color.BrightCyan, Color.Black).Value);
                     bool tenantLabelWhite = PaintedAt(titleX + tenantLabel, origin.Y, "Tenant: ", driver.MakeAttribute(Color.White, Color.Black).Value);
-                    bool tenantValueCyan = PaintedAt(titleX + tenantLabel + 8, origin.Y, tenantValue, driver.MakeAttribute(Color.White, Color.Black).Value);
+                    bool tenantValueCyan = PaintedAt(titleX + tenantLabel + 8, origin.Y, tenantValue, driver.MakeAttribute(Color.BrightCyan, Color.Black).Value);
                     bool suffix = PaintedAt(titleX + expectedTitle.Length - 3, origin.Y, " | ", driver.MakeAttribute(Color.White, Color.Black).Value);
                     bool noDuplicate = driver.Contents[origin.Y, origin.X + 2, 0] == driver.HLine.Value;
                     if (!prefix || !app || !versionLabelWhite || !versionValueCyan || !tenantLabelWhite || !tenantValueCyan || !suffix || !noDuplicate)
@@ -2150,6 +2184,18 @@ namespace Intuner.TerminalGui.Tests
                     if (driver.Contents[0, window.Bounds.Width - 3, 1] != driver.MakeAttribute(Color.White, Color.Black).Value ||
                         driver.Contents[0, window.Bounds.Width - 2, 0] != driver.HLine.Value)
                         throw new Exception("A truncated title must remain right-aligned within the frame.");
+                    window.Title = " | INTUNER | Version: 1 | Tenant: " + new string('A', 100);
+                    var healthIssues = window.GetType().GetField("TenantHasHealthIssues");
+                    foreach (bool hasIssues in new[] { false, true })
+                    {
+                        healthIssues.SetValue(window, hasIssues);
+                        window.Redraw(window.Bounds);
+                        var foreground = hasIssues ? Color.BrightRed : Color.BrightCyan;
+                        if (driver.Contents[0, window.Bounds.Width - 3, 0] != 'A' ||
+                            driver.Contents[0, window.Bounds.Width - 3, 1] != driver.MakeAttribute(foreground, Color.Black).Value)
+                            throw new Exception("A truncated tenant name must retain its color through the last visible character.");
+                    }
+                    healthIssues.SetValue(window, false);
                     if (!((View)Field("actions")).Visible) throw new Exception("The actions sidebar must remain visible at supported widths.");
                     var tabs = (TabView)Field("tabs");
                     if (tabs.Tabs.Any(t => t.Text.ToString().Trim() == "Actions")) throw new Exception("The redundant Actions tab must stay removed.");

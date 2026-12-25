@@ -164,6 +164,7 @@ namespace Intuner.TerminalGui
         public bool ActivateNumber;
         public bool ActivateMenu;
         public bool ActivateEnter;
+        public bool PreserveTabTitleOnFilter;
         public bool SkipMenuLabels;
         public string[] MenuKeys;
         public string[] MenuTextColors;
@@ -259,6 +260,7 @@ namespace Intuner.TerminalGui
             int appName = titleText.IndexOf("INTUNER", StringComparison.Ordinal);
             int version = titleText.IndexOf("Version: ", StringComparison.Ordinal);
             int tenant = titleText.IndexOf("Tenant: ", StringComparison.Ordinal);
+            int tenantEnd = titleText.EndsWith(" | ", StringComparison.Ordinal) ? titleText.Length - 3 : titleText.Length;
             int index = 0;
             foreach (var rune in titleText)
             {
@@ -267,7 +269,8 @@ namespace Intuner.TerminalGui
                 else if (appName >= 0 && index == appName + 6) color = Color.BrightMagenta;
                 else if (version >= 0 && index >= version + 9 && (tenant < 0 || index < tenant - 3))
                     color = Color.BrightCyan;
-                bool tenantValue = tenant >= 0 && index >= tenant + 8 && index < titleText.Length - 3;
+                bool tenantValue = tenant >= 0 && index >= tenant + 8 && index < tenantEnd;
+                if (tenantValue) color = Color.BrightCyan;
                 Driver.SetAttribute(tenantValue && TenantHasHealthIssues
                     ? Driver.MakeAttribute(Color.BrightRed, ThemePalette.Background)
                     : ThemePalette.Make(color, Color.Black));
@@ -928,7 +931,7 @@ namespace Intuner.TerminalGui
                 table.SelectedRow = data.Rows.Count == 0 ? 0 : Math.Min(Math.Max(0, selectedRow), data.Rows.Count - 1);
                 if (data.Rows.Count > 0) table.EnsureSelectedCellIsVisible();
                 table.SetNeedsDisplay();
-                if (i < gridTabs.Count && Regex.IsMatch(grid.Title, @"\(\d+\)$"))
+                if (!grid.PreserveTabTitleOnFilter && i < gridTabs.Count && Regex.IsMatch(grid.Title, @"\(\d+\)$"))
                 {
                     string count = String.IsNullOrEmpty(filter) ? data.Rows.Count.ToString() : data.Rows.Count + " of " + liveFilterRows[i].Length;
                     gridTabs[i].Text = " " + Regex.Replace(grid.Title, @"\(\d+\)$", "(" + count + ")") + " ";

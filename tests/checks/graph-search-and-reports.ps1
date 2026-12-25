@@ -214,7 +214,7 @@ try {
 		foreach ($name in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections', 'Get-CompliancePolicyPlatform', 'Show-CompliancePoliciesReport')) {
 			$irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}
-		$probe = @{ Urls = [collections.generic.list[string]]::new(); Rows = @(); Delays = [collections.generic.list[int]]::new(); Attempts = 0 }
+		$probe = @{ Urls = [collections.generic.list[string]]::new(); Rows = @(); Delays = [collections.generic.list[int]]::new(); Attempts = 0; TabTitles = [collections.generic.list[string]]::new() }
 		function Get-IntunerGraphEndpoint { 'https://graph.microsoft.com' }
 		function Start-Sleep { param($Seconds) $probe.Delays.Add([int]$Seconds) }
 		function Invoke-GraphBatch {
@@ -237,13 +237,17 @@ try {
 		function Get-GraphCollection { param($Uri) @(@{ id = 'ok'; displayName = 'OK'; '@odata.type' = '#microsoft.graph.windows10CompliancePolicy' }, @{ id = 'missing'; displayName = 'Missing'; '@odata.type' = '#microsoft.graph.windows10CompliancePolicy' }) }
 		function Invoke-WithSpinner { param($Action) & $Action }
 		function Show-IntunerHeader { param($View) }
-		function Write-IntunerTable { param($Rows, $Property, [switch]$BoldFirstRow) $probe.Rows = @($Rows) }
+		function Write-IntunerTable { param($Rows, $Property, [switch]$BoldFirstRow, $TabTitle) $probe.Rows = @($Rows); $probe.TabTitle = $TabTitle; $probe.TabTitles.Add($TabTitle) }
 		function Write-Host { param($Object, $ForegroundColor) }
 		function Wait-IntunerReport { param($ReturnMenu) }
 		Show-CompliancePoliciesReport
 		$missing = @($probe.Rows | Where-Object Policy -eq 'Missing')
 		$ok = @($probe.Rows | Where-Object Policy -eq 'OK')
-		if ($missing.Count -ne 1 -or $missing[0].NonCompliantDevices -ne 'Unavailable' -or $ok.Count -ne 1 -or $ok[0].NonCompliantDevices -ne 2 -or ($probe.Delays -join ',') -ne '1') { throw 'Missing policy responses must remain unavailable and throttled reads must retry.' }
+		if ($missing.Count -ne 1 -or $missing[0].NonCompliantDevices -ne 'Unavailable' -or $ok.Count -ne 1 -or $ok[0].NonCompliantDevices -ne 2 -or ($probe.Delays -join ',') -ne '1' -or $probe.TabTitle -ne 'Windows (2)') { throw 'Policy tabs must count policies without the device baseline; missing responses must remain unavailable and throttled reads must retry.' }
+		$probe.TabTitles.Clear()
+		function Read-IntunerPlatformSelection { param($ReportName, $ReturnMenu, $ViewName) @('Windows', 'iOS') }
+		Show-CompliancePoliciesReport
+		if (($probe.TabTitles -join '|') -ne 'Windows (2)|iOS (0)') { throw 'Policy tabs must distinguish platforms and count zero policies without counting the baseline row.' }
 	}
 }
 catch { $failures.Add(('Policy response and first-page batch core regression: {0}' -f $_.Exception.Message)) }
@@ -751,7 +755,7 @@ try {
 			$probe.Rows[0].'Last logged in user ID' -ne 'last-id' -or
 			$probe.Rows[0].'Last logon' -ne '2026-12-03T10:00:00Z' -or
 			($probe.Properties -join ',') -ne 'Hostname,Platform,Primary user,Last logged in user ID,Last logon' -or
-			$probe.TabTitle -ne 'Primary user mismatch' -or $probe.ReturnMenu -ne 'Device Reports') {
+			$probe.TabTitle -ne 'Devices' -or $probe.ReturnMenu -ne 'Device Reports') {
 			throw 'The report must show only confirmed mismatches, use the latest timestamped sign-in and return to Device Reports.'
 		}
 	}

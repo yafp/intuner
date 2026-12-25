@@ -727,7 +727,7 @@ function Show-WindowsPrimaryUserReport {
 	while ($true) {
 		if ($editFilter) {
 			Show-IntunerHeader -View 'Reports -> Devices -> No primary user -> Windows'
-			Write-IntunerTable -Rows $irDeviceRowsWithoutUser -Property $properties -ColorCompliance -TabTitle 'Devices without primary user'
+			Write-IntunerTable -Rows $irDeviceRowsWithoutUser -Property $properties -ColorCompliance -TabTitle 'Devices'
 			$enteredFilter = Read-IntunerInput -Prompt 'Filter loaded devices (type to filter; ENTER to confirm): ' -LiveFilter -InitialInputText $filterText
 			if ($enteredFilter -ne 'ESC') { $filterText = $enteredFilter }
 		}
@@ -742,7 +742,7 @@ function Show-WindowsPrimaryUserReport {
 			})
 		}
 		Show-IntunerHeader -View 'Reports -> Devices -> No primary user -> Windows'
-		Write-IntunerTable -Rows $visibleRows -Property $properties -ColorCompliance -TabTitle 'Devices without primary user'
+		Write-IntunerTable -Rows $visibleRows -Property $properties -ColorCompliance -TabTitle 'Devices'
 		$script:irReportTables.Clear()
 		$script:irReportTables.Add([pscustomobject]@{
 			Rows = @($irDeviceRowsWithoutUser | Select-Object -Property $properties)
@@ -833,7 +833,7 @@ function Show-PrimaryUserNotEqualLastLoggedInReport {
 		})
 	}
 	$irMismatchRows = @($irMismatchRows | Sort-Object Hostname)
-	Write-IntunerTable -Rows $irMismatchRows -Property @('Hostname', 'Platform', 'Primary user', 'Last logged in user ID', 'Last logon') -TabTitle 'Primary user mismatch'
+	Write-IntunerTable -Rows $irMismatchRows -Property @('Hostname', 'Platform', 'Primary user', 'Last logged in user ID', 'Last logon') -TabTitle 'Devices'
 	Write-Host 'Devices without a primary-user ID or timestamped sign-in are excluded.' -ForegroundColor White
 	Wait-IntunerReport -ReturnMenu 'Device Reports'
 }

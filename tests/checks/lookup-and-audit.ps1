@@ -386,7 +386,7 @@ try {
 		$irState.Lists.Clear(); $irState.Tables.Clear(); $irState.Requests = 0
 		$irState.FilterResponse = 'Latest'
 		Show-WindowsPrimaryUserReport
-		if ($irState.Requests -ne 1 -or $irState.Tables.Count -ne 2 -or $irState.Tables[0].Title -ne 'Devices without primary user' -or
+		if ($irState.Requests -ne 1 -or $irState.Tables.Count -ne 2 -or $irState.Tables[0].Title -ne 'Devices' -or $irState.Tables[1].Title -ne 'Devices' -or
 			($irState.Tables[0].Rows.Hostname -join ',') -ne 'Latest,zeta,No date,No serial' -or
 			$irState.Tables[1].Rows.Count -ne 1 -or $irState.Tables[1].Rows[0].Hostname -ne 'Latest' -or
 			($irState.Tables[1].Property -join ',') -ne 'Hostname,Last sync,COMPLIANCE,Id' -or
