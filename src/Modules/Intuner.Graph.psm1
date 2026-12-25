@@ -140,6 +140,74 @@ function Get-IntunerGraphRetryAfter {
 	return $value
 }
 
+function Get-IntunerOperationCancellationToken {
+	<#
+	.SYNOPSIS
+	    Enables cancellation of the current paginated read.
+	.DESCRIPTION
+	    Returns the busy view's cancellation token, or a non-cancellable token outside an active view.
+	.EXAMPLE
+	    Get-IntunerOperationCancellationToken
+	.EXAMPLE
+	    $token = Get-IntunerOperationCancellationToken
+	.NOTES
+	    Does not enable cancellation for state-changing requests.
+	.LINK
+	    https://learn.microsoft.com/dotnet/standard/threading/cancellation-in-managed-threads
+	#>
+	if ($script:irTerminalGuiActive -and $null -ne $script:irTerminalGuiSession) {
+		return $script:irTerminalGuiSession.EnableCancellation()
+	}
+	return [System.Threading.CancellationToken]::None
+}
+
+function Assert-IntunerOperationActive {
+	<#
+	.SYNOPSIS
+	    Stops a cancelled read without returning partial results.
+	.DESCRIPTION
+	    Throws an explicit cancellation error when Escape was requested.
+	.PARAMETER token
+	    Cancellation token for the current operation.
+	.EXAMPLE
+	    Assert-IntunerOperationActive -Token ([System.Threading.CancellationToken]::None)
+	.EXAMPLE
+	    Get-Help Assert-IntunerOperationActive -Full
+	.NOTES
+	    Call between requests and before publishing results.
+	.LINK
+	    https://learn.microsoft.com/dotnet/standard/threading/cancellation-in-managed-threads
+	#>
+	param([System.Threading.CancellationToken]$token)
+	if ($token.IsCancellationRequested) { throw [System.OperationCanceledException]::new('Operation cancelled; partial results were discarded.') }
+}
+
+function Wait-IntunerGraphRetry {
+	<#
+	.SYNOPSIS
+	    Waits for a retry delay or cancellation.
+	.DESCRIPTION
+	    Respects the full Graph retry delay unless the active read is cancelled.
+	.PARAMETER seconds
+	    Retry delay in seconds.
+	.PARAMETER token
+	    Cancellation token for the current operation.
+	.EXAMPLE
+	    Wait-IntunerGraphRetry -Seconds 1 -Token ([System.Threading.CancellationToken]::None)
+	.EXAMPLE
+	    Get-Help Wait-IntunerGraphRetry -Full
+	.NOTES
+	    Without a cancellable view, uses the normal PowerShell sleep.
+	.LINK
+	    https://learn.microsoft.com/graph/throttling
+	#>
+	param([double]$seconds, [System.Threading.CancellationToken]$token)
+	Assert-IntunerOperationActive -Token $token
+	if ($token.CanBeCanceled) { [void]$token.WaitHandle.WaitOne([timespan]::FromSeconds($seconds)) }
+	else { Start-Sleep -Seconds $seconds }
+	Assert-IntunerOperationActive -Token $token
+}
+
 function Get-GraphCollection {
 	<#
 	.SYNOPSIS
@@ -163,10 +231,12 @@ function Get-GraphCollection {
 	#>
 	param([Parameter(Mandatory)][string]$uri, [switch]$retryThrottle = $true, [scriptblock]$onPage)
 
+	$cancelToken = Get-IntunerOperationCancellationToken
 	$results = [System.Collections.Generic.List[object]]::new()
 	$nextUri = Resolve-IntunerGraphUri -Uri $uri -AllowGlobalTemplate
 	$seenUris = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 	while (-not [string]::IsNullOrWhiteSpace($nextUri)) {
+		Assert-IntunerOperationActive -Token $cancelToken
 		if (-not $seenUris.Add($nextUri)) { throw 'Graph collection returned a repeated paging URL.' }
 		$attempt = 0
 		while ($true) {
@@ -182,10 +252,11 @@ function Get-GraphCollection {
 				$retryAfter = Get-IntunerGraphRetryAfter -Headers $_.Exception.Response.Headers -ErrorText $errorText
 				$delay = Get-IntunerGraphRetryDelay -Attempt $attempt -RetryAfter $retryAfter
 				if ($null -eq $delay) { throw }
-				Start-Sleep -Seconds $delay
+				Wait-IntunerGraphRetry -Seconds $delay -Token $cancelToken
 				$attempt++
 			}
 		}
+		Assert-IntunerOperationActive -Token $cancelToken
 		if (-not (Test-IntunerGraphCollectionResponse -Response $response)) { throw 'Graph collection returned a missing or invalid value array.' }
 		if ($null -ne $onPage) { [void](& $onPage @($response.value)) }
 		else { foreach ($item in $response.value) { $results.Add($item) } }
@@ -193,6 +264,7 @@ function Get-GraphCollection {
 		if ($nextUri) { $nextUri = Resolve-IntunerGraphUri -Uri $nextUri }
 	}
 
+	Assert-IntunerOperationActive -Token $cancelToken
 	return $results.ToArray()
 }
 

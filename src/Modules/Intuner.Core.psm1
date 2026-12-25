@@ -500,7 +500,7 @@ function Invoke-WithSpinner {
 	.SYNOPSIS
 	    Runs a synchronous action while a .NET timer thread animates the activity indicator.
 	.DESCRIPTION
-	    Runs a synchronous action while Terminal.Gui animates the activity indicator.
+	    Runs a synchronous action while Terminal.Gui animates the activity indicator. Paginated Graph reads can be cancelled with Escape.
 	.PARAMETER action
 	    Script block to execute for the report or Graph fetch operation.
 	.EXAMPLE
@@ -517,7 +517,15 @@ function Invoke-WithSpinner {
 	if ($script:irTerminalGuiActive) {
 		$script:irTerminalGuiSession.Busy((Get-IntunerTerminalGuiScreen))
 		$loadTimer = [System.Diagnostics.Stopwatch]::StartNew()
-		try { return (& $action) }
+		try {
+			$result = & $action
+			if ($script:irTerminalGuiSession.CancellationRequested) { throw [System.OperationCanceledException]::new('Operation cancelled; partial results were discarded.') }
+			return $result
+		}
+		catch {
+			if ($script:irTerminalGuiSession.CancellationRequested) { throw [System.OperationCanceledException]::new('Operation cancelled; partial results were discarded.') }
+			throw
+		}
 		finally {
 			$loadTimer.Stop()
 			$script:irUiLastLoadDurationSeconds = $loadTimer.Elapsed.TotalSeconds

@@ -246,6 +246,88 @@ catch { $failures.Add(('Graph cloud routing core regression: {0}' -f $_.Exceptio
 
 try {
 	& {
+		foreach ($name in @('Test-IntunerGraphCollectionResponse', 'Get-GraphCollection', 'Get-IntunerBatchCollections', 'Get-IntunerReportRows', 'Invoke-WithSpinner')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $name) -Value ($definition.Body.GetScriptBlock())
+		}
+		$oldActive = $script:irTerminalGuiActive
+		$oldSession = $script:irTerminalGuiSession
+		$session = [pscustomobject]@{ Source = [System.Threading.CancellationTokenSource]::new(); Ended = $false }
+		$session | Add-Member -MemberType ScriptMethod -Name EnableCancellation -Value { return $this.Source.Token }
+		$session | Add-Member -MemberType ScriptMethod -Name Busy -Value { param($screen) }
+		$session | Add-Member -MemberType ScriptMethod -Name EndBusy -Value { $this.Ended = $true }
+		$session | Add-Member -MemberType ScriptProperty -Name CancellationRequested -Value { return $this.Source.IsCancellationRequested }
+		$script:irTerminalGuiSession = $session
+		$script:irTerminalGuiActive = $true
+		$probe = @{ Calls = 0; BatchCalls = 0 }
+		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) $Uri }
+		function Get-IntunerTerminalGuiScreen { return @{} }
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $ErrorAction, $Body, $ContentType, $OutputType)
+			$probe.Calls++
+			return @{ value = @('first'); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/next' }
+		}
+		function Invoke-GraphBatch {
+			param($Requests, $ApiVersion)
+			$probe.BatchCalls++
+			$session.Source.Cancel()
+			foreach ($request in $Requests) { @{ id = $request.id; status = 200; body = @{ value = @('partial') } } }
+		}
+		try {
+			$cancelled = $false
+			try {
+				[void](Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/first' -OnPage { param($items) $session.Source.Cancel() })
+			}
+			catch [System.OperationCanceledException] { $cancelled = $true }
+			if (-not $cancelled -or $probe.Calls -ne 1) { throw 'Cancellation between collection pages must prevent the next request.' }
+
+			$session.Source.Dispose(); $session.Source = [System.Threading.CancellationTokenSource]::new()
+			$cancelled = $false
+			$published = [collections.generic.list[object]]::new()
+			try { Get-IntunerBatchCollections -Collections @(1..21 | ForEach-Object { @{ Url = ('/item{0}' -f $_) } }) | ForEach-Object { $published.Add($_) } }
+			catch [System.OperationCanceledException] { $cancelled = $true }
+			if (-not $cancelled -or $probe.BatchCalls -ne 1 -or $published.Count) { throw 'Cancellation must stop later batch chunks and withhold their results.' }
+
+			$session.Source.Dispose(); $session.Source = [System.Threading.CancellationTokenSource]::new()
+			$session.Source.CancelAfter(100)
+			$timer = [System.Diagnostics.Stopwatch]::StartNew()
+			$cancelled = $false
+			try { Wait-IntunerGraphRetry -Seconds 10 -Token $session.Source.Token }
+			catch [System.OperationCanceledException] { $cancelled = $true }
+			$timer.Stop()
+			if (-not $cancelled -or $timer.Elapsed.TotalSeconds -ge 5) { throw 'Cancellation must interrupt a retry wait promptly.' }
+
+			$session.Source.Dispose(); $session.Source = [System.Threading.CancellationTokenSource]::new()
+			$probe.Calls = 0
+			function Invoke-MgGraphRequest {
+				param($Method, $Uri, $ErrorAction, $Body, $ContentType, $OutputType)
+				$probe.Calls++
+				if ($probe.Calls -eq 2) { $session.Source.Cancel() }
+				return @{ Schema = @(@{ Column = 'Id' }); Values = @(@('one')); TotalRowCount = 2 }
+			}
+			$cancelled = $false
+			$published.Clear()
+			try { Get-IntunerReportRows -Action 'test' -Name 'test' -Select @('Id') | ForEach-Object { $published.Add($_) } }
+			catch [System.OperationCanceledException] { $cancelled = $true }
+			if (-not $cancelled -or $probe.Calls -ne 2 -or $published.Count) { throw 'Cancelled paginated reports must not return their staged rows.' }
+
+			$session.Source.Dispose(); $session.Source = [System.Threading.CancellationTokenSource]::new()
+			$published.Clear(); $cancelled = $false
+			try { Invoke-WithSpinner -Action { 'partial'; $session.Source.Cancel(); 'incomplete' } | ForEach-Object { $published.Add($_) } }
+			catch [System.OperationCanceledException] { $cancelled = $true }
+			if (-not $cancelled -or $published.Count -or -not $session.Ended) { throw 'The busy wrapper must discard output after cancellation and always stop the indicator.' }
+		}
+		finally {
+			$session.Source.Dispose()
+			$script:irTerminalGuiActive = $oldActive
+			$script:irTerminalGuiSession = $oldSession
+		}
+	}
+}
+catch { $failures.Add(('Graph cancellation core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
 		foreach ($name in @('Test-IntunerGraphCollectionResponse', 'Get-GraphCollection')) {
 			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
 			Set-Item -LiteralPath ('Function:\' + $definition.Name) -Value ($definition.Body.GetScriptBlock())

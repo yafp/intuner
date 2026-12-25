@@ -274,6 +274,7 @@ function Get-IntunerDeviceComplianceDiagnostics {
 			Get-GraphCollection -Uri ('https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/{0}/deviceCompliancePolicyStates?$expand=settingStates' -f $encodedDeviceId) -RetryThrottle
 		})
 	}
+	catch [System.OperationCanceledException] { throw }
 	catch {
 		$warnings.Add(('Compliance policy states unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)))
 	}
@@ -284,6 +285,7 @@ function Get-IntunerDeviceComplianceDiagnostics {
 			Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/deviceManagement/deviceCompliancePolicies?$expand=scheduledActionsForRule' -RetryThrottle
 		})
 	}
+	catch [System.OperationCanceledException] { throw }
 	catch {
 		$warnings.Add(('Compliance policy definitions unavailable: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)))
 	}

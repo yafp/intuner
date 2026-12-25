@@ -293,10 +293,12 @@ function Get-IntunerReportRows {
 	    https://learn.microsoft.com/graph/api/resources/intune-reporting-devicemanagementreports?view=graph-rest-beta
 	#>
 	param([Parameter(Mandatory)][string]$action, [Parameter(Mandatory)][string]$name, [Parameter(Mandatory)][string[]]$select, [string]$filter = '')
+	$cancelToken = Get-IntunerOperationCancellationToken
 	$results = [System.Collections.Generic.List[object]]::new()
 	$skip = 0; $sessionId = ''; $seenPages = @{}
 	$previousColumns = $null; $expectedTotal = $null
 	do {
+		Assert-IntunerOperationActive -Token $cancelToken
 		$body = @{ name = $name; select = $select; skip = $skip; top = 500; filter = $filter; orderBy = @() }
 		if ($sessionId) { $body.sessionId = $sessionId }
 		$reportUri = Resolve-IntunerGraphUri -Uri ('https://graph.microsoft.com/beta/deviceManagement/reports/{0}' -f $action) -AllowGlobalTemplate
@@ -314,19 +316,21 @@ function Get-IntunerReportRows {
 				$retryAfter = Get-IntunerGraphRetryAfter -Headers $_.Exception.Response.Headers -ErrorText $errorText
 				$delay = Get-IntunerGraphRetryDelay -Attempt $attempt -RetryAfter $retryAfter
 				if ($null -eq $delay) { throw }
-				Start-Sleep -Seconds $delay
+				Wait-IntunerGraphRetry -Seconds $delay -Token $cancelToken
 				$attempt++
 			}
 		}
 		if ($response -is [System.Net.Http.HttpResponseMessage]) {
 			$httpResponse = $response
 			try {
+				Assert-IntunerOperationActive -Token $cancelToken
 				$responseBytes = $httpResponse.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
 				$response = [System.Text.Encoding]::UTF8.GetString($responseBytes)
 			}
 			finally { $httpResponse.Dispose() }
 		}
-		if ($response -is [System.IO.Stream]) { $reader = [System.IO.StreamReader]::new($response); try { $response = $reader.ReadToEnd() } finally { $reader.Dispose() } }
+		if ($response -is [System.IO.Stream]) { $reader = [System.IO.StreamReader]::new($response); try { Assert-IntunerOperationActive -Token $cancelToken; $response = $reader.ReadToEnd() } finally { $reader.Dispose() } }
+		Assert-IntunerOperationActive -Token $cancelToken
 		if ($response -is [byte[]]) { $response = [System.Text.Encoding]::UTF8.GetString($response) }
 		if ($response -is [string]) { $response = $response | ConvertFrom-Json -ErrorAction Stop }
 		if ($response.value -is [string]) { $response = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($response.value)) | ConvertFrom-Json -ErrorAction Stop }
@@ -356,5 +360,6 @@ function Get-IntunerReportRows {
 		if ($response.SessionId) { $sessionId = [string]$response.SessionId }
 		if ($skip -gt 1000000) { throw 'Report exceeds the one-million-row safety limit; narrow its filter.' }
 	} while ($skip -lt $total)
+	Assert-IntunerOperationActive -Token $cancelToken
 	$results.ToArray()
 }

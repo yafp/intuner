@@ -693,6 +693,9 @@ namespace Intuner.TerminalGui
         private FrameView filterBorder;
         private Label activity;
         private ProgressBar activityProgress;
+        private Label cancelHint;
+        private CancellationTokenSource operationCancellation;
+        private bool cancellationEnabled;
         private View actions;
         private View body;
         private View promptView;
@@ -884,12 +887,37 @@ namespace Intuner.TerminalGui
 
         public void Busy(Screen value)
         {
-            Dispatch(() => { waiting = false; Build(value, true); });
+            Dispatch(() =>
+            {
+                if (operationCancellation != null) operationCancellation.Dispose();
+                operationCancellation = new CancellationTokenSource();
+                cancellationEnabled = false;
+                waiting = false;
+                Build(value, true);
+            });
+        }
+
+        public CancellationToken EnableCancellation()
+        {
+            CancellationToken token = CancellationToken.None;
+            Dispatch(() =>
+            {
+                if (!loading || operationCancellation == null) return;
+                cancellationEnabled = true;
+                cancelHint.Visible = true;
+                token = operationCancellation.Token;
+            });
+            return token;
+        }
+
+        public bool CancellationRequested
+        {
+            get { return operationCancellation != null && operationCancellation.IsCancellationRequested; }
         }
 
         public void EndBusy()
         {
-            Dispatch(() => { loading = false; activityProgress.Visible = false; activity.Text = "Finished loading"; });
+            Dispatch(() => { loading = false; cancellationEnabled = false; cancelHint.Visible = false; activityProgress.Visible = false; activity.Text = "Finished loading"; });
         }
 
         private void Complete(string value)
@@ -948,6 +976,13 @@ namespace Intuner.TerminalGui
 
         private void HandleKey(View.KeyEventEventArgs args)
         {
+            if (loading && cancellationEnabled && args.KeyEvent.Key == Key.Esc)
+            {
+                operationCancellation.Cancel();
+                cancelHint.Text = "Cancelling...";
+                args.Handled = true;
+                return;
+            }
             if (!waiting) { args.Handled = true; return; }
             if (confirmationPopup != null)
             {
@@ -1776,6 +1811,7 @@ namespace Intuner.TerminalGui
                 X = 23, Y = Pos.AnchorEnd(2), Width = 12, Height = 1, Visible = busy,
                 ColorScheme = ColorsFor(Color.BrightMagenta), ProgressBarStyle = ProgressBarStyle.MarqueeBlocks
             };
+            cancelHint = new Label("ESC: cancel") { X = 36, Y = Pos.AnchorEnd(2), Width = Dim.Fill(), Height = 1, Visible = false, ColorScheme = ColorsFor(Color.BrightMagenta) };
             string footerText = value.View == "Main Menu"
                 ? "F9: menu | E to exit | F1: help | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll"
                 : value.View == "Settings"
@@ -1790,7 +1826,7 @@ namespace Intuner.TerminalGui
             footer.Y = Pos.AnchorEnd(1);
             sizeWarning = new Label("Terminal too small. Resize to at least 56 columns x 12 rows.")
                 { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill(), Visible = false, ColorScheme = CellColors("unavailable") };
-            window.Add(menuBar, breadcrumb, notice, body, actions, prompt, inputContainer, activity, activityProgress, footer, sizeWarning);
+            window.Add(menuBar, breadcrumb, notice, body, actions, prompt, inputContainer, activity, activityProgress, cancelHint, footer, sizeWarning);
             UpdateMenuBar();
             lastWidth = -1;
             lastHeight = -1;
@@ -2036,6 +2072,7 @@ namespace Intuner.TerminalGui
             ready.Dispose();
             stopped.Dispose();
             answered.Dispose();
+            if (operationCancellation != null) operationCancellation.Dispose();
         }
     }
 }

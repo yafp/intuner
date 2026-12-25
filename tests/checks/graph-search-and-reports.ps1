@@ -5,7 +5,7 @@ try {
 			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
 			Set-Item -LiteralPath ('Function:\' + $name) -Value ($definition.Body.GetScriptBlock())
 		}
-		$probe = @{ Fail = $false; SettingsCalls = 0; MissingDefinitions = $false; Urls = [collections.generic.list[string]]::new() }
+		$probe = @{ Fail = $false; FailAfter = $false; SettingsCalls = 0; MissingDefinitions = $false; Urls = [collections.generic.list[string]]::new() }
 		$script:irGraphCacheIdentity = $null
 		$script:irSearchInventoryCache = @{}
 		function Get-IntunerBatchCollections {
@@ -28,6 +28,7 @@ try {
 						})
 					}
 					if ($items.Count) { & $OnPage $request $items; $items = @() }
+					if ($probe.FailAfter) { $errors.Add('Later page failed') }
 				}
 				[pscustomobject]@{ Request = $request; Errors = $errors; Items = $items }
 			}
@@ -59,6 +60,34 @@ try {
 		$probe.Fail = $false; $probe.MissingDefinitions = $true
 		$result = @(Get-IntunerSearchResults -Categories $categories -SearchTerm 'BitLocker')
 		if ($result[0].Errors.Count -ne 1) { throw 'Missing expanded definitions must mark the category incomplete.' }
+		$probe.MissingDefinitions = $false; $script:irGraphCacheIdentity = 'identity-a'; $script:irSearchInventoryCache = @{}
+		$calls = $probe.SettingsCalls
+		$first = @(Get-IntunerSearchResults -Categories $categories -SearchTerm 'BitLocker')
+		$second = @(Get-IntunerSearchResults -Categories $categories -SearchTerm '"recovery phrase"')
+		$settingsKey = @($script:irSearchInventoryCache.Keys | Where-Object { $_ -like '*/settings?*' })[0]
+		if ($first[0].Matches.Count -ne 1 -or $second[0].Matches.Count -ne 1 -or $probe.SettingsCalls -ne $calls + 1 -or -not $settingsKey) { throw 'Complete policy settings must be reused for a different search term.' }
+		$script:irSearchInventoryCache[$settingsKey].LoadedAtUtc = [datetime]::UtcNow.AddMinutes(-3)
+		[void](Get-IntunerSearchResults -Categories $categories -SearchTerm 'BitLocker')
+		if ($probe.SettingsCalls -ne $calls + 2) { throw 'Expired policy settings must be fetched again.' }
+		$script:irGraphCacheIdentity = 'identity-b'
+		[void](Get-IntunerSearchResults -Categories $categories -SearchTerm 'BitLocker')
+		if ($probe.SettingsCalls -ne $calls + 3) { throw 'Policy settings must not be reused across Graph identities.' }
+		$script:irSearchInventoryCache = @{}; $probe.FailAfter = $true
+		$partial = @(Get-IntunerSearchResults -Categories $categories -SearchTerm 'BitLocker')
+		if ($partial[0].Errors.Count -ne 1 -or @($script:irSearchInventoryCache.Keys | Where-Object { $_ -like '*/settings?*' }).Count) { throw 'A later settings page failure must never cache partial settings.' }
+		$probe.FailAfter = $false; $probe.MissingDefinitions = $true
+		[void](Get-IntunerSearchResults -Categories $categories -SearchTerm 'BitLocker')
+		if (@($script:irSearchInventoryCache.Keys | Where-Object { $_ -like '*/settings?*' }).Count) { throw 'Settings without complete definitions must never be cached.' }
+		$probe.MissingDefinitions = $false; $script:irSearchInventoryCache = @{
+			occupied = @{ Identity = 'identity-b'; LoadedAtUtc = [datetime]::UtcNow; SizeBytes = 32MB; Items = @() }
+		}
+		[void](Get-IntunerSearchResults -Categories $categories -SearchTerm 'BitLocker')
+		if (@($script:irSearchInventoryCache.Keys | Where-Object { $_ -like '*/settings?*' }).Count) { throw 'Policy settings must respect the shared search cache budget.' }
+		$script:irGraphCacheIdentity = $null; $script:irSearchInventoryCache = @{}
+		$calls = $probe.SettingsCalls
+		[void](Get-IntunerSearchResults -Categories $categories -SearchTerm 'BitLocker')
+		[void](Get-IntunerSearchResults -Categories $categories -SearchTerm 'BitLocker')
+		if ($probe.SettingsCalls -ne $calls + 2 -or $script:irSearchInventoryCache.Count) { throw 'Policy settings must not be cached without a complete Graph identity.' }
 		foreach ($name in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections')) {
 			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
 			Set-Item -LiteralPath ('Function:\' + $name) -Value ($definition.Body.GetScriptBlock())

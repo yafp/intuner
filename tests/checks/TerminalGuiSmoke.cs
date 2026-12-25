@@ -2260,7 +2260,22 @@ namespace Intuner.TerminalGui.Tests
                     if (((ProgressBar)Field("activityProgress")).Visible || (bool)Field("loading"))
                         throw new Exception("The native activity indicator must stop and disappear after loading.");
                 });
+                type.GetMethod("Busy").Invoke(session, new[] { selection });
+                Dispatch(() => driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false));
+                if ((bool)type.GetProperty("CancellationRequested").GetValue(session, null))
+                    throw new Exception("Non-cancellable busy operations must ignore Escape.");
+                var cancellation = (CancellationToken)type.GetMethod("EnableCancellation").Invoke(session, null);
+                Dispatch(() =>
+                {
+                    if (!((View)Field("cancelHint")).Visible) throw new Exception("Cancellable reads must show the Escape hint.");
+                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                });
+                if (!cancellation.IsCancellationRequested || !(bool)type.GetProperty("CancellationRequested").GetValue(session, null))
+                    throw new Exception("Escape must cancel the active read.");
+                type.GetMethod("EndBusy").Invoke(session, null);
                 type.GetMethod("Busy").Invoke(session, new[] { settings });
+                if ((bool)type.GetProperty("CancellationRequested").GetValue(session, null))
+                    throw new Exception("A new busy operation must reset cancellation.");
                 Dispatch(() =>
                 {
                     var window = (Window)Field("window");

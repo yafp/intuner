@@ -215,7 +215,7 @@ function Get-IntunerSearchResults {
 	.SYNOPSIS
 	    Searches selected Intune inventories by words and quoted phrases.
 	.DESCRIPTION
-	    Streams and searches selected collection pages, reusing complete identity-bound inventories for two minutes when they fit the cache. Also searches individual configured Settings Catalog policy settings and their definitions. A failed category is explicitly incomplete. Matching ignores case and supports * as a wildcard.
+	    Streams and searches selected collection pages, reusing complete identity-bound inventories and policy settings for two minutes when they fit the cache. Also searches individual configured Settings Catalog policy settings and their definitions. A failed category is explicitly incomplete. Matching ignores case and supports * as a wildcard.
 	.PARAMETER categories
 	    Selected category definitions from Get-IntunerSearchCategories.
 	.PARAMETER searchTerm
@@ -295,6 +295,7 @@ function Get-IntunerSearchResults {
 					$irPolicySettingRequests.Add(@{
 						CategoryIndex = $page.CategoryIndex; PolicyId = [string]$item.id; PolicyName = $name
 						Url = '/deviceManagement/configurationPolicies/{0}/settings?$expand=settingDefinitions' -f [uri]::EscapeDataString([string]$item.id)
+						Stage = @{ Cacheable = $irSearchCacheAllowed; StartedAtUtc = [datetime]::UtcNow; SizeBytes = 0; Items = [System.Collections.Generic.List[object]]::new() }
 					})
 				}
 			}
@@ -343,20 +344,44 @@ function Get-IntunerSearchResults {
 		param($request, $settings)
 		$result = $irSearchResults[$request.CategoryIndex]
 		foreach ($setting in $settings) {
-			$definitions = @($setting.settingDefinitions)
-			if ($null -eq $setting.settingInstance -or $null -eq $setting.settingDefinitions -or $setting.'settingDefinitions@odata.nextLink') {
-				$result.Errors.Add(('Settings for policy {0}: setting instance or complete definitions unavailable.' -f $request.PolicyName))
-				continue
+			if ($request.FromCache) {
+				$settingText = $setting.Text
+				$settingLabel = $setting.Label
 			}
-			$settingNames = @($definitions | ForEach-Object { if ($_.displayName) { [string]$_.displayName } elseif ($_.name) { [string]$_.name } } | Select-Object -Unique)
-			$settingValues = @(ConvertTo-IntunerSettingSearchText -Value $setting.settingInstance)
-			$selectedOptions = @($definitions | ForEach-Object { $_.options } | Where-Object { $_.itemId -and $_.itemId -in $settingValues } | ForEach-Object { if ($_.displayName) { [string]$_.displayName } elseif ($_.name) { [string]$_.name } })
-			$settingText = @($settingValues + $settingNames + $selectedOptions) -join ' '
+			else {
+				$definitions = @($setting.settingDefinitions)
+				if ($null -eq $setting.settingInstance -or $null -eq $setting.settingDefinitions -or $setting.'settingDefinitions@odata.nextLink') {
+					$result.Errors.Add(('Settings for policy {0}: setting instance or complete definitions unavailable.' -f $request.PolicyName))
+					if ($request.Stage.Cacheable) {
+						$irSearchBudget.UsedBytes -= $request.Stage.SizeBytes
+						$request.Stage.Cacheable = $false
+						$request.Stage.Items.Clear()
+					}
+					continue
+				}
+				$settingNames = @($definitions | ForEach-Object { if ($_.displayName) { [string]$_.displayName } elseif ($_.name) { [string]$_.name } } | Select-Object -Unique)
+				$settingValues = @(ConvertTo-IntunerSettingSearchText -Value $setting.settingInstance)
+				$selectedOptions = @($definitions | ForEach-Object { $_.options } | Where-Object { $_.itemId -and $_.itemId -in $settingValues } | ForEach-Object { if ($_.displayName) { [string]$_.displayName } elseif ($_.name) { [string]$_.name } })
+				$settingText = @($settingValues + $settingNames + $selectedOptions) -join ' '
+				$settingLabel = if ($settingNames.Count) { $settingNames -join ', ' } else { [string]$setting.settingInstance.settingDefinitionId }
+				if ($request.Stage.Cacheable) {
+					$itemBytes = 128 + 2 * ($settingText.Length + $settingLabel.Length)
+					if ($irSearchBudget.UsedBytes + $itemBytes -le $irSearchCacheLimit) {
+						$request.Stage.SizeBytes += $itemBytes
+						$irSearchBudget.UsedBytes += $itemBytes
+						$request.Stage.Items.Add([pscustomobject]@{ Text = $settingText; Label = $settingLabel })
+					}
+					else {
+						$irSearchBudget.UsedBytes -= $request.Stage.SizeBytes
+						$request.Stage.Cacheable = $false
+						$request.Stage.Items.Clear()
+					}
+				}
+			}
 			$settingRank = Get-IntunerSearchRank -Name '' -SearchableText $settingText -QueryTerms $irSearchQueryTerms -AllowPartialMatches
 			if ($settingRank -le 0) { continue }
 			$rank = Get-IntunerSearchRank -Name $request.PolicyName -SearchableText ($request.PolicyName + ' ' + $settingText) -QueryTerms $irSearchQueryTerms
 			if ($rank -le 0) { continue }
-			$settingLabel = if ($settingNames.Count) { $settingNames -join ', ' } else { [string]$setting.settingInstance.settingDefinitionId }
 			$match = @($result.Matches | Where-Object { $_.Type -eq 'configurationPolicies' -and $_.Id -eq $request.PolicyId } | Select-Object -First 1)
 			if ($match.Count) {
 				if ($rank -gt $match[0].Rank) { $match[0].Rank = $rank }
@@ -369,8 +394,22 @@ function Get-IntunerSearchResults {
 			}
 		}
 	}
-	foreach ($source in @(Get-IntunerBatchCollections -Collections $irPolicySettingRequests.ToArray() -OnPage $irPolicySettingPageAction)) {
+	$irPolicySettingPending = [System.Collections.Generic.List[object]]::new()
+	foreach ($request in $irPolicySettingRequests) {
+		$cached = if ($irSearchCacheAllowed) { $script:irSearchInventoryCache[$request.Url] } else { $null }
+		if ($null -ne $cached) {
+			$request.FromCache = $true
+			& $irPolicySettingPageAction $request $cached.Items
+		}
+		else { $irPolicySettingPending.Add($request) }
+	}
+	foreach ($source in @(Get-IntunerBatchCollections -Collections $irPolicySettingPending.ToArray() -OnPage $irPolicySettingPageAction)) {
 		foreach ($detail in $source.Errors) { $irSearchResults[$source.Request.CategoryIndex].Errors.Add(('Settings for policy {0}: {1}' -f $source.Request.PolicyName, $detail)) }
+		$stage = $source.Request.Stage
+		if ($source.Errors.Count -eq 0 -and $stage.Cacheable -and $script:irGraphCacheIdentity -eq $irSearchIdentity -and ([datetime]::UtcNow - $stage.StartedAtUtc).TotalMinutes -lt 2) {
+			$script:irSearchInventoryCache[$source.Request.Url] = @{ Identity = $irSearchIdentity; LoadedAtUtc = $stage.StartedAtUtc; SizeBytes = $stage.SizeBytes; Items = $stage.Items }
+		}
+		elseif ($stage.Cacheable) { $irSearchBudget.UsedBytes -= $stage.SizeBytes }
 	}
 	return $irSearchResults
 }
@@ -602,15 +641,17 @@ function Get-IntunerBatchCollections {
 	    https://learn.microsoft.com/graph/json-batching
 	#>
 	param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$collections, [ValidateSet('beta', 'v1.0')][string]$apiVersion = 'beta', [scriptblock]$onPage, [hashtable]$metrics)
+	$cancelToken = Get-IntunerOperationCancellationToken
 	if ($null -ne $metrics) { $metrics.Requests = 0; $metrics.Pages = 0; $metrics.Retries = 0; $metrics.Throttles = 0 }
 	$results = @($collections | ForEach-Object { [pscustomobject]@{ Request = $_; Items = [System.Collections.Generic.List[object]]::new(); Errors = [System.Collections.Generic.List[string]]::new(); Links = @{}; HasNext = $false } })
 	$pending = [System.Collections.Generic.List[object]]::new()
 	for ($index = 0; $index -lt $collections.Count; $index++) { $pending.Add(@{ Index = $index; Url = $collections[$index].Url; Attempt = 0; DelaySeconds = 0 }) }
 	while ($pending.Count -gt 0) {
+		Assert-IntunerOperationActive -Token $cancelToken
 		$pages = @($pending | Where-Object { $_.DelaySeconds -le 0 })
 		if ($pages.Count -eq 0) {
 			$delay = ($pending | ForEach-Object { [double]$_.DelaySeconds } | Measure-Object -Minimum).Minimum
-			Start-Sleep -Seconds $delay
+			Wait-IntunerGraphRetry -Seconds $delay -Token $cancelToken
 			foreach ($waiting in $pending) { $waiting.DelaySeconds -= $delay }
 			continue
 		}
@@ -620,6 +661,7 @@ function Get-IntunerBatchCollections {
 		$responseIndex = @{}
 		$requestErrors = @{}
 		for ($offset = 0; $offset -lt $requests.Count; $offset += 20) {
+			Assert-IntunerOperationActive -Token $cancelToken
 			$lastIndex = [math]::Min($offset + 19, $requests.Count - 1)
 			$batchRequests = @($requests[$offset..$lastIndex])
 			try {
@@ -637,6 +679,7 @@ function Get-IntunerBatchCollections {
 			}
 		}
 		for ($index = 0; $index -lt $pages.Count; $index++) {
+			Assert-IntunerOperationActive -Token $cancelToken
 			$page = $pages[$index]; $result = $results[$page.Index]; $response = $responseIndex[[string]$index]
 			if ($requestErrors.ContainsKey([string]$index)) { $result.Errors.Add($requestErrors[[string]$index]); continue }
 			if ($null -eq $response -or [int]$response.status -ne 200) {
@@ -676,6 +719,7 @@ function Get-IntunerBatchCollections {
 			}
 		}
 	}
+	Assert-IntunerOperationActive -Token $cancelToken
 	return $results
 }
 

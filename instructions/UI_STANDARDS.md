@@ -396,6 +396,7 @@ Preferred global conventions:
 - Keep activity output contained within the appropriate UI region.
 - Remove or replace the activity indicator immediately when the operation completes or fails.
 - Activity rendering must not corrupt borders, Sidebar content, Breadcrumbs, or navigation information.
+- For paginated Graph reads, show `ESC: cancel`. Cancellation takes effect between requests and during retry waits; an in-flight request may finish first. Do not present cancelled partial results as complete.
 
 ### ERROR OUTPUT
 
