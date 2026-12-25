@@ -1,4 +1,4 @@
-#requires -Version 5.1
+#requires -Version 7.4
 <#
 .SYNOPSIS
     Downloads the pinned Terminal.Gui dependencies required by Intuner.
@@ -42,7 +42,7 @@ foreach ($package in $configuration.Packages) {
     $staging = Join-Path $destination ($name + '.staging-' + [guid]::NewGuid().ToString('N'))
     try {
         $url = 'https://api.nuget.org/v3-flatcontainer/{0}/{1}/{0}.{1}.nupkg' -f $package.Id.ToLowerInvariant(), $package.Version
-        Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing -ErrorAction Stop
+        Invoke-WebRequest -Uri $url -OutFile $archive -ErrorAction Stop
         $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256 -ErrorAction Stop).Hash
         if ($actualHash -ne $package.Sha256) {
             throw "SHA-256 mismatch for package $($package.Id) $($package.Version); extraction aborted."

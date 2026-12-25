@@ -316,7 +316,7 @@ The following requirements define report-view-specific export behavior in additi
 - Show saved paths or errors in a dedicated standard result view.
 - Wait for **ENTER** or **ESC**, then restore the previous report content and selection.
 - Do not append essential export feedback after a long report where it may be off-screen.
-- Preserve PowerShell 5.1 compatibility without passing obsolete CSV parameters on newer PowerShell versions.
+- Use supported PowerShell 7 CSV parameters.
 - Document that plain-text output and warnings are outside structured CSV capture.
 - Do not claim every report metric is exported.
 

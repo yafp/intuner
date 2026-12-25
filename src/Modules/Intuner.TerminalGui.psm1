@@ -1,4 +1,4 @@
-#requires -Version 5.1
+#requires -Version 7.4
 
 # Native UI backend. Feature modules retain ownership of Graph calls and actions.
 $script:irTerminalGuiActive = $false
@@ -19,7 +19,7 @@ function Initialize-IntunerTerminalGui {
 
 		Shows dependency-loading help.
 	.NOTES
-		Terminal.Gui v1 is pinned to retain Windows PowerShell 5.1 support.
+		Terminal.Gui and its runtime dependencies are pinned for PowerShell 7.4 and newer.
 	.LINK
 		https://www.nuget.org/packages/Terminal.Gui/1.19.0
 	#>
@@ -35,13 +35,10 @@ function Initialize-IntunerTerminalGui {
 		$script:irTerminalGuiShortcutType = $bridgeType.Assembly.GetType("$bridgeNamespace.Shortcut", $true)
 		return
 	}
-	if ($PSVersionTable.PSVersion.Major -gt 5 -and [Environment]::Version.Major -lt 8) {
-		throw 'Terminal.Gui requires Windows PowerShell 5.1 or PowerShell 7.4+ (.NET 8+). INTUNER targets PowerShell 7.6.'
+	if ([Environment]::Version.Major -lt 8) {
+		throw 'Terminal.Gui requires PowerShell 7.4 or newer (.NET 8 or newer).'
 	}
 	$basePath = Join-Path $script:irTerminalGuiSourcePath 'lib\TerminalGui'
-	$framework = if ($PSVersionTable.PSVersion.Major -le 5) { 'net472' } else { 'net8.0' }
-	$terminalPath = Join-Path $basePath ('terminal.gui.1.19.0\lib\{0}\Terminal.Gui.dll' -f $framework)
-	$nstackPath = Join-Path $basePath 'nstack.core.1.1.1\lib\netstandard2.0\NStack.dll'
 	$dependencyManifestPath = Join-Path $script:irTerminalGuiSourcePath 'TerminalGui.Dependencies.psd1'
 	if (-not (Test-Path -LiteralPath $dependencyManifestPath -PathType Leaf)) {
 		throw 'The Terminal.Gui dependency manifest is missing. Restore the project files, then restart INTUNER.'
@@ -55,44 +52,29 @@ function Initialize-IntunerTerminalGui {
 		$packageNames = @($missingPackages | ForEach-Object { '{0} {1}' -f $_.Id, $_.Version }) -join ', '
 		throw ('Required Terminal.Gui packages are missing or incomplete: {0}. Run .\tests\Restore-IntunerTerminalGui.ps1 from the project directory, then restart INTUNER.' -f $packageNames)
 	}
-	$valueTupleFramework = if ($PSVersionTable.PSVersion.Major -le 5) { 'net461' } else { 'netstandard1.0' }
-	$valueTuplePath = Join-Path $basePath ('system.valuetuple.4.5.0\lib\{0}\System.ValueTuple.dll' -f $valueTupleFramework)
-	$requiredPaths = @($terminalPath, $nstackPath, $valueTuplePath)
-	$systemCodeDomPath = $null
-	$systemManagementPath = $null
-	if ($PSVersionTable.PSVersion.Major -gt 5) {
-		$systemCodeDomPath = Join-Path $basePath 'system.codedom.9.0.4\lib\net8.0\System.CodeDom.dll'
-		$systemManagementPath = Join-Path $basePath 'system.management.9.0.4\runtimes\win\lib\net8.0\System.Management.dll'
-		$requiredPaths += @($systemCodeDomPath, $systemManagementPath)
-	}
+	$requiredPaths = @($dependencyConfiguration.Packages | ForEach-Object {
+		$packageDirectory = '{0}.{1}' -f $_.Id.ToLowerInvariant(), $_.Version
+		Join-Path (Join-Path $basePath $packageDirectory) $_.Assembly
+	})
 	$missingPaths = @($requiredPaths | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
 	if ($missingPaths.Count -gt 0) {
 		throw ('Required Terminal.Gui assemblies are missing: {0}. Run .\tests\Restore-IntunerTerminalGui.ps1 from the project directory, then restart INTUNER.' -f ($missingPaths -join ', '))
 	}
-	$loaded = 'Terminal.Gui.Application' -as [type]
-	if ($null -ne $loaded) {
-		$loadedVersion = @($loaded.Assembly.GetCustomAttributes([Reflection.AssemblyInformationalVersionAttribute], $false))
+	$terminalPackage = @($dependencyConfiguration.Packages | Where-Object Id -eq 'Terminal.Gui')
+	if ($terminalPackage.Count -ne 1) { throw 'The dependency manifest must specify exactly one Terminal.Gui package.' }
+	$terminalPath = Join-Path (Join-Path $basePath ('terminal.gui.{0}' -f $terminalPackage[0].Version)) $terminalPackage[0].Assembly
+	$loaded = @([AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'Terminal.Gui' })
+	if ($loaded.Count -gt 0) {
+		$loadedVersion = @($loaded[0].GetCustomAttributes([Reflection.AssemblyInformationalVersionAttribute], $false))
 		$expectedIdentity = [Reflection.AssemblyName]::GetAssemblyName($terminalPath).FullName
-		if ($loaded.Assembly.FullName -ne $expectedIdentity -or $loadedVersion.Count -ne 1 -or
-			$loadedVersion[0].InformationalVersion -notmatch '^1\.19\.0(?:\+|$)') {
+		if ($loaded.Count -ne 1 -or $loaded[0].FullName -ne $expectedIdentity -or $loadedVersion.Count -ne 1 -or
+			$loadedVersion[0].InformationalVersion -notmatch ('^{0}(?:\+|$)' -f [regex]::Escape($terminalPackage[0].Version))) {
 			throw 'A different Terminal.Gui version is already loaded. Start INTUNER in a fresh PowerShell process.'
 		}
 	}
-	if ($PSVersionTable.PSVersion.Major -gt 5) {
-		Add-Type -Path $systemCodeDomPath -ErrorAction Stop
-		Add-Type -Path $systemManagementPath -ErrorAction Stop
-	}
-	else { Add-Type -AssemblyName System.Management -ErrorAction Stop }
-	Add-Type -Path $nstackPath -ErrorAction Stop
-	Add-Type -Path $terminalPath -ErrorAction Stop
-	$references = @($terminalPath, $nstackPath)
-	if ($PSVersionTable.PSVersion.Major -le 5) {
-		$references += @('System.dll', 'System.Core.dll', 'System.Data.dll', 'System.Xml.dll', ([Reflection.Assembly]::Load('netstandard, Version=2.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51')).Location)
-	}
-	else { $references += @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' -File | Select-Object -ExpandProperty FullName) }
-	# PowerShell 7.6 runs .NET 10; its runtime unifies Terminal.Gui's .NET 8 framework references.
-	$compilerParameters = @{}
-	if ($PSVersionTable.PSVersion.Major -gt 5) { $compilerParameters.CompilerOptions = @('/nowarn:1701') }
+	foreach ($path in $requiredPaths) { Add-Type -Path $path -ErrorAction Stop }
+	$references = @($requiredPaths) + @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' -File | Select-Object -ExpandProperty FullName)
+	$compilerParameters = @{ CompilerOptions = @('/nowarn:1701') }
 	$bridgeSource = [IO.File]::ReadAllText($bridgePath)
 	if ((Get-FileHash -LiteralPath $bridgePath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $sourceHash) {
 		throw 'The Terminal.Gui bridge changed while loading. Start INTUNER again.'

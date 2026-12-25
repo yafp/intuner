@@ -1,6 +1,10 @@
 # INTUNER - CHANGELOG.md
 
 
+## VERSION 0.4.20261225-230739
+- [#80](https://github.com/yafp/intuner/issues/80) -  Kill Powershell v5 support.
+
+
 ## VERSION 0.4.20261225-220517
 - Implemented debounced table filtering and an opt-in freshness/progress setting, disabled by default.
 - Graph handling: Esc cancels paginated reads and retry waits; in-flight requests finish first.

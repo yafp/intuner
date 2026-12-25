@@ -1,8 +1,6 @@
-﻿#requires -Version 5.1
-
-# - INTUNER 0.4.20261225-220517: Graph-based Intune reporting and device assistance.
+﻿# - INTUNER 0.4.20261225-230739: Graph-based Intune reporting and device assistance.
 # - Menu-driven search, device/user lookup, reports, audits, hygiene, and service health.
-# - Requires PowerShell 5.1+ and restored Terminal.Gui dependencies; Graph Authentication loads for Graph features.
+# - Requires PowerShell 7.4+ and restored Terminal.Gui dependencies; Graph Authentication loads for Graph features.
 # - Graph operations require an active connection and their feature-specific scopes.
 # - Loads the application module and starts the interactive menu.
 
@@ -24,7 +22,7 @@
 
     Displays help for the launcher without starting the application.
 .NOTES
-    Requires an interactive terminal, PowerShell 5.1 or newer, and
+    Requires an interactive terminal, PowerShell 7.4 or newer, and
     restored Terminal.Gui dependencies. Microsoft.Graph.Authentication is required
     for Graph-backed features.
     Graph queries require appropriate permissions.
@@ -33,6 +31,10 @@
 #>
 [CmdletBinding()]
 param()
+
+if ($PSVersionTable.PSEdition -ne 'Core' -or $PSVersionTable.PSVersion -lt [version]'7.4') {
+	throw 'INTUNER requires PowerShell 7.4 or newer. Windows PowerShell 5.x is not supported. Install PowerShell 7 and run this script with pwsh.'
+}
 
 function Test-IntunerGraphAuthenticationDependency {
 	<#

@@ -1,4 +1,31 @@
-﻿
+﻿try {
+	$manifest = Import-PowerShellDataFile -LiteralPath (Join-Path $irSourcePath 'Intuner.psd1')
+	if ([version]$manifest.PowerShellVersion -ne [version]'7.4') {
+		throw 'The module manifest must require PowerShell 7.4.'
+	}
+	$legacyShell = Get-Command powershell.exe -ErrorAction SilentlyContinue
+	if ($null -ne $legacyShell) {
+		$startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+		$startInfo.FileName = $legacyShell.Source
+		$startInfo.Arguments = '-NoProfile -NonInteractive -File "{0}"' -f $appPath
+		$startInfo.UseShellExecute = $false
+		$startInfo.RedirectStandardOutput = $true
+		$startInfo.RedirectStandardError = $true
+		$process = [System.Diagnostics.Process]::Start($startInfo)
+		try {
+			$output = $process.StandardOutput.ReadToEnd() + $process.StandardError.ReadToEnd()
+			$process.WaitForExit()
+			if ($process.ExitCode -eq 0 -or $output -notmatch 'requires PowerShell 7\.4 or newer' -or
+				$output -notmatch 'Windows PowerShell 5\.x is not supported') {
+				throw 'Windows PowerShell must exit with a clear unsupported-version error before loading dependencies.'
+			}
+		}
+		finally { $process.Dispose() }
+	}
+	else { Write-Warning 'Windows PowerShell is unavailable; the legacy startup rejection was not exercised.' }
+}
+catch { $failures.Add(('PowerShell runtime requirement regression: {0}' -f $_.Exception.Message)) }
+
 try {
 	& {
 		foreach ($irName in @('Get-IntunerAuditViews', 'Show-IntunerAuditMenu')) {

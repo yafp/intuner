@@ -141,9 +141,8 @@ try {
 	$irTerminalGuiInitializer = $functionBodies['Initialize-IntunerTerminalGui']
 	if ($irTerminalGuiInitializer -notmatch 'TerminalGui\.Dependencies\.psd1' -or
 		$irTerminalGuiInitializer -notmatch '\.restored' -or
-		$irTerminalGuiInitializer -notmatch 'System\.ValueTuple' -or
-		$irTerminalGuiInitializer -notmatch 'System\.CodeDom' -or
-		$irTerminalGuiInitializer -notmatch 'System\.Management') {
+		$irTerminalGuiInitializer -notmatch '\.Assembly' -or
+		$irTerminalGuiInitializer -notmatch '\$requiredPaths') {
 		throw 'Startup must validate all pinned Terminal.Gui packages and runtime assemblies.'
 	}
 	$irTerminalGuiDependencyManifest = Import-PowerShellDataFile -Path (Join-Path $irSourcePath 'TerminalGui.Dependencies.psd1')
@@ -152,6 +151,7 @@ try {
 		'(?ms)^### TERMINAL\.GUI DEPENDENCIES\r?\n(?<body>.*?)(?=^#{1,3} |\z)'
 	).Groups['body'].Value
 	foreach ($irPackage in $irTerminalGuiDependencyManifest.Packages) {
+		if ([string]::IsNullOrWhiteSpace($irPackage.Assembly)) { throw ('Missing runtime assembly for {0}.' -f $irPackage.Id) }
 		$irPackageLine = '- `{0}` {1}' -f $irPackage.Id, $irPackage.Version
 		if ($irTerminalGuiDependencyDocumentation -notmatch ('(?m)^' + [regex]::Escape($irPackageLine) + '\s*$')) {
 			throw ('README must document pinned dependency {0} {1}.' -f $irPackage.Id, $irPackage.Version)

@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+﻿#requires -Version 7.4
 
 function Get-CompliancePolicyPlatform {
 	<#
@@ -13,7 +13,7 @@ function Get-CompliancePolicyPlatform {
 	.EXAMPLE
 	    Get-Help Get-CompliancePolicyPlatform -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -42,7 +42,7 @@ function Show-RemediationsOverviewReport {
 	.EXAMPLE
 	    Get-Help Show-RemediationsOverviewReport -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -88,7 +88,7 @@ function Show-RemediationFailuresReport {
 	.EXAMPLE
 	    Get-Help Show-RemediationFailuresReport -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change. Reports current remediationFailed/scriptError states, not historical repeating failures.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change. Reports current remediationFailed/scriptError states, not historical repeating failures.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -130,7 +130,7 @@ function Show-PlatformScriptsOverviewReport {
 	.EXAMPLE
 	    Get-Help Show-PlatformScriptsOverviewReport -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -181,7 +181,7 @@ function Show-AppReportsMenu {
 	.EXAMPLE
 	    Get-Help Show-AppReportsMenu -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -221,7 +221,7 @@ function Get-IntunerAppPlatforms {
 	.EXAMPLE
 	    Get-Help Get-IntunerAppPlatforms -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -256,7 +256,7 @@ function Show-IntunerAppReport {
 	.EXAMPLE
 	    Get-Help Show-IntunerAppReport -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -506,7 +506,7 @@ function Show-CompliancePoliciesReport {
 	.EXAMPLE
 	    Get-Help Show-CompliancePoliciesReport -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>

@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+﻿#requires -Version 7.4
 
 function Get-IntunerGraphEndpoint {
 	<#
@@ -118,7 +118,7 @@ function Get-IntunerGraphRetryAfter {
 	.SYNOPSIS
 	    Reads a Retry-After value from a Graph response.
 	.DESCRIPTION
-	    Handles typed HTTP headers, dictionary-style headers and error text on PowerShell 5.1 and 7.
+	    Handles typed HTTP headers, dictionary-style headers and error text.
 	.PARAMETER headers
 	    Response headers, if available.
 	.PARAMETER errorText
@@ -225,7 +225,7 @@ function Get-GraphCollection {
 	.EXAMPLE
 	    Get-Help Get-GraphCollection -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -286,7 +286,7 @@ function New-ManagedDeviceCollectionUri {
 	.EXAMPLE
 	    Get-Help New-ManagedDeviceCollectionUri -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -321,7 +321,7 @@ function Invoke-GraphBatch {
 	.EXAMPLE
 	    Get-Help Invoke-GraphBatch -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -358,7 +358,7 @@ function Get-GraphErrorDetail {
 	.EXAMPLE
 	    Get-Help Get-GraphErrorDetail -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -488,7 +488,7 @@ function Test-GraphAccess {
 	.EXAMPLE
 	    Get-Help Test-GraphAccess -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -628,7 +628,7 @@ function Clear-IntunerGraphAccountCache {
 	.EXAMPLE
 	    Get-Help Clear-IntunerGraphAccountCache -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Uses an internal SDK helper only for the known authority cleanup failure. Requires an identifiable CurrentUser account; do not call as a general cache wipe.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application. Uses an internal SDK helper only for the known authority cleanup failure. Requires an identifiable CurrentUser account; do not call as a general cache wipe.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -679,7 +679,7 @@ function Connect-IntunerGraph {
 	.EXAMPLE
 	    Get-Help Connect-IntunerGraph -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -832,8 +832,7 @@ function Start-IntunerGraphScopeRequest {
 	Read-Host 'Press ENTER to close this request window'
 "@
 	  $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childScript))
-	  $executableName = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
-	  $executablePath = Join-Path $PSHOME $executableName
+	  $executablePath = Join-Path $PSHOME 'pwsh.exe'
 	  if (-not (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
 		  throw ('PowerShell executable was not found: {0}' -f $executablePath)
 	  }

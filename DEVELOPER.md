@@ -11,11 +11,11 @@ The PowerShell manifest requires a numeric version, so store that example as `0.
 
 
 ## REQUIREMENTS AND STARTUP
-- Windows PowerShell 5.1 or PowerShell 7.6 are the current compatibility targets.
+- PowerShell 7.4 or newer is required; PowerShell 7.6 or newer is recommended because 7.4 has reached end of support. Windows PowerShell 5.x is unsupported.
 - The `Microsoft.Graph.Authentication` module, an Intune tenant, and permission to access the selected feature's data.
 - An interactive terminal supporting ANSI output. The responsive UI requires at least 56 columns and 12 rows.
 
-On 2026-12-04, offline core checks passed on Windows PowerShell 5.1.26100.9711 and PowerShell 7.6.10. `Microsoft.Graph.Authentication` 2.25.0 and 2.41.2, respectively, were imported and their required commands resolved. This does not verify Graph authentication, permissions, API behavior, or other runtime/module versions against a live tenant. The manifest's 5.1 minimum is not a guarantee that every newer version has been tested.
+Offline checks do not verify Graph authentication, permissions, API behavior, or live tenant access.
 
 Run from the project directory:
 
@@ -45,7 +45,7 @@ Follow the contributor confirmation rules before running it.
 Both modes parse the source modules, launcher, source manifests, and test scripts; failures return a nonzero exit code.
 Offline checks do not verify live tenant access, Microsoft Graph service availability, or end-to-end interactive behavior.
 
-The **Offline PowerShell checks** GitHub Actions workflow is manually dispatched. Choose `core` or `full`; it runs the Windows runner's preinstalled Windows PowerShell 5.1 and PowerShell 7.6 and prints their exact versions. It fails explicitly if the runner does not provide those versions rather than testing a different version silently. These checks use mocks and do not install or exercise Microsoft Graph Authentication.
+The **Offline PowerShell checks** GitHub Actions workflow is manually dispatched. Choose `core` or `full`; it runs PowerShell 7.6 and prints its exact version. It fails explicitly if the runner does not provide that version. It installs Microsoft Graph Authentication, restores the pinned UI packages, and runs native UI smoke checks; it does not connect to a tenant.
 
 To compare Global Search's default Graph page size with `$top=100`, connect to Graph with all Global Search read scopes, then explicitly run:
 
@@ -88,8 +88,8 @@ packages once from the repository root:
 
 Restore requires HTTPS access to NuGet. Packages and their license files remain
 under the git-ignored `src\lib\TerminalGui` directory. Startup never downloads
-packages and reports missing dependencies. Windows PowerShell 5.1 uses the .NET Framework 4.7.2
-assembly; PowerShell 7.6 uses the .NET 8 assembly. No SDK, new PowerShell module,
+packages and reports missing dependencies. PowerShell 7 uses the .NET 8
+assembly. No SDK, new PowerShell module,
 or machine-wide installation is required. The C# UI bridge compiles once per
 PowerShell process. Restart after changing that bridge or when another
 Terminal.Gui version is already loaded.

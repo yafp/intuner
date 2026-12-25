@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+﻿#requires -Version 7.4
 
 function Write-IntunerReportCount {
 	<#
@@ -23,7 +23,7 @@ function Write-IntunerReportCount {
 	.EXAMPLE
 	    Get-Help Write-IntunerReportCount -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -83,7 +83,7 @@ function Write-IntunerCountHeader {
 
 	    Displays help for the count-table header.
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -118,7 +118,7 @@ function Write-IntunerSearchMatch {
 		.EXAMPLE
 			Get-Help Write-IntunerSearchMatch -Full
 		.NOTES
-			PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+			PowerShell 7.4 or newer. Internal helper in the INTUNER application.
 		.LINK
 			https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 		#>
@@ -217,7 +217,7 @@ function Write-IntunerTable {
 
 	    Displays help for the shared table renderer.
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -427,7 +427,6 @@ function Export-IntunerReportCsv {
 			$suffix++
 		}
 		$irCsvParameters = @{ Path = $path; Encoding = 'UTF8'; NoClobber = $true; ErrorAction = 'Stop' }
-		if ($PSVersionTable.PSVersion.Major -lt 6) { $irCsvParameters.NoTypeInformation = $true }
 		$exportRows = foreach ($row in $rows) {
 			$exportRow = [ordered]@{}
 			foreach ($column in $property) {

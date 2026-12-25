@@ -912,14 +912,13 @@ if ($TerminalGuiSmokeTest) {
 				}
 			)
 			$script:irTerminalGuiActive = $false
-			$references = @([Terminal.Gui.Application].Assembly.Location, [NStack.ustring].Assembly.Location)
-			if ($PSVersionTable.PSVersion.Major -le 5) {
-				$references += @('System.dll', 'System.Core.dll', 'System.Data.dll', 'System.Xml.dll', ([Reflection.Assembly]::Load('netstandard, Version=2.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51')).Location)
-			}
-			else { $references += @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' -File | Select-Object -ExpandProperty FullName) }
+			$dependencyConfiguration = Import-PowerShellDataFile -Path (Join-Path $script:irTerminalGuiSourcePath 'TerminalGui.Dependencies.psd1')
+			$references = @($dependencyConfiguration.Packages | ForEach-Object {
+				$packageDirectory = '{0}.{1}' -f $_.Id.ToLowerInvariant(), $_.Version
+				Join-Path (Join-Path (Join-Path $script:irTerminalGuiSourcePath 'lib\TerminalGui') $packageDirectory) $_.Assembly
+			}) + @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' -File | Select-Object -ExpandProperty FullName)
 			$testCode = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $script:irTerminalGuiSourcePath) 'tests\checks\TerminalGuiSmoke.cs'))
-			$parameters = @{}
-			if ($PSVersionTable.PSVersion.Major -gt 5) { $parameters.CompilerOptions = @('/nowarn:1701') }
+			$parameters = @{ CompilerOptions = @('/nowarn:1701') }
 			$references = @($references | Where-Object { $_ })
 			Add-Type -TypeDefinition $testCode -ReferencedAssemblies $references @parameters -ErrorAction Stop
 			Import-IntunerFeatureModules -Group @('ReportViews', 'Hygiene')

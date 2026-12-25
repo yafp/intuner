@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+﻿#requires -Version 7.4
 
 function Show-DeviceComplianceReport {
 	<#
@@ -88,7 +88,7 @@ function Show-OsVersionsReport {
 	.EXAMPLE
 	    Get-Help Show-OsVersionsReport -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -180,7 +180,7 @@ function Show-HardwareModelsReport {
 	.EXAMPLE
 	    Get-Help Show-HardwareModelsReport -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -233,7 +233,7 @@ function Show-DeviceSyncAgeReport {
 	.EXAMPLE
 	    Get-Help Show-DeviceSyncAgeReport -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -428,7 +428,7 @@ function Show-DeviceLifecycleReport {
 	.EXAMPLE
 	    Get-Help Show-DeviceLifecycleReport -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -545,7 +545,7 @@ function Show-DuplicatedDevicesReport {
 	.EXAMPLE
 	    Get-Help Show-DuplicatedDevicesReport -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -590,7 +590,7 @@ function Show-WindowsBatteryReport {
 	.EXAMPLE
 	    Get-Help Show-WindowsBatteryReport -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -692,7 +692,7 @@ function Show-WindowsPrimaryUserReport {
 	.EXAMPLE
 	    Get-Help Show-WindowsPrimaryUserReport -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
+	    PowerShell 7.4 or newer. Internal helper in the INTUNER application. Object percentages use their labeled parent count; device-based percentages use the platform device total. Graph beta endpoints may change.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>

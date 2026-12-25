@@ -10,7 +10,7 @@ with a strong focus on EUC/Service Desk usability, least-privilege Graph permiss
 and a consistent responsive console UI.
 
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4)
-![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207.6-5391FE)
+![PowerShell](https://img.shields.io/badge/PowerShell-7.4%2B-5391FE)
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![DevSkim](https://github.com/yafp/intuner/actions/workflows/devskim.yml/badge.svg)](https://github.com/yafp/intuner/actions/workflows/devskim.yml)
 
@@ -44,7 +44,7 @@ and a consistent responsive console UI.
 </details>
 
 ## VERSION
-0.4.20261225-220517
+0.4.20261225-230739
 
 ## WHY INTUNER
 - **Work faster:** Access Intune information directly from your terminal without navigating multiple portals.
@@ -78,7 +78,7 @@ The following describes the Intuner functionality on a high-level. Only major fu
 
 ## REQUIREMENTS
 - Windows
-- Powershell 5 or 7
+- PowerShell 7.4 or newer; PowerShell 7.6 or newer is recommended because 7.4 has reached [end of support](https://learn.microsoft.com/powershell/scripting/install/powershell-support-lifecycle). Windows PowerShell 5.x is not supported.
 
 ### POWERSHELL MODULES
 You need at least the following PowerShell module installed
@@ -98,15 +98,14 @@ The interactive UI also requires these pinned local NuGet packages:
 
 - `Terminal.Gui` 1.19.0
 - `NStack.Core` 1.1.1
-- `System.ValueTuple` 4.5.0
-- `System.Management` 9.0.4
-- `System.CodeDom` 9.0.4
+- `System.Management` 10.0.16
+- `System.CodeDom` 10.0.16
 
 From the repository root, restore them with:
 
 `.\tests\Restore-IntunerTerminalGui.ps1`
 
-PowerShell 7 uses the pinned .NET 8 `System.Management` and `System.CodeDom` assemblies. Windows PowerShell 5.1 uses its .NET Framework runtime assets. Startup checks the Graph module, restored packages, and required runtime assemblies; it does not download dependencies automatically.
+Terminal.Gui 1.19.0 remains pinned because its version 2 API requires a separate UI migration. Startup checks the Graph module, restored packages, and required runtime assemblies; it does not download dependencies automatically.
 
 
 
