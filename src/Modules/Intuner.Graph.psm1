@@ -113,6 +113,33 @@ function Get-IntunerGraphRetryDelay {
 	if ($delay -le 60) { return $delay }
 }
 
+function Get-IntunerGraphRetryAfter {
+	<#
+	.SYNOPSIS
+	    Reads a Retry-After value from a Graph response.
+	.DESCRIPTION
+	    Handles typed HTTP headers, dictionary-style headers and error text on PowerShell 5.1 and 7.
+	.PARAMETER headers
+	    Response headers, if available.
+	.PARAMETER errorText
+	    Error text that may include a Retry-After header.
+	.EXAMPLE
+	    Get-IntunerGraphRetryAfter -Headers @{ 'Retry-After' = '3' }
+	.EXAMPLE
+	    Get-Help Get-IntunerGraphRetryAfter -Full
+	.NOTES
+	    Returns an empty string when no header is available.
+	.LINK
+	    https://learn.microsoft.com/graph/throttling
+	#>
+	param([AllowNull()][object]$headers, [string]$errorText = '')
+	$value = if ($null -ne $headers) { [string]$headers.RetryAfter } else { '' }
+	if (-not $value -and $headers -is [System.Collections.Specialized.NameValueCollection]) { $value = [string]$headers['Retry-After'] }
+	if (-not $value -and $null -ne $headers) { $value = [string]$headers.'Retry-After' }
+	if (-not $value -and $errorText -match '(?im)^\s*Retry-After:\s*([^\r\n]+)') { $value = $Matches[1].Trim() }
+	return $value
+}
+
 function Get-GraphCollection {
 	<#
 	.SYNOPSIS
@@ -150,9 +177,9 @@ function Get-GraphCollection {
 			catch {
 				$errorText = '{0} {1}' -f $_.Exception.Message, $_.ErrorDetails.Message
 				$status = $_.Exception.Response.StatusCode
-				if (-not $retryThrottle -or ($status -notin @(429, 503) -and $errorText -notmatch '(?i)\b429\b|TooManyRequests|Too Many Requests|\b503\b|ServiceUnavailable|Service Unavailable')) { throw }
-				$retryAfter = [string]$_.Exception.Response.Headers.'Retry-After'
-				if (-not $retryAfter -and $errorText -match '(?im)^\s*Retry-After:\s*(\d+)') { $retryAfter = $Matches[1] }
+				$transient = if ($null -ne $status) { $status -in @(429, 502, 503, 504) } else { $errorText -match '(?i)\b(?:429|502|503|504)\b|TooManyRequests|Too Many Requests|BadGateway|Bad Gateway|ServiceUnavailable|Service Unavailable|GatewayTimeout|Gateway Timeout' }
+				if (-not $retryThrottle -or -not $transient) { throw }
+				$retryAfter = Get-IntunerGraphRetryAfter -Headers $_.Exception.Response.Headers -ErrorText $errorText
 				$delay = Get-IntunerGraphRetryDelay -Attempt $attempt -RetryAfter $retryAfter
 				if ($null -eq $delay) { throw }
 				Start-Sleep -Seconds $delay
@@ -336,12 +363,49 @@ function Test-IntunerApplicationAuth {
 	return $null -ne $context -and ($context.AuthType -in @('AppOnly', 'ManagedIdentity', 'EnvironmentVariable') -or ($context.AuthType -eq 'UserProvidedAccessToken' -and [string]::IsNullOrWhiteSpace([string]$context.Account)))
 }
 
+function Test-IntunerGraphScope {
+	<#
+	.SYNOPSIS
+	    Checks whether a Graph permission is satisfied by the current grants.
+	.DESCRIPTION
+	    Accepts exact permissions and explicitly mapped higher read-write permissions, without inferring access from arbitrary names.
+	.PARAMETER requiredScope
+	    Permission required for the operation.
+	.PARAMETER grantedScopes
+	    Permissions present in the active Graph context.
+	.EXAMPLE
+	    Test-IntunerGraphScope -RequiredScope 'User.Read.All' -GrantedScopes @('User.ReadWrite.All')
+	.EXAMPLE
+	    Get-Help Test-IntunerGraphScope -Full
+	.NOTES
+	    Checks existing grants only; it does not request permissions or establish Intune RBAC access.
+	.LINK
+	    https://learn.microsoft.com/graph/permissions-reference
+	#>
+	param([Parameter(Mandatory)][string]$requiredScope, [AllowEmptyCollection()][string[]]$grantedScopes = @())
+	if ($requiredScope -in $grantedScopes) { return $true }
+	$higherPermissions = @{
+		'DeviceManagementManagedDevices.Read.All' = 'DeviceManagementManagedDevices.ReadWrite.All'
+		'DeviceManagementConfiguration.Read.All' = 'DeviceManagementConfiguration.ReadWrite.All'
+		'DeviceManagementScripts.Read.All' = 'DeviceManagementScripts.ReadWrite.All'
+		'DeviceManagementApps.Read.All' = 'DeviceManagementApps.ReadWrite.All'
+		'DeviceManagementRBAC.Read.All' = 'DeviceManagementRBAC.ReadWrite.All'
+		'DeviceManagementServiceConfig.Read.All' = 'DeviceManagementServiceConfig.ReadWrite.All'
+		'User.Read.All' = 'User.ReadWrite.All'
+		'Device.Read.All' = 'Device.ReadWrite.All'
+		'Group.Read.All' = 'Group.ReadWrite.All'
+		'Directory.Read.All' = 'Directory.ReadWrite.All'
+		'Organization.Read.All' = 'Organization.ReadWrite.All'
+	}
+	return $higherPermissions.ContainsKey($requiredScope) -and $higherPermissions[$requiredScope] -in $grantedScopes
+}
+
 function Test-GraphAccess {
 	<#
 	.SYNOPSIS
 	    Confirms Graph commands, an active context, and all required permissions.
 	.DESCRIPTION
-	    Confirms Graph commands, an active context, and all required permissions. Explains how to resolve missing permissions and normally waits for acknowledgement. It does not initiate sign-in or elevate permissions.
+	    Confirms Graph commands, an active context, and all required permissions or documented higher equivalents. Explains how to resolve missing permissions and normally waits for acknowledgement. It does not initiate sign-in or elevate permissions.
 	.PARAMETER requiredScopes
 	    Graph scopes or application roles required before any query is attempted.
 	.PARAMETER noWaitOnMissingScopes
@@ -392,7 +456,7 @@ function Test-GraphAccess {
 		$script:irGraphCacheIdentity = $cacheIdentity
 	}
 
-	$missingScopes = @($requiredScopes | Where-Object { $_ -notin @($context.Scopes) })
+	$missingScopes = @($requiredScopes | Where-Object { -not (Test-IntunerGraphScope -RequiredScope $_ -GrantedScopes @($context.Scopes)) })
 	if ($missingScopes.Count -gt 0) {
 		Write-Host ('Missing required Graph scope(s): {0}' -f ($missingScopes -join ', ')) -ForegroundColor Red
 		if (-not $noWaitOnMissingScopes) {
@@ -744,7 +808,7 @@ function Update-IntunerGraphScopes {
 		if ($script:irTerminalGuiActive) { Invoke-IntunerTerminalGuiConsoleAction -Action { Connect-MgGraph @connectParameters | Out-Null } }
 		else { Connect-MgGraph @connectParameters | Out-Null }
 		$updatedContext = Get-MgContext -ErrorAction Stop
-		$missingScopes = @($scopes | Where-Object { $_ -notin @($updatedContext.Scopes) })
+		$missingScopes = @($scopes | Where-Object { -not (Test-IntunerGraphScope -RequiredScope $_ -GrantedScopes @($updatedContext.Scopes)) })
 		if ($null -eq $updatedContext -or $missingScopes.Count -gt 0) {
 			Write-Host ('Reconnect did not provide all requested session scopes: {0}' -f ($missingScopes -join ', ')) -ForegroundColor Yellow
 			return $false

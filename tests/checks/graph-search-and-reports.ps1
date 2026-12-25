@@ -183,6 +183,28 @@ try {
 		}
 		$irResult = @(Get-IntunerBatchCollections -Collections @(1..21 | ForEach-Object { @{ Url = ('/item{0}' -f $_) } }))
 		if ($irResult.Count -ne 21 -or $irResult[20].Items[0] -ne '/item21' -or @($irProbe.Urls | Where-Object { $_ -eq '/item1' }).Count -ne 1 -or @($irProbe.Urls | Where-Object { $_ -eq '/item21' }).Count -ne 2 -or ($irProbe.Delays -join ',') -ne '3') { throw 'A throttled outer batch must retry only its failed chunk and retain earlier successes.' }
+		foreach ($mode in @('inner', 'outer')) {
+			$irProbe.Calls = 0; $irProbe.Delays.Clear()
+			function Invoke-GraphBatch {
+				param($Requests, $ApiVersion)
+				$irProbe.Calls++
+				if ($irProbe.Calls -eq 1 -and $mode -eq 'outer') {
+					$response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::GatewayTimeout)
+					$response.Headers.RetryAfter = [System.Net.Http.Headers.RetryConditionHeaderValue]::new([timespan]::FromSeconds(2))
+					$exception = [System.Exception]::new('Gateway error')
+					$exception | Add-Member -NotePropertyName Response -NotePropertyValue $response
+					throw $exception
+				}
+				foreach ($request in $Requests) {
+					if ($irProbe.Calls -eq 1) { @{ id = $request.id; status = 502; headers = @{ 'Retry-After' = '2' }; body = @{ error = @{ message = 'Bad Gateway' } } } }
+					else { @{ id = $request.id; status = 200; body = @{ value = @('recovered') } } }
+				}
+			}
+			$irResult = @(Get-IntunerBatchCollections -Collections @(@{ Url = '/gateway' }))
+			if ($irResult[0].Errors.Count -or $irResult[0].Items[0] -ne 'recovered' -or $irProbe.Calls -ne 2 -or ($irProbe.Delays -join ',') -ne '2') {
+				throw ('A {0} gateway failure must retry with Retry-After.' -f $mode)
+			}
+		}
 	}
 }
 catch { $failures.Add(('Batch throttling core regression: {0}' -f $_.Exception.Message)) }

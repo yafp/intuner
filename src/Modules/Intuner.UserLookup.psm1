@@ -58,7 +58,7 @@ function Get-IntunerUserDevices {
 		"https://graph.microsoft.com/v1.0/users/$userId/managedDevices?`$select=$select",
 		('https://graph.microsoft.com/v1.0/deviceManagement/managedDevices?$select={0}' -f $select)
 	)
-	if ('DeviceManagementManagedDevices.Read.All' -notin $grantedScopes) {
+	if (-not (Test-IntunerGraphScope -RequiredScope 'DeviceManagementManagedDevices.Read.All' -GrantedScopes $grantedScopes)) {
 		$warnings.Add('Intune device data unavailable: missing scope DeviceManagementManagedDevices.Read.All.')
 		$managedSources = @()
 	}
@@ -78,7 +78,7 @@ function Get-IntunerUserDevices {
 		}
 	}
 	$relationships = @('ownedDevices', 'registeredDevices')
-	if ('Device.Read.All' -notin $grantedScopes) {
+	if (-not (Test-IntunerGraphScope -RequiredScope 'Device.Read.All' -GrantedScopes $grantedScopes)) {
 		$warnings.Add('Entra owned/registered device data unavailable: missing scope Device.Read.All.')
 		$relationships = @()
 	}

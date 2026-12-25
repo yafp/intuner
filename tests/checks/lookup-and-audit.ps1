@@ -301,6 +301,9 @@ try {
 		}
 		$irDevices = Get-IntunerUserDevices -User @{ id = 'user'; userPrincipalName = 'person@example.com' }
 		if (($irDevices.Rows.Name -join ',') -ne 'Alpha,Bravo,zeta' -or ($irDevices.Rows.Management -join ',') -ne 'Intune,Entra association only,Intune') { throw 'Associated devices must be sorted by hostname across Intune and Entra sources.' }
+		function Get-MgContext { return @{ Scopes = @('Device.ReadWrite.All', 'DeviceManagementManagedDevices.ReadWrite.All') } }
+		$irDevices = Get-IntunerUserDevices -User @{ id = 'user'; userPrincipalName = 'person@example.com' }
+		if (($irDevices.Rows.Name -join ',') -ne 'Alpha,Bravo,zeta' -or $irDevices.Warnings.Count) { throw 'Higher device permissions must enable both associated-device sources.' }
 		function Get-GraphErrorDetail { param($ErrorRecord) return 'ResourceNotFound: internal response' }
 		function Get-GraphCollection { param($Uri) if ($Uri -match '/users/user/managedDevices') { throw '404' }; return @() }
 		$irDevices = Get-IntunerUserDevices -User @{ id = 'user'; userPrincipalName = 'person@example.com' }

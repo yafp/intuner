@@ -959,7 +959,7 @@ function Show-AboutIntuner {
 	.SYNOPSIS
 	    Displays INTUNER identity and Microsoft Graph scope status.
 	.DESCRIPTION
-		Lists the sorted, unique Graph scopes used by all features, including optional data sources and device sync. Omits a missing organization-read scope when an existing alternative can read the tenant name. Shows whether each scope is present in the active context, not whether tenant consent exists. Numbered actions open an isolated consent flow or reconnect after approval.
+		Lists the sorted, unique Graph scopes used by all features, including optional data sources and device sync. Omits a missing organization-read scope when an existing alternative can read the tenant name. Shows exact or higher permissions in the active context, not whether tenant consent exists. Numbered actions open an isolated consent flow or reconnect after approval.
 	.EXAMPLE
 	    Show-AboutIntuner
 	.EXAMPLE
@@ -987,7 +987,7 @@ function Show-AboutIntuner {
 		   $irScopeRows = @($scopes | ForEach-Object {
 			   [pscustomobject]@{
 				   Scope = $_
-				   Status = if ($_ -in $grantedScopes) { 'In session' } else { 'Missing session' }
+				   Status = if ($_ -in $grantedScopes) { 'In session' } elseif (Test-IntunerGraphScope -RequiredScope $_ -GrantedScopes $grantedScopes) { 'Satisfied by higher permission' } else { 'Missing session' }
 				   URL = 'https://learn.microsoft.com/en-us/graph/permissions-reference#{0}' -f ($_ -replace '\.', '').ToLowerInvariant()
 			   }
 		   })
@@ -1002,7 +1002,8 @@ function Show-AboutIntuner {
 				   continue
 			   }
 			   if (-not (Connect-IntunerGraph)) { continue }
-			   if (Update-IntunerGraphScopes -Scopes $scopes) { Set-IntunerTenantHeader }
+			   $reconnectScopes = @($scopes | Where-Object { $_ -in $grantedScopes -or -not (Test-IntunerGraphScope -RequiredScope $_ -GrantedScopes $grantedScopes) })
+			   if (Update-IntunerGraphScopes -Scopes $reconnectScopes) { Set-IntunerTenantHeader }
 			   [void](Read-IntunerInput -Prompt 'Press ENTER to return to About: ')
 			   continue
 		   }
@@ -1017,7 +1018,7 @@ function Show-AboutIntuner {
 			   Write-Host 'Application permissions must be granted to the app by an administrator; delegated scope requests do not change app-only permissions.' -ForegroundColor Yellow
 			   continue
 		   }
-		   $missingScopes = @($scopes | Where-Object { $_ -notin $grantedScopes })
+		   $missingScopes = @($scopes | Where-Object { -not (Test-IntunerGraphScope -RequiredScope $_ -GrantedScopes $grantedScopes) })
 		   if ($missingScopes.Count -eq 0) {
 			   Write-Host 'No missing Microsoft Graph scopes to request.' -ForegroundColor Green
 			   continue

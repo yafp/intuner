@@ -177,6 +177,13 @@ try {
 			$irTest.Answers.Enqueue('M'); $irTest.Answers.Enqueue('ESC')
 			Show-AboutIntuner
 			if ('Organization.Read.All' -notin $irTest.Requested) { throw 'About must retain the organization scope request when no suitable alternative is present.' }
+			$irTest.Context.Scopes = @('User.Read', 'DeviceManagementManagedDevices.ReadWrite.All'); $irTest.Requested = @(); $irTest.Tables.Clear()
+			$irTest.Answers.Enqueue('M'); $irTest.Answers.Enqueue('ESC')
+			Show-AboutIntuner
+			$deviceScope = @($irTest.Tables[1].Rows | Where-Object Scope -eq 'DeviceManagementManagedDevices.Read.All')
+			if ($deviceScope.Count -ne 1 -or $deviceScope[0].Status -ne 'Satisfied by higher permission' -or 'DeviceManagementManagedDevices.Read.All' -in $irTest.Requested) {
+				throw 'About must identify higher permissions and avoid requesting already-satisfied read scopes.'
+			}
 		}
 		finally { $script:tenantNameScopes = $irPreviousTenantScopes; $script:irTenantNameAlternatives = $irPreviousTenantAlternatives; $script:deviceLookupScopes = $irPreviousDeviceScopes }
 	}

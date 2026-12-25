@@ -3,7 +3,7 @@
 .SYNOPSIS
     Downloads the pinned Terminal.Gui dependencies required by Intuner.
 .DESCRIPTION
-    Restores NuGet packages into src\lib\TerminalGui without installing modules or changing the machine.
+    Verifies each downloaded NuGet package against its pinned SHA-256 before extraction into src\lib\TerminalGui.
     Run explicitly; INTUNER never downloads dependencies at startup.
 .EXAMPLE
     .\tests\Restore-IntunerTerminalGui.ps1
@@ -29,6 +29,9 @@ $destination = Join-Path $sourcePath 'lib\TerminalGui'
 [void][System.IO.Directory]::CreateDirectory($destination)
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 foreach ($package in $configuration.Packages) {
+    if ([string]$package.Sha256 -notmatch '^[0-9a-fA-F]{64}$') {
+        throw "Missing or invalid SHA-256 for package $($package.Id) $($package.Version)."
+    }
     $name = '{0}.{1}' -f $package.Id.ToLowerInvariant(), $package.Version
     $target = Join-Path $destination $name
     if (Test-Path -LiteralPath (Join-Path $target '.restored') -PathType Leaf) { continue }
@@ -40,6 +43,10 @@ foreach ($package in $configuration.Packages) {
     try {
         $url = 'https://api.nuget.org/v3-flatcontainer/{0}/{1}/{0}.{1}.nupkg' -f $package.Id.ToLowerInvariant(), $package.Version
         Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing -ErrorAction Stop
+        $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($actualHash -ne $package.Sha256) {
+            throw "SHA-256 mismatch for package $($package.Id) $($package.Version); extraction aborted."
+        }
         [IO.Compression.ZipFile]::ExtractToDirectory($archive, $staging)
         [IO.File]::WriteAllText((Join-Path $staging '.restored'), $url)
         Move-Item -LiteralPath $staging -Destination $target -ErrorAction Stop

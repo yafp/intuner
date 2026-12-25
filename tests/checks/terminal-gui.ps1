@@ -20,6 +20,52 @@ catch { $failures.Add(('Terminal.Gui restoration core regression: {0}' -f $_.Exc
 
 try {
 	& {
+		$root = Join-Path ([IO.Path]::GetTempPath()) ('intuner-restore-test-' + [guid]::NewGuid().ToString('N'))
+		$testSource = Join-Path $root 'src'
+		$testScripts = Join-Path $root 'tests'
+		$payload = Join-Path $root 'payload'
+		$archiveFixture = Join-Path $root 'fixture.nupkg'
+		$manifest = Join-Path $testSource 'TerminalGui.Dependencies.psd1'
+		$probe = @{ Downloads = 0 }
+		try {
+			[void][IO.Directory]::CreateDirectory($testSource)
+			[void][IO.Directory]::CreateDirectory($testScripts)
+			[void][IO.Directory]::CreateDirectory($payload)
+			[IO.File]::WriteAllText((Join-Path $payload 'fixture.txt'), 'fixture')
+			Add-Type -AssemblyName System.IO.Compression.FileSystem
+			[IO.Compression.ZipFile]::CreateFromDirectory($payload, $archiveFixture)
+			$hash = (Get-FileHash -LiteralPath $archiveFixture -Algorithm SHA256).Hash
+			Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\Restore-IntunerTerminalGui.ps1') -Destination $testScripts
+			$restore = Join-Path $testScripts 'Restore-IntunerTerminalGui.ps1'
+			function Invoke-WebRequest {
+				param($Uri, $OutFile, [switch]$UseBasicParsing, $ErrorAction)
+				$probe.Downloads++
+				Copy-Item -LiteralPath $archiveFixture -Destination $OutFile
+			}
+			[IO.File]::WriteAllText($manifest, "@{ Packages = @(@{ Id = 'Fixture'; Version = '1.0'; Sha256 = '$hash' }, @{ Id = 'Tampered'; Version = '1.0'; Sha256 = '$('0' * 64)' }) }")
+			$failure = ''
+			try { & $restore | Out-Null } catch { $failure = $_.Exception.Message }
+			$destination = Join-Path $testSource 'lib\TerminalGui'
+			if ($failure -notmatch 'SHA-256 mismatch' -or
+				-not (Test-Path -LiteralPath (Join-Path $destination 'fixture.1.0\.restored')) -or
+				(Test-Path -LiteralPath (Join-Path $destination 'tampered.1.0')) -or
+				@(Get-ChildItem -LiteralPath $destination -Filter 'tampered.1.0*').Count) {
+				throw 'Restore must extract verified archives and reject and clean up mismatched downloads.'
+			}
+			[IO.File]::WriteAllText($manifest, "@{ Packages = @(@{ Id = 'Missing'; Version = '1.0' }) }")
+			$failure = ''; $downloads = $probe.Downloads
+			try { & $restore | Out-Null } catch { $failure = $_.Exception.Message }
+			if ($failure -notmatch 'Missing or invalid SHA-256' -or $probe.Downloads -ne $downloads) {
+				throw 'Restore must reject missing hashes before downloading.'
+			}
+		}
+		finally { if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
+	}
+}
+catch { $failures.Add(('Terminal.Gui package integrity core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
 		foreach ($name in @('ConvertTo-IntunerTerminalGuiTable', 'Read-IntunerInput', 'Invoke-WithSpinner', 'Start-Intuner', 'Show-IntunerSettings', 'Get-IntunerThemePreference', 'Save-IntunerThemePreference')) {
 			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
 			Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()

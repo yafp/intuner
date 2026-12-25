@@ -918,7 +918,8 @@ function Invoke-ManagedDeviceSync {
 
 	try {
 		Invoke-WithSpinner -Action {
-			$uri = Resolve-IntunerGraphUri -Uri "https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/$deviceId/syncDevice" -AllowGlobalTemplate
+			$encodedDeviceId = [uri]::EscapeDataString($deviceId)
+			$uri = Resolve-IntunerGraphUri -Uri "https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/$encodedDeviceId/syncDevice" -AllowGlobalTemplate
 			Invoke-MgGraphRequest -Method POST -Uri $uri -ErrorAction Stop | Out-Null
 		}
 		Write-Host ('[{0}] Sync request accepted by Graph; device completion is not yet confirmed.' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')) -ForegroundColor Green

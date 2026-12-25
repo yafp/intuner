@@ -98,6 +98,29 @@ catch { $failures.Add(('Graph retry policy core regression: {0}' -f $_.Exception
 try {
 	& {
 		Add-Type -AssemblyName System.Net.Http -ErrorAction Stop
+		$response = [System.Net.Http.HttpResponseMessage]::new()
+		try {
+			$response.Headers.RetryAfter = [System.Net.Http.Headers.RetryConditionHeaderValue]::new([timespan]::FromSeconds(7))
+			if ((Get-IntunerGraphRetryAfter -Headers $response.Headers) -ne '7') { throw 'Typed RetryAfter delta must be read as seconds.' }
+			$past = [datetimeoffset]::UtcNow.AddMinutes(-1)
+			$response.Headers.RetryAfter = [System.Net.Http.Headers.RetryConditionHeaderValue]::new($past)
+			if ((Get-IntunerGraphRetryDelay -Attempt 0 -RetryAfter (Get-IntunerGraphRetryAfter -Headers $response.Headers)) -ne 1) { throw 'Typed RetryAfter date must be parsed.' }
+			$legacy = [System.Net.WebHeaderCollection]::new()
+			$legacy.Add('Retry-After', '4')
+			if ((Get-IntunerGraphRetryAfter -Headers $legacy) -ne '4' -or
+				(Get-IntunerGraphRetryAfter -Headers @{ 'Retry-After' = '3' }) -ne '3' -or
+				(Get-IntunerGraphRetryAfter -ErrorText "HTTP 503`nRetry-After: $($past.ToString('r'))") -ne $past.ToString('r')) {
+				throw 'Legacy, batch, and textual Retry-After headers must be read.'
+			}
+		}
+		finally { $response.Dispose() }
+	}
+}
+catch { $failures.Add(('Graph Retry-After header core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		Add-Type -AssemblyName System.Net.Http -ErrorAction Stop
 		$irReportBody = '{"Schema":[{"Column":"DeviceId"}],"Values":[["device-1"]],"TotalRowCount":1}'
 		$irDefinition = $functions | Where-Object { $_.Name -eq 'Get-IntunerReportRows' }
 		Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
@@ -121,6 +144,32 @@ try {
 		}
 		$irRows = @(Get-IntunerReportRows -Action 'mockReport' -Name 'mockDataset' -Select @('DeviceId'))
 		if ($irRows.Count -ne 1 -or $probe.Calls -ne 2 -or ($probe.Delays -join ',') -ne '5') { throw 'Read-only report requests must retry transient failures.' }
+		foreach ($status in @('502', '504')) {
+			$probe.Calls = 0; $probe.Delays.Clear(); $probe.Failure = $status
+			$irRows = @(Get-IntunerReportRows -Action 'mockReport' -Name 'mockDataset' -Select @('DeviceId'))
+			if ($irRows.Count -ne 1 -or $probe.Calls -ne 2 -or ($probe.Delays -join ',') -ne '5') { throw ('Read-only report requests must retry HTTP {0}.' -f $status) }
+		}
+		$probe.Calls = 0; $probe.Delays.Clear()
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $Body, $ContentType, $OutputType, $ErrorAction)
+			$probe.Calls++
+			if ($probe.Calls -eq 1) {
+				$response = [System.Net.Http.HttpResponseMessage]::new([enum]::ToObject([System.Net.HttpStatusCode], 429))
+				$response.Headers.RetryAfter = [System.Net.Http.Headers.RetryConditionHeaderValue]::new([timespan]::FromSeconds(3))
+				$exception = [System.Exception]::new('Throttled')
+				$exception | Add-Member -NotePropertyName Response -NotePropertyValue $response
+				throw $exception
+			}
+			return @{ Schema = @(@{ Column = 'DeviceId' }); Values = @(@('device-1')); TotalRowCount = 1 }
+		}
+		$irRows = @(Get-IntunerReportRows -Action 'mockReport' -Name 'mockDataset' -Select @('DeviceId'))
+		if ($irRows.Count -ne 1 -or $probe.Calls -ne 2 -or ($probe.Delays -join ',') -ne '3') { throw ('Report requests must honor typed RetryAfter headers: rows={0}, calls={1}, delays={2}.' -f $irRows.Count, $probe.Calls, ($probe.Delays -join ',')) }
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $Body, $ContentType, $OutputType, $ErrorAction)
+			$probe.Calls++
+			if ($probe.Failure -eq '403' -or $probe.Calls -eq 1) { throw ('HTTP {0}' -f $probe.Failure) }
+			return @{ Schema = @(@{ Column = 'DeviceId' }); Values = @(@('device-1')); TotalRowCount = 1 }
+		}
 		$probe.Calls = 0; $probe.Delays.Clear(); $probe.Failure = '403'; $failed = $false
 		try { [void](Get-IntunerReportRows -Action 'mockReport' -Name 'mockDataset' -Select @('DeviceId')) } catch { $failed = $true }
 		if (-not $failed -or $probe.Calls -ne 1 -or $probe.Delays.Count) { throw 'Permanent report request failures must not be retried.' }
@@ -216,6 +265,44 @@ try {
 		}
 		$items = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/first')
 		if (($items -join ',') -ne 'first,second' -or $probe.Calls -ne 3 -or ($probe.Delays -join ',') -ne '3') { throw 'Collection pagination must retry a throttled page using Retry-After.' }
+		foreach ($status in @(502, 504)) {
+			$probe.Mode = 'Gateway'; $probe.Status = $status; $probe.Calls = 0; $probe.Delays.Clear()
+			function Invoke-MgGraphRequest {
+				param($Method, $Uri, $ErrorAction)
+				$probe.Calls++
+				if ($probe.Calls -eq 1) {
+					$response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]$probe.Status)
+					$response.Headers.RetryAfter = [System.Net.Http.Headers.RetryConditionHeaderValue]::new([timespan]::FromSeconds(2))
+					$exception = [System.Exception]::new('Gateway error')
+					$exception | Add-Member -NotePropertyName Response -NotePropertyValue $response
+					throw $exception
+				}
+				return @{ value = @('recovered') }
+			}
+			$items = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/first')
+			if (($items -join ',') -ne 'recovered' -or $probe.Calls -ne 2 -or ($probe.Delays -join ',') -ne '2') { throw ('HTTP {0} must use the typed RetryAfter header.' -f $status) }
+		}
+		$probe.Calls = 0; $probe.Delays.Clear()
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $ErrorAction)
+			$probe.Calls++
+			$response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::Forbidden)
+			$exception = [System.Exception]::new('HTTP 502 in unrelated error detail')
+			$exception | Add-Member -NotePropertyName Response -NotePropertyValue $response
+			throw $exception
+		}
+		$failed = $false
+		try { [void](Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/first') } catch { $failed = $true }
+		if (-not $failed -or $probe.Calls -ne 1 -or $probe.Delays.Count) { throw 'A known permanent HTTP status must not be overridden by transient-looking error text.' }
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $ErrorAction)
+			$probe.Calls++
+			if ($probe.Mode -eq 'Forbidden') { throw 'HTTP 403' }
+			if ($probe.Mode -eq 'Repeated') { return @{ value = @('first'); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/first' } }
+			if ($Uri -like '*first') { return @{ value = @('first'); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/next' } }
+			if ($probe.Mode -eq 'Invalid') { return @{ value = $null } }
+			return @{ value = @('second') }
+		}
 		foreach ($mode in @('Forbidden', 'Repeated', 'Invalid')) {
 			$probe.Mode = $mode; $probe.Calls = 0; $probe.Delays.Clear()
 			$items = @(); $failed = $false
@@ -257,6 +344,22 @@ try {
 		function Read-IntunerInput { param($Prompt) $irAcknowledgements.Add([string]$Prompt); return '' }
 		$script:irGraphCacheIdentity = $null
 		if (-not (Test-GraphAccess -RequiredScopes @('User.Read.All') -NoWaitOnMissingScopes)) { throw 'Delegated access should succeed.' }
+		foreach ($authType in @('Delegated', 'AppOnly')) {
+			$irProbe.Context.AuthType = $authType
+			$irProbe.Context.Scopes = @('User.ReadWrite.All', 'DeviceManagementConfiguration.ReadWrite.All')
+			if (-not (Test-GraphAccess -RequiredScopes @('User.Read.All', 'DeviceManagementConfiguration.Read.All') -NoWaitOnMissingScopes) -or
+				(Test-GraphAccess -RequiredScopes @('DeviceManagementManagedDevices.PrivilegedOperations.All') -NoWaitOnMissingScopes) -or
+				(Test-GraphAccess -RequiredScopes @('Unknown.Read.All') -NoWaitOnMissingScopes)) {
+				throw 'Higher permissions must satisfy only their explicitly mapped read scopes.'
+			}
+			$irProbe.Context.Scopes = @('User.Read.All')
+			if (Test-GraphAccess -RequiredScopes @('User.ReadWrite.All') -NoWaitOnMissingScopes) { throw 'Read access must not satisfy a write permission.' }
+		}
+		$irProbe.Context.AuthType = 'Delegated'; $irProbe.Context.Scopes = @('User.Read.All', 'Device.Read.All')
+		foreach ($name in @('DeviceManagementManagedDevices', 'DeviceManagementConfiguration', 'DeviceManagementScripts', 'DeviceManagementApps', 'DeviceManagementRBAC', 'DeviceManagementServiceConfig', 'User', 'Device', 'Group', 'Directory', 'Organization')) {
+			if (-not (Test-IntunerGraphScope -RequiredScope ($name + '.Read.All') -GrantedScopes @(($name + '.ReadWrite.All')))) { throw ('Expected documented higher permission for {0}.' -f $name) }
+		}
+		[void](Test-GraphAccess -RequiredScopes @('User.Read.All') -NoWaitOnMissingScopes)
 		$script:irLookupInventoryCache['users'] = 'cached'
 		$script:irLookupSummaryCache['users'] = 'cached'
 		$script:irSearchInventoryCache['apps'] = 'cached'
@@ -321,6 +424,42 @@ try {
 	}
 }
 catch { $failures.Add(('Graph session cache and assignment permissions core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		$definition = $functions | Where-Object Name -eq 'Invoke-ManagedDeviceSync' | Select-Object -First 1
+		Set-Item -LiteralPath 'Function:\Invoke-ManagedDeviceSync' -Value ($definition.Body.GetScriptBlock())
+		$probe = @{ Allowed = $true; Uris = [collections.generic.list[string]]::new(); Messages = [collections.generic.list[string]]::new() }
+		function Test-GraphAccess { param($RequiredScopes) $probe.Allowed }
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) $Uri }
+		function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) if ($Method -ne 'POST') { throw 'Expected POST.' }; $probe.Uris.Add($Uri) }
+		function Write-Host { param($Object, $ForegroundColor) $probe.Messages.Add([string]$Object) }
+		Invoke-ManagedDeviceSync -DeviceId 'id/part?x#y% z'
+		if ($probe.Uris.Count -ne 1 -or $probe.Uris[0] -ne 'https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/id%2Fpart%3Fx%23y%25%20z/syncDevice' -or
+			($probe.Messages -join ' ') -notmatch 'accepted') { throw 'Sync must encode the device ID as one path segment.' }
+		$probe.Allowed = $false
+		Invoke-ManagedDeviceSync -DeviceId 'another'
+		if ($probe.Uris.Count -ne 1 -or ($probe.Messages -join ' ') -notmatch 'not sent') { throw 'Sync must still enforce access before sending.' }
+	}
+}
+catch { $failures.Add(('Managed-device sync URI core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		$definition = $functions | Where-Object Name -eq 'Resolve-IntunerAssignmentTargets' | Select-Object -First 1
+		$writesMatches = $definition.FindAll({
+			param($node)
+			$node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+				$node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -ieq 'matches'
+		}, $true)
+		if (@($writesMatches).Count) { throw 'Assignment evaluation must not assign to the automatic Matches variable.' }
+		Set-Item -LiteralPath 'Function:\Resolve-IntunerAssignmentTargets' -Value ($definition.Body.GetScriptBlock())
+		$result = @(Resolve-IntunerAssignmentTargets -Assignments @(@{ target = @{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget' }; intent = 'required' }) -Contexts @(@{ Kind = 'Device'; Label = 'Device'; Groups = @{}; Complete = $true }))
+		if ($result.Count -ne 1 -or $result[0].Context -ne 'Device') { throw 'Renaming the match flag must preserve assignment resolution.' }
+	}
+}
+catch { $failures.Add(('Assignment match-variable core regression: {0}' -f $_.Exception.Message)) }
 
 try {
 	& {

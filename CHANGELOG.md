@@ -1,9 +1,23 @@
 # INTUNER - CHANGELOG.md
 
+## VERSION 0.4.20261225-170756
+- **Misc**
+  - [#73](https://github.com/yafp/intuner/issues/73) -  Verify downloaded package
+  - [#74](https://github.com/yafp/intuner/issues/74) -  Broaden static analysis - PSScriptanalyzer action 
+  - [#75](https://github.com/yafp/intuner/issues/75) -  Accept higher permissions 
+  - [#76](https://github.com/yafp/intuner/issues/76) -  Read Retry-After correctly 
+  - [#77](https://github.com/yafp/intuner/issues/77) -  Rename $matches
+  - [#78](https://github.com/yafp/intuner/issues/78) -  Encode the device ID
+
+
+
 ## VERSION 0.4.20261225-160731
 - **Main Menu**
   - [#72](https://github.com/yafp/intuner/issues/72) - Remove Alert column
-  
+
+- **Search**
+  - [#71](https://github.com/yafp/intuner/issues/71) - Add support for searching configuration policy setting strings
+ 
 - **Themes**
   - [#69](https://github.com/yafp/intuner/issues/69) - Fixed Gray-ish theme & focus-color usage
   
@@ -12,9 +26,6 @@
 
 - **Reports**
   - [#67](https://github.com/yafp/intuner/issues/67) - Fixed Device Reports - OS Versions - Bad Requests
-
-
-
 
 
 

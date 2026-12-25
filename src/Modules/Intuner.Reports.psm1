@@ -309,9 +309,9 @@ function Get-IntunerReportRows {
 			catch {
 				$errorText = '{0} {1}' -f $_.Exception.Message, $_.ErrorDetails.Message
 				$status = $_.Exception.Response.StatusCode
-				if ($status -notin @(429, 503) -and $errorText -notmatch '(?i)\b429\b|TooManyRequests|Too Many Requests|\b503\b|ServiceUnavailable|Service Unavailable') { throw }
-				$retryAfter = [string]$_.Exception.Response.Headers.'Retry-After'
-				if (-not $retryAfter -and $errorText -match '(?im)^\s*Retry-After:\s*(\d+)') { $retryAfter = $Matches[1] }
+				$transient = if ($null -ne $status) { $status -in @(429, 502, 503, 504) } else { $errorText -match '(?i)\b(?:429|502|503|504)\b|TooManyRequests|Too Many Requests|BadGateway|Bad Gateway|ServiceUnavailable|Service Unavailable|GatewayTimeout|Gateway Timeout' }
+				if (-not $transient) { throw }
+				$retryAfter = Get-IntunerGraphRetryAfter -Headers $_.Exception.Response.Headers -ErrorText $errorText
 				$delay = Get-IntunerGraphRetryDelay -Attempt $attempt -RetryAfter $retryAfter
 				if ($null -eq $delay) { throw }
 				Start-Sleep -Seconds $delay

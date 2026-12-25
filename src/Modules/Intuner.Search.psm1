@@ -628,10 +628,9 @@ function Get-IntunerBatchCollections {
 			catch {
 				$errorText = '{0} {1}' -f $_.Exception.Message, $_.ErrorDetails.Message
 				$status = $_.Exception.Response.StatusCode
-				$retryStatus = if ($status -eq 429 -or $errorText -match '(?i)\b429\b|TooManyRequests|Too Many Requests') { 429 } elseif ($status -eq 503 -or $errorText -match '(?i)\b503\b|ServiceUnavailable|Service Unavailable') { 503 } else { 0 }
+				$retryStatus = if ($null -ne $status) { if ($status -in @(429, 502, 503, 504)) { [int]$status } else { 0 } } elseif ($errorText -match '(?i)\b429\b|TooManyRequests|Too Many Requests') { 429 } elseif ($errorText -match '(?i)\b502\b|BadGateway|Bad Gateway') { 502 } elseif ($errorText -match '(?i)\b503\b|ServiceUnavailable|Service Unavailable') { 503 } elseif ($errorText -match '(?i)\b504\b|GatewayTimeout|Gateway Timeout') { 504 } else { 0 }
 				if ($retryStatus) {
-					$retryAfter = [string]$_.Exception.Response.Headers.'Retry-After'
-					if (-not $retryAfter -and $errorText -match '(?im)^\s*Retry-After:\s*(\d+)') { $retryAfter = $Matches[1] }
+					$retryAfter = Get-IntunerGraphRetryAfter -Headers $_.Exception.Response.Headers -ErrorText $errorText
 					foreach ($request in $batchRequests) { $responseIndex[[string]$request.id] = @{ id = $request.id; status = $retryStatus; headers = @{ 'Retry-After' = $retryAfter }; body = @{ error = @{ message = (Get-GraphErrorDetail -ErrorRecord $_) } } } }
 				}
 				else { foreach ($request in $batchRequests) { $requestErrors[[string]$request.id] = Get-GraphErrorDetail -ErrorRecord $_ } }
@@ -643,8 +642,8 @@ function Get-IntunerBatchCollections {
 			if ($null -eq $response -or [int]$response.status -ne 200) {
 				if ($null -ne $metrics -and $null -ne $response -and [int]$response.status -eq 429) { $metrics.Throttles++ }
 				$message = if ($null -eq $response) { 'Missing batch response' } else { 'HTTP {0}: {1}' -f $response.status, $response.body.error.message }
-				if ($null -ne $response -and [int]$response.status -in @(429, 503)) {
-					$retryAfter = [string]$response.headers.'Retry-After'
+				if ($null -ne $response -and [int]$response.status -in @(429, 502, 503, 504)) {
+					$retryAfter = Get-IntunerGraphRetryAfter -Headers $response.headers
 					$delay = Get-IntunerGraphRetryDelay -Attempt $page.Attempt -RetryAfter $retryAfter
 					if ($null -ne $delay) {
 						if ($null -ne $metrics) { $metrics.Retries++ }
@@ -733,8 +732,8 @@ function Resolve-IntunerAssignmentTargets {
 			continue
 		}
 		foreach ($context in $contexts) {
-			$matches = ($type -eq 'allDevicesAssignmentTarget' -and $context.Kind -eq 'Device') -or ($type -eq 'allLicensedUsersAssignmentTarget' -and $context.Kind -eq 'User') -or ($type -eq 'groupAssignmentTarget' -and ($context.Groups.ContainsKey([string]$target.groupId) -or (-not $requireKnownTarget -and -not $context.Complete)))
-			if (-not $matches) { continue }
+			$targetMatches = ($type -eq 'allDevicesAssignmentTarget' -and $context.Kind -eq 'Device') -or ($type -eq 'allLicensedUsersAssignmentTarget' -and $context.Kind -eq 'User') -or ($type -eq 'groupAssignmentTarget' -and ($context.Groups.ContainsKey([string]$target.groupId) -or (-not $requireKnownTarget -and -not $context.Complete)))
+			if (-not $targetMatches) { continue }
 			$excluded = @($assignments | Where-Object { ([string]$_.target.'@odata.type').EndsWith('exclusionGroupAssignmentTarget') -and $context.Groups.ContainsKey([string]$_.target.groupId) -and ([string]$_.intent -eq [string]$assignment.intent) })
 			$evaluation = 'Target match; verify platform/licensing'
 			if ($excluded.Count -gt 0) {
