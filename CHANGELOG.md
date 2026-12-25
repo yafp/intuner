@@ -1,6 +1,12 @@
 # INTUNER - CHANGELOG.md
 
 
+## VERSION 0.4.20261225-220517
+- Implemented debounced table filtering and an opt-in freshness/progress setting, disabled by default.
+- Graph handling: Esc cancels paginated reads and retry waits; in-flight requests finish first.
+- Search: Complete policy settings are cached for two minutes per Graph identity.
+
+
 ## VERSION 0.4.20261225-175911
 - **Misc**
   - [#70](https://github.com/yafp/intuner/issues/70) -  Report Tab names cleanup
