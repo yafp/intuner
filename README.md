@@ -9,7 +9,7 @@ a consolidated administrative and reporting interface for Microsoft Intune throu
 with a strong focus on EUC/Service Desk usability, least-privilege Graph permissions, 
 and a consistent responsive console UI.
 
-![Platform](https://img.shields.ioorm-Windows%2011-0078D4)
+![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207.6-5391FE)
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![DevSkim](https://github.com/yafp/intuner/actions/workflows/devskim.yml/badge.svg)](https://github.com/yafp/intuner/actions/workflows/devskim.yml)
