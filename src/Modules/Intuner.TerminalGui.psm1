@@ -306,6 +306,8 @@ function Get-IntunerTerminalGuiScreen {
 	param([string]$prompt = '', [switch]$singleKey, [int]$idleTimeoutSeconds = 0, [switch]$liveFilter, [string]$initialInputText = '')
 	$screen = $script:irTerminalGuiScreenType::new()
 	$screen.Header = 'Version: {0} | Tenant: {1}' -f $script:intunerVersion, $script:irTenantDisplayName
+	$screen.TenantHasHealthIssues = $script:irCurrentServiceHealthState -eq 'Issues' -and
+		-not [string]::IsNullOrWhiteSpace([string]$script:irTenantHeaderId) -and $script:irTenantHeaderId -eq $script:irServiceHealthTenantId
 	$screen.View = $script:irUiView
 	$screen.Theme = $script:irTheme
 	$screen.SelectedTab = $script:irUiSelectedTab
@@ -510,22 +512,19 @@ function Get-IntunerTerminalGuiScreen {
 		$screen.Grids = @($menuGrid) + @($screen.Grids)
 	}
 	if ($script:irUiView -eq 'Main Menu' -and $script:irUiMenuOptions.Count -gt 0) {
-		$hasAlerts = @($script:irUiMenuOptions | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.Alert) }).Count -gt 0
 		$menuRows = @($script:irUiMenuOptions | ForEach-Object {
 			if ($_.Spacer) {
-				[pscustomobject]@{ Key = ''; Option = ''; Alert = '' }
+				[pscustomobject]@{ Key = ''; Option = '' }
 			}
 			else {
-				[pscustomobject]@{ Key = '[{0}]' -f $_.Key; Option = [string]$_.Text; Alert = [string]$_.Alert }
+				[pscustomobject]@{ Key = '[{0}]' -f $_.Key; Option = [string]$_.Text }
 			}
 		})
 		$menuGrid = $script:irTerminalGuiGridType::new()
 		$menuGrid.Title = 'Menu'
-		$menuProperties = if ($hasAlerts) { @('Key', 'Option', 'Alert') } else { @('Key', 'Option') }
-		$menuGrid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $menuRows -Property $menuProperties
+		$menuGrid.Data = ConvertTo-IntunerTerminalGuiTable -Rows $menuRows -Property @('Key', 'Option')
 		$menuGrid.ActivateMenu = $true
 		$menuGrid.SkipMenuLabels = $true
-		if ($hasAlerts) { $menuGrid.AlertColumn = 'Alert' }
 		$menuGrid.MenuKeys = @($script:irUiMenuOptions | ForEach-Object { if ($_.Spacer) { '' } else { [string]$_.Key } })
 		$menuGrid.MenuHelp = @($script:irUiMenuOptions | ForEach-Object { if ($_.Spacer) { '' } else { Get-IntunerMenuHelp -View $script:irUiView -Option $_ } })
 		$screen.Grids = @($menuGrid) + @($screen.Grids)

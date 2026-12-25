@@ -9,7 +9,7 @@ function Get-IntunerSearchCategories {
 	.SYNOPSIS
 	    Defines the category menu for Global-search.
 	.DESCRIPTION
-	    Covers common Intune inventories, including legacy and modern configuration policies. Searches object names only; catalog setting definitions are available separately. Configured policy instances, script contents, assignments, and Entra objects are not searched.
+	    Covers common Intune inventories, including legacy and modern configuration policies. Searches object names and configured Settings Catalog policy settings; catalog definitions are also available separately. Script contents, assignments, and Entra objects are not searched.
 	.EXAMPLE
 	    Get-IntunerSearchCategories
 	.EXAMPLE
@@ -173,12 +173,49 @@ function Format-IntunerCatalogDescription {
 	return $text.Trim()
 }
 
+function ConvertTo-IntunerSettingSearchText {
+	<#
+	.SYNOPSIS
+	    Extracts searchable values from a configured policy setting.
+	.DESCRIPTION
+	    Traverses Graph setting instances and definitions without matching JSON property names or OData type metadata.
+	.PARAMETER value
+	    A setting, nested value, or collection returned by Microsoft Graph.
+	.EXAMPLE
+	    ConvertTo-IntunerSettingSearchText -Value @{ displayName = 'BitLocker'; value = 'Enabled' }
+	.EXAMPLE
+	    Get-Help ConvertTo-IntunerSettingSearchText -Full
+	.NOTES
+	    Values remain in memory and are not written to disk.
+	.LINK
+	    https://learn.microsoft.com/graph/api/resources/intune-deviceconfigv2-devicemanagementconfigurationsetting
+	#>
+	param([AllowNull()]$value)
+	if ($null -eq $value) { return }
+	if ($value -is [string] -or $value -is [ValueType]) { [string]$value; return }
+	if ($value -is [System.Collections.IDictionary]) {
+		foreach ($key in $value.Keys) {
+			if ([string]$key -eq '@odata.type') { continue }
+			ConvertTo-IntunerSettingSearchText -Value $value[$key]
+		}
+		return
+	}
+	if ($value -is [System.Collections.IEnumerable]) {
+		foreach ($item in $value) { ConvertTo-IntunerSettingSearchText -Value $item }
+		return
+	}
+	foreach ($property in $value.PSObject.Properties) {
+		if ($property.Name -eq '@odata.type') { continue }
+		ConvertTo-IntunerSettingSearchText -Value $property.Value
+	}
+}
+
 function Get-IntunerSearchResults {
 	<#
 	.SYNOPSIS
 	    Searches selected Intune inventories by words and quoted phrases.
 	.DESCRIPTION
-	    Streams and searches selected collection pages, reusing complete identity-bound inventories for two minutes when they fit the cache. A failed category is explicitly incomplete. Matching ignores case and supports * as a wildcard.
+	    Streams and searches selected collection pages, reusing complete identity-bound inventories for two minutes when they fit the cache. Also searches individual configured Settings Catalog policy settings and their definitions. A failed category is explicitly incomplete. Matching ignores case and supports * as a wildcard.
 	.PARAMETER categories
 	    Selected category definitions from Get-IntunerSearchCategories.
 	.PARAMETER searchTerm
@@ -225,6 +262,7 @@ function Get-IntunerSearchResults {
 	$irSearchBudget = @{ UsedBytes = 0 }
 	foreach ($entry in $script:irSearchInventoryCache.Values) { $irSearchBudget.UsedBytes += $entry.SizeBytes }
 	$irSearchPending = [System.Collections.Generic.List[object]]::new()
+	$irPolicySettingRequests = [System.Collections.Generic.List[object]]::new()
 	$irSearchPageAction = {
 		param($page, $items)
 		$result = $irSearchResults[$page.CategoryIndex]
@@ -249,6 +287,17 @@ function Get-IntunerSearchResults {
 			if ($page.Endpoint -eq 'deviceAppManagement/managedAppPolicies' -and $item.'@odata.type' -eq '#microsoft.graph.targetedManagedAppConfiguration') { continue }
 			$name = [string]$item.($page.Property)
 			if ([string]::IsNullOrWhiteSpace($name) -and $page.SearchProperties -contains 'name') { $name = [string]$item.name }
+			if ($page.Endpoint -eq 'deviceManagement/configurationPolicies' -and $searchTerm.Trim() -ne '*') {
+				if ([string]::IsNullOrWhiteSpace([string]$item.id)) {
+					$result.Errors.Add('A configuration policy has no ID; its settings could not be searched.')
+				}
+				else {
+					$irPolicySettingRequests.Add(@{
+						CategoryIndex = $page.CategoryIndex; PolicyId = [string]$item.id; PolicyName = $name
+						Url = '/deviceManagement/configurationPolicies/{0}/settings?$expand=settingDefinitions' -f [uri]::EscapeDataString([string]$item.id)
+					})
+				}
+			}
 			$searchText = @($page.SearchProperties | ForEach-Object { @($item.($_)) -join ' ' }) -join ' '
 			$categoryName = ''
 			if ($page.CategoryIdProperty) {
@@ -264,7 +313,7 @@ function Get-IntunerSearchResults {
 				if ([string]::IsNullOrWhiteSpace($description)) { $description = [string]$item.helpText }
 				if ($page.AllowPartialMatches) { $description = Format-IntunerCatalogDescription -Description $description }
 				$categoryDisplayName = if ($page.CategoryIdProperty) { if ($categoryName) { $categoryName } else { 'Uncategorized' } } else { '' }
-				$result.Matches.Add([pscustomobject]@{ Rank = $rank; Name = $name; Category = $categoryDisplayName; Id = $item.id; Type = $page.Endpoint.Split('/')[-1]; Description = $description })
+				$result.Matches.Add([pscustomobject]@{ Rank = $rank; Name = $name; Category = $categoryDisplayName; Id = $item.id; Type = $page.Endpoint.Split('/')[-1]; Description = $description; Setting = '' })
 			}
 		}
 	}
@@ -289,6 +338,39 @@ function Get-IntunerSearchResults {
 		if ($source.Errors.Count -eq 0 -and $page.Stage.Cacheable -and $script:irGraphCacheIdentity -eq $irSearchIdentity -and ([datetime]::UtcNow - $page.Stage.StartedAtUtc).TotalMinutes -lt 2) {
 			$script:irSearchInventoryCache[$page.Url] = @{ Identity = $irSearchIdentity; LoadedAtUtc = $page.Stage.StartedAtUtc; SizeBytes = $page.Stage.SizeBytes; Items = $page.Stage.Items }
 		}
+	}
+	$irPolicySettingPageAction = {
+		param($request, $settings)
+		$result = $irSearchResults[$request.CategoryIndex]
+		foreach ($setting in $settings) {
+			$definitions = @($setting.settingDefinitions)
+			if ($null -eq $setting.settingInstance -or $null -eq $setting.settingDefinitions -or $setting.'settingDefinitions@odata.nextLink') {
+				$result.Errors.Add(('Settings for policy {0}: setting instance or complete definitions unavailable.' -f $request.PolicyName))
+				continue
+			}
+			$settingNames = @($definitions | ForEach-Object { if ($_.displayName) { [string]$_.displayName } elseif ($_.name) { [string]$_.name } } | Select-Object -Unique)
+			$settingValues = @(ConvertTo-IntunerSettingSearchText -Value $setting.settingInstance)
+			$selectedOptions = @($definitions | ForEach-Object { $_.options } | Where-Object { $_.itemId -and $_.itemId -in $settingValues } | ForEach-Object { if ($_.displayName) { [string]$_.displayName } elseif ($_.name) { [string]$_.name } })
+			$settingText = @($settingValues + $settingNames + $selectedOptions) -join ' '
+			$settingRank = Get-IntunerSearchRank -Name '' -SearchableText $settingText -QueryTerms $irSearchQueryTerms -AllowPartialMatches
+			if ($settingRank -le 0) { continue }
+			$rank = Get-IntunerSearchRank -Name $request.PolicyName -SearchableText ($request.PolicyName + ' ' + $settingText) -QueryTerms $irSearchQueryTerms
+			if ($rank -le 0) { continue }
+			$settingLabel = if ($settingNames.Count) { $settingNames -join ', ' } else { [string]$setting.settingInstance.settingDefinitionId }
+			$match = @($result.Matches | Where-Object { $_.Type -eq 'configurationPolicies' -and $_.Id -eq $request.PolicyId } | Select-Object -First 1)
+			if ($match.Count) {
+				if ($rank -gt $match[0].Rank) { $match[0].Rank = $rank }
+				if ($settingLabel -and $settingLabel -notin @($match[0].Setting -split '; ')) {
+					$match[0].Setting = (@($match[0].Setting, $settingLabel) | Where-Object { $_ }) -join '; '
+				}
+			}
+			else {
+				$result.Matches.Add([pscustomobject]@{ Rank = $rank; Name = $request.PolicyName; Category = ''; Id = $request.PolicyId; Type = 'configurationPolicies'; Description = ''; Setting = $settingLabel })
+			}
+		}
+	}
+	foreach ($source in @(Get-IntunerBatchCollections -Collections $irPolicySettingRequests.ToArray() -OnPage $irPolicySettingPageAction)) {
+		foreach ($detail in $source.Errors) { $irSearchResults[$source.Request.CategoryIndex].Errors.Add(('Settings for policy {0}: {1}' -f $source.Request.PolicyName, $detail)) }
 	}
 	return $irSearchResults
 }
@@ -388,7 +470,7 @@ function Show-IntunerGlobalSearch {
 	.EXAMPLE
 	    Get-Help Show-IntunerGlobalSearch -Full
 	.NOTES
-	    PowerShell 5.1 or newer. Global Search searches names only; catalog lookup searches setting-definition metadata.
+	    PowerShell 5.1 or newer. Global Search searches names and configured Settings Catalog policy settings; catalog lookup searches available setting-definition metadata.
 	.LINK
 	    https://learn.microsoft.com/graph/api/overview?view=graph-rest-beta
 	#>
@@ -465,7 +547,10 @@ function Show-IntunerGlobalSearch {
 			if ($result.Matches.Count -gt 0) {
 				$sortedMatches = @($result.Matches.ToArray() | Sort-Object @{ Expression = { $_.Rank }; Descending = $true }, Name, Type, Id)
 				if ($result.Category -eq 'Available Catalog Settings') { Write-IntunerCatalogSearchResults -Rows $sortedMatches -QueryTerms $queryTerms }
-				else { Write-IntunerTable -Rows $sortedMatches -Property @('Rank', 'Name', 'Type', 'Id') -SearchTerm $highlightTerm -SearchTerms @($queryTerms | ForEach-Object { [string]$_.Text }) -SearchWildcard }
+				else {
+					$properties = if ($result.Category -eq 'Policies & Configurations') { @('Rank', 'Name', 'Setting', 'Type', 'Id') } else { @('Rank', 'Name', 'Type', 'Id') }
+					Write-IntunerTable -Rows $sortedMatches -Property $properties -SearchTerm $highlightTerm -SearchTerms @($queryTerms | ForEach-Object { [string]$_.Text }) -SearchWildcard
+				}
 			}
 		}
 		Write-Host

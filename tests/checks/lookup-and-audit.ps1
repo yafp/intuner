@@ -513,10 +513,11 @@ try {
 		$irTabTitles = [collections.generic.list[string]]::new()
 		$irDeviceDetails = [collections.generic.list[object]]::new()
 		$irDeviceSelects = [collections.generic.list[string]]::new()
+		$irDeviceApiVersions = [collections.generic.list[string]]::new()
 		function Test-GraphAccess { param($RequiredScopes) return $true }
 		function Read-IntunerPlatformSelection { param($ReportName) return 'Windows' }
 		function New-ManagedDeviceCollectionUri { param($Platforms, $Select) return 'devices' }
-		function Get-IntunerReportDevices { param($Platforms, $Select) $irDeviceSelects.Add($Select); Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $Platforms -Select $Select) }
+		function Get-IntunerReportDevices { param($Platforms, $Select, $ApiVersion = 'v1.0') $irDeviceSelects.Add($Select); $irDeviceApiVersions.Add($ApiVersion); Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $Platforms -Select $Select) }
 		function Invoke-WithSpinner { param($Action) & $Action }
 		function Get-GraphCollection { param($Uri) return @(@{ operatingSystem = 'Windows'; manufacturer = 'Vendor A'; model = 'Model X' }, @{ operatingSystem = 'Windows'; manufacturer = 'Vendor B'; model = 'Model X' }) }
 		function Show-IntunerHeader { param($View) }
@@ -555,7 +556,7 @@ try {
 		function Write-IntunerTable { param($Rows, $Property, $TabTitle, [switch]$ActivateEnter) $irTabTitles.Add([string]$TabTitle); $irOutput.Add($TabTitle); foreach ($row in $Rows) { $irOutput.Add(('{0}:{1}' -f $row.Version, $row.Devices)) } }
 		Show-OsVersionsReport
 		if (($irOutput -join '|') -ne 'Windows (2)|Overall devices:3|10:2|11:1|iOS (1)|Overall devices:1|17:1' -or ($irTabTitles -join '|') -ne 'Windows (2)|iOS (1)') { throw 'OS Versions must render one platform-specific table with the distinct OS-version count in its title.' }
-		if ($irDeviceSelects[-1] -ne 'id,deviceName,operatingSystem,osVersion,lastSyncDateTime,usersLoggedOn' -or
+		if ($irDeviceSelects[-1] -ne 'id,deviceName,operatingSystem,osVersion,lastSyncDateTime,usersLoggedOn' -or $irDeviceApiVersions[-1] -ne 'beta' -or
 			$irDeviceDetails.Count -ne 1 -or $irDeviceDetails[0].Rows.Count -ne 2 -or
 			($irDeviceDetails[0].Rows.DeviceName -join ',') -ne 'PC-10-A,PC-10-B' -or
 			$irDeviceDetails[0].Rows[0].LastSignInDateTime -ne '2026-12-01T10:00:00.0000000+00:00' -or
@@ -639,7 +640,7 @@ catch { $failures.Add(('Drill-down navigation core regression: {0}' -f $_.Except
 try {
 	& {
 		foreach ($irName in @('Start-Intuner', 'Get-IntunerServiceHealthColor')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
-		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Requests = 0; Alerts = [collections.generic.list[string]]::new(); Timeouts = [collections.generic.list[int]]::new(); Messages = [collections.generic.list[string]]::new(); Mode = ''; Context = [pscustomobject]@{ AuthType = 'Delegated' } }
+		$irState = @{ Answers = [collections.generic.queue[string]]::new(); Requests = 0; Alerts = [collections.generic.list[string]]::new(); HealthStates = [collections.generic.list[string]]::new(); Timeouts = [collections.generic.list[int]]::new(); Messages = [collections.generic.list[string]]::new(); Mode = ''; Context = [pscustomobject]@{ AuthType = 'Delegated' } }
 		function Clear-Host { }
 		function Start-IntunerTerminalGui { }
 		function Connect-IntunerGraph { $script:irGraphConnectionAttempted = $true; return $irState.Mode -ne 'Unloaded' }
@@ -648,12 +649,14 @@ try {
 		function Get-MgContext { param($ErrorAction) if ($irState.Mode -eq 'Unloaded') { throw 'Idle health must not load Graph.' }; return $irState.Context }
 		function Import-IntunerFeatureModules { param($Group) }
 		function Show-IntunerHeader { param($View) }
-		function Write-IntunerMenuOption { param($Key, $Text, $Alert) if ($Key -eq 'H') { $irState.Alerts.Add([string]$Alert) } }
+		function Write-IntunerMenuOption { param($Key, $Text, $Alert) if ($Key -eq 'H') { $irState.Alerts.Add([string]$Alert); $irState.HealthStates.Add([string]$script:irCurrentServiceHealthState) } }
 		function Write-IntunerMenuSpacer { }
 		function Write-Host { param($Object, $ForegroundColor) $irState.Messages.Add([string]$Object) }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey, $IdleTimeoutSeconds) $irState.Timeouts.Add($IdleTimeoutSeconds); return $irState.Answers.Dequeue() }
 		function Test-GraphAccess { param($RequiredScopes, [switch]$NoWaitOnMissingScopes) return $irState.Mode -ne 'NoScope' }
 		function Invoke-WithSpinner { param($Action) & $Action }
+		function Get-IntunerServiceHealthFingerprint { param($Services, $Issues) return 'fingerprint' }
+		function Update-IntunerServiceHealthNotificationState { param($State) $script:irCurrentServiceHealthState = $State }
 		function Show-ReportCategoriesMenu { }
 		function Get-GraphCollection {
 			param($Uri)
@@ -666,10 +669,16 @@ try {
 		function Show-DeviceLookupMenu { }
 		function Exit-Intuner { }
 		foreach ($irMode in @('Active', 'Healthy', 'NoScope', 'Failure', 'Unloaded')) {
-			$irState.Mode = $irMode; $irState.Requests = 0; $irState.Alerts.Clear(); $irState.Timeouts.Clear(); $irState.Messages.Clear(); $irState.Answers.Clear()
+			$irState.Mode = $irMode; $irState.Requests = 0; $irState.Alerts.Clear(); $irState.HealthStates.Clear(); $irState.Timeouts.Clear(); $irState.Messages.Clear(); $irState.Answers.Clear()
 			foreach ($irAnswer in @('IDLE', 'IDLE', '2', 'E')) { $irState.Answers.Enqueue($irAnswer) }
 			Start-Intuner
-			if (($irState.Timeouts -join ',') -ne '3,30,0,0' -or $irState.Requests -ne $(if ($irMode -in @('NoScope', 'Unloaded')) { 0 } elseif ($irMode -eq 'Failure') { 1 } else { 2 }) -or $irState.Alerts.Contains('(current issues reported)') -ne ($irMode -eq 'Active')) { throw ('Idle health check failed for {0}: timeouts={1}, requests={2}, alerts={3}' -f $irMode, ($irState.Timeouts -join ','), $irState.Requests, ($irState.Alerts -join ',')) }
+			$expectedHealth = if ($irMode -eq 'Active') { 'Issues' } elseif ($irMode -eq 'Healthy') { 'Healthy' } else { 'Unknown' }
+			if ($irState.Timeouts.Count -ne 4 -or $irState.Timeouts[0] -notin @(2, 3) -or $irState.Timeouts[1] -notin @(29, 30) -or
+				$irState.Timeouts[2] -lt 299 -or $irState.Timeouts[3] -lt 299 -or
+				$irState.Requests -ne $(if ($irMode -in @('NoScope', 'Unloaded')) { 0 } elseif ($irMode -eq 'Failure') { 1 } else { 2 }) -or
+				@($irState.Alerts | Where-Object { $_ }).Count -ne 0 -or $irState.HealthStates[-1] -ne $expectedHealth) {
+				throw ('Idle health check failed for {0}: timeouts={1}, requests={2}, states={3}' -f $irMode, ($irState.Timeouts -join ','), $irState.Requests, ($irState.HealthStates -join ','))
+			}
 			if ($irMode -eq 'NoScope' -and ($irState.Messages -join ' ') -notmatch 'ServiceHealth.Read.All') { throw 'Missing health permissions must be visible.' }
 			if ($irMode -eq 'Failure' -and ($irState.Messages -join ' ') -notmatch 'health check failed') { throw 'Health query failures must be visible.' }
 		}

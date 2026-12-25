@@ -1,4 +1,34 @@
 ﻿
+$previousGraphCacheIdentity = $script:irGraphCacheIdentity
+$previousLookupInventoryCache = $script:irLookupInventoryCache
+$previousReportForceDeviceRefresh = $script:irReportForceDeviceRefresh
+try {
+	& {
+		foreach ($name in @('New-ManagedDeviceCollectionUri', 'Get-IntunerReportDevices')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $name) -Value ($definition.Body.GetScriptBlock())
+		}
+		$defaultUri = New-ManagedDeviceCollectionUri -Platforms @('Windows') -Select 'id'
+		$betaUri = New-ManagedDeviceCollectionUri -Platforms @('Windows') -Select 'id,usersLoggedOn' -ApiVersion beta
+		if ($defaultUri -notlike 'https://graph.microsoft.com/v1.0/*' -or
+			$betaUri -notlike 'https://graph.microsoft.com/beta/*' -or $betaUri -notmatch '\$filter=') {
+			throw 'Device URIs must default to v1.0 and preserve the platform filter for beta.'
+		}
+		$script:irGraphCacheIdentity = 'test'
+		$script:irReportForceDeviceRefresh = $false
+		$script:irLookupInventoryCache = @{ devices = @{ LoadedAtUtc = [datetime]::UtcNow; Fields = @('id', 'operatingSystem', 'usersLoggedOn'); Items = @(@{ id = 'cached'; operatingSystem = 'Windows' }) } }
+		function Get-GraphCollection { param($Uri) if ($Uri -notlike 'https://graph.microsoft.com/beta/*') { throw 'Expected a beta request.' }; return @{ id = 'fresh' } }
+		$result = @(Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem,usersLoggedOn' -ApiVersion beta)
+		if ($result.Count -ne 1 -or $result[0].id -ne 'fresh') { throw 'Beta reports must not use a v1.0 inventory snapshot.' }
+	}
+}
+catch { $failures.Add(('Managed-device API version core regression: {0}' -f $_.Exception.Message)) }
+finally {
+	$script:irGraphCacheIdentity = $previousGraphCacheIdentity
+	$script:irLookupInventoryCache = $previousLookupInventoryCache
+	$script:irReportForceDeviceRefresh = $previousReportForceDeviceRefresh
+}
+
 $previousDeviceTimelineScopes = $script:deviceLookupScopes
 $previousAuditTimelineScopes = $script:auditHistoryScopes
 try {

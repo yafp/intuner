@@ -252,7 +252,7 @@ catch { $failures.Add(('Windows app update report regression: {0}' -f $_.Excepti
 
 try {
 	& {
-		foreach ($irName in @('Get-GraphErrorDetail', 'Get-IntunerServiceHealthColor', 'ConvertTo-IntunerServiceHealthIssueRows', 'Show-IntunerDesktopNotification', 'Update-IntunerServiceHealthNotificationState', 'Show-IntuneServiceHealthReport')) {
+		foreach ($irName in @('Get-GraphErrorDetail', 'Get-IntunerServiceHealthColor', 'Get-IntunerServiceHealthFingerprint', 'ConvertTo-IntunerServiceHealthIssueRows', 'Show-IntunerDesktopNotification', 'Update-IntunerServiceHealthNotificationState', 'Show-IntuneServiceHealthReport')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
 			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
@@ -288,6 +288,9 @@ try {
 			throw 'Service-health row building must filter, sort, preserve unavailable dates, and escape issue links.'
 		}
 		$script:irServiceHealthStates = @{}
+		$script:irServiceHealthTenantId = ''
+		$script:irCurrentServiceHealthState = 'Unknown'
+		$script:irServiceHealthNotificationReady = $false
 		$script:irTheme = 'Dracula'
 		$script:irNotificationsEnabled = $false
 		$script:irCsvExportNotificationsEnabled = $true
@@ -317,6 +320,19 @@ try {
 		try { Update-IntunerServiceHealthNotificationState -State Issues | Out-Null } catch { $irSaveFailed = $true }
 		if (-not $irSaveFailed -or $irNotificationState.Events.Count -ne 2 -or @($script:irServiceHealthStates.Values | Where-Object { $_ -ne 'Healthy' }).Count) { throw 'A failed settings write must roll back health state and suppress its notification.' }
 		$irNotificationState.FailSave = $false
+		$script:irServiceHealthStates = @{}
+		$script:irServiceHealthTenantId = ''
+		$script:irCurrentServiceHealthState = 'Unknown'
+		$script:irServiceHealthNotificationReady = $false
+		$irNotificationState.Events.Clear()
+		$irFingerprint = Get-IntunerServiceHealthFingerprint -Services @(@{ id = 'Intune'; status = 'serviceDegradation' }) -Issues @(@{ id = 'IT1'; status = 'investigating'; lastModifiedDateTime = 'first' })
+		$irHealthState = Update-IntunerServiceHealthNotificationState -State Issues -IssueFingerprint $irFingerprint
+		if (-not $irHealthState.NotificationShown -or $irNotificationState.Events.Count -ne 1 -or $script:irCurrentServiceHealthState -ne 'Issues') { throw 'A first detected issue must notify and update the current tenant indicator.' }
+		[void](Update-IntunerServiceHealthNotificationState -State Issues -IssueFingerprint $irFingerprint)
+		if ($irNotificationState.Events.Count -ne 1) { throw 'An unchanged issue must not repeatedly notify.' }
+		$irChangedFingerprint = Get-IntunerServiceHealthFingerprint -Services @(@{ id = 'Intune'; status = 'serviceDegradation' }) -Issues @(@{ id = 'IT1'; status = 'restoringService'; lastModifiedDateTime = 'second' })
+		$irHealthState = Update-IntunerServiceHealthNotificationState -State Issues -IssueFingerprint $irChangedFingerprint
+		if (-not $irHealthState.Changed -or $irNotificationState.Events.Count -ne 2 -or $irNotificationState.Events[1] -notmatch 'changed') { throw 'Changes to an active issue must notify once.' }
 		$irState = @{ Mode = 'DetailFailure'; Output = [collections.generic.list[string]]::new(); Rows = @(); Property = @(); LinkColumn = ''; LinkUrls = @(); Pending = ''; Colors = [collections.generic.list[object]]::new() }
 		function Show-IntunerHeader { param($View) $script:irUiNotice = '' }
 		function Test-GraphAccess { param($RequiredScopes) return $true }

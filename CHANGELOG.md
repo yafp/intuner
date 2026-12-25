@@ -1,5 +1,23 @@
 # INTUNER - CHANGELOG.md
 
+## VERSION 0.4.20261225-160731
+- **Main Menu**
+  - [#72](https://github.com/yafp/intuner/issues/72) - Remove Alert column
+  
+- **Themes**
+  - [#69](https://github.com/yafp/intuner/issues/69) - Fixed Gray-ish theme & focus-color usage
+  
+- **Settings**
+  - [#68](https://github.com/yafp/intuner/issues/68) - Align Settings Tabs
+
+- **Reports**
+  - [#67](https://github.com/yafp/intuner/issues/67) - Fixed Device Reports - OS Versions - Bad Requests
+
+
+
+
+
+
 ## VERSION 0.4.20261206-224610
 - Restructured project folder (Moving code to SRC, Moving tests to TESTS)
 - Moved project to Github -> https://github.com/yafp/intuner

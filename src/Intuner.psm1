@@ -372,19 +372,26 @@ function Start-Intuner {
 	Start-IntunerTerminalGui
 	try {
 	$script:irGraphConnectionAttempted = $false
-	$irHealthChecked = $false
+	$irHealthSchedule = @{ NextCheck = [DateTime]::UtcNow.AddSeconds(30); TenantId = '' }
+	$script:irCurrentServiceHealthState = 'Unknown'
+	$script:irServiceHealthTenantId = ''
+	$script:irServiceHealthNotificationReady = $false
+	$script:irServiceHealthIssueFingerprint = ''
 	$irHealthConnectionInitialized = $false
 	$irStartupGraphPromptPending = $true
 	$irStartupGraphPromptAt = [DateTime]::UtcNow.AddSeconds(3)
-	$irHealthAlert = ''
 	$irHealthError = ''
 	$ensureGraphConnection = {
 		if (-not (Connect-IntunerGraph)) { return $false }
 		if (-not $irHealthConnectionInitialized) {
-			$irHealthChecked = $false
+			$irHealthSchedule.NextCheck = [DateTime]::UtcNow.AddSeconds(30)
 			$irHealthConnectionInitialized = $true
 		}
 		Set-IntunerTenantHeader
+		if ($script:irTenantHeaderId -ne $irHealthSchedule.TenantId) {
+			$irHealthSchedule.TenantId = $script:irTenantHeaderId
+			$irHealthSchedule.NextCheck = [DateTime]::UtcNow.AddSeconds(30)
+		}
 		return $true
 	}
 	$script:irMenuNavigation = ''
@@ -430,7 +437,7 @@ function Start-Intuner {
 		Write-IntunerMenuSpacer
 		Write-IntunerMenuOption -Key 'A' -Text 'About'
 		Write-IntunerMenuOption -Key 'S' -Text 'Settings'
-		Write-IntunerMenuOption -Key 'H' -Text 'Intune Service Health' -Alert $irHealthAlert
+		Write-IntunerMenuOption -Key 'H' -Text 'Intune Service Health'
 		if ($irHealthError) { Write-Host $irHealthError -ForegroundColor Yellow }
 		Write-IntunerMenuOption -Key 'N' -Text 'Intune News'
 		Write-IntunerMenuSpacer
@@ -438,7 +445,7 @@ function Start-Intuner {
 		$idleTimeoutSeconds = if ($irStartupGraphPromptPending) {
 			[Math]::Max(1, [Math]::Ceiling(($irStartupGraphPromptAt - [DateTime]::UtcNow).TotalSeconds))
 		}
-		else { if ($irHealthChecked) { 0 } else { 30 } }
+		else { [Math]::Max(1, [Math]::Ceiling(($irHealthSchedule.NextCheck - [DateTime]::UtcNow).TotalSeconds)) }
 		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey -IdleTimeoutSeconds $idleTimeoutSeconds
 		}
 
@@ -449,16 +456,19 @@ function Start-Intuner {
 					if (Connect-IntunerGraph) {
 						$irHealthConnectionInitialized = $true
 						Set-IntunerTenantHeader
+						$irHealthSchedule.TenantId = $script:irTenantHeaderId
 					}
 					continue
 				}
-				$irHealthChecked = $true
+				$irHealthSchedule.NextCheck = [DateTime]::UtcNow.AddMinutes(5)
 				if (-not (Get-Module -Name 'Microsoft.Graph.Authentication') -or $null -eq (Get-MgContext -ErrorAction SilentlyContinue)) {
+					$script:irCurrentServiceHealthState = 'Unknown'
 					continue
 				}
 				$irHealthConnectionInitialized = $true
 				[void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group ServiceHealth })
 				if (-not (Test-GraphAccess -RequiredScopes $script:serviceHealthScopes -NoWaitOnMissingScopes)) {
+					$script:irCurrentServiceHealthState = 'Unknown'
 					$irHealthError = 'Intune health check unavailable: verify Graph connection and ServiceHealth.Read.All scope.'
 					continue
 				}
@@ -472,15 +482,17 @@ function Start-Intuner {
 						[pscustomobject]@{
 							State = if ($irIssueState) { 'Issues' } elseif ($irKnownHealthy) { 'Healthy' } else { 'Unknown' }
 							IssueCount = $irActiveIssues.Count
+							Fingerprint = Get-IntunerServiceHealthFingerprint -Services $irOverview -Issues $irActiveIssues
 						}
 					}
-					if ($irHealthData.State -eq 'Issues') { $irHealthAlert = '(current issues reported)' }
+					$irHealthError = ''
 					if ($irHealthData.State -in @('Healthy', 'Issues')) {
-						try { [void](Update-IntunerServiceHealthNotificationState -State $irHealthData.State) }
+						try { [void](Update-IntunerServiceHealthNotificationState -State $irHealthData.State -IssueFingerprint $irHealthData.Fingerprint) }
 						catch { $irHealthError = 'Service-health notification state could not be updated: {0}' -f $_.Exception.Message }
 					}
+					else { $script:irCurrentServiceHealthState = 'Unknown' }
 				}
-				catch { $irHealthError = 'Intune health check failed; open Intune Service Health for details.' }
+				catch { $script:irCurrentServiceHealthState = 'Unknown'; $irHealthError = 'Intune health check failed; open Intune Service Health for details.' }
 			}
 			'1' {
 				if (-not (& $ensureGraphConnection)) { continue }

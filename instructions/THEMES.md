@@ -22,7 +22,7 @@ Monokai uses the [Monokai Pro ANSI palette](https://terminalthemes.com/themes/mo
 
 Redmondish uses ANSI White for its canvas and ANSI Black for default text. Selection uses black text on ANSI Bright Blue; action emphasis uses ANSI Blue, while headings, links, and application identity use ANSI Bright Blue. The renderer uses named ANSI colors rather than RGB, so the exact shades depend on the terminal emulator's ANSI palette.
 
-Gray-ish uses ANSI DarkGray for its canvas, black for neutral text, ANSI Bright Yellow for focus, and black text on ANSI Gray for selected rows. Unmapped foreground roles use white.
+Gray-ish uses ANSI DarkGray for its canvas, black for neutral text, ANSI Bright Yellow for focus and action keys, and black text on ANSI Gray for selected rows. Unmapped foreground roles use white.
 
 Existing saved `Transylvania (Default)` preferences are mapped to Transylvania, `Solarized Light` to Dracula, and `Catppuccin` to Redmondish.
 

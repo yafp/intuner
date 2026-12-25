@@ -82,7 +82,7 @@ function Show-OsVersionsReport {
 	.SYNOPSIS
 	    Counts friendly OS release labels within each selected platform.
 	.DESCRIPTION
-	    Counts friendly OS release labels within each selected platform and lets a selected version open its managed devices with last sign-in and sync timestamps. Checks Graph access before queries, fetches current data with the shared spinner, and offers reload or ENTER/ESC to return.
+	    Counts friendly OS release labels within each selected platform and lets a selected version open its managed devices with last sign-in and sync timestamps. Uses Graph beta for usersLoggedOn, checks Graph access before queries, and offers reload or ENTER/ESC to return.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-OsVersionsReport }
 	.EXAMPLE
@@ -101,7 +101,7 @@ function Show-OsVersionsReport {
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-IntunerReportDevices -Platforms $platforms -Select 'id,deviceName,operatingSystem,osVersion,lastSyncDateTime,usersLoggedOn'
+			Get-IntunerReportDevices -Platforms $platforms -Select 'id,deviceName,operatingSystem,osVersion,lastSyncDateTime,usersLoggedOn' -ApiVersion 'beta'
 		})
 	}
 	catch {

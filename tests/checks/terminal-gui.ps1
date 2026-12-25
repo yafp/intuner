@@ -525,6 +525,18 @@ if ($TerminalGuiSmokeTest) {
 				$namedReport.Notice -notmatch 'review Example report' -or -not $namedReport.TextBelowTables) {
 				throw 'Report table and count tabs must identify the report and remain unique.'
 			}
+			$hygieneChecks = @(Get-IntunerHygieneChecks)
+			Show-IntunerHeader -View 'Reports -> Hygiene Scanner -> All'
+			foreach ($check in $hygieneChecks) {
+				Write-IntunerBold -Text ('#{0} - {1}' -f $check.Section, $check.Name) -ForegroundColor Cyan
+				Write-IntunerTable -Rows @([pscustomobject]@{ Object = 'First' }, [pscustomobject]@{ Object = 'Second' }) -Property @('Object') -TabTitle $check.TabTitle
+			}
+			$hygieneScreen = Get-IntunerTerminalGuiScreen -SingleKey
+			$expectedHygieneTitles = @($hygieneChecks | ForEach-Object { '{0} (2)' -f $_.TabTitle })
+			if (($hygieneScreen.Grids.Title -join '|') -ne ($expectedHygieneTitles -join '|') -or
+				@($hygieneScreen.Grids.Title | Select-Object -Unique).Count -ne 16) {
+				throw 'Hygiene result tabs must show their concise unique names and displayed row counts.'
+			}
 			Show-IntunerHeader -View 'Reports -> Devices -> OS Versions -> Windows'
 			Write-IntunerTable -Rows @([pscustomobject]@{ Version = 'Windows 10'; Devices = 2 }) -Property @('Version', 'Devices') -TabTitle 'Windows (1)' -ActivateEnter
 			$versionScreen = Get-IntunerTerminalGuiScreen -SingleKey
@@ -585,7 +597,12 @@ if ($TerminalGuiSmokeTest) {
 				[pscustomobject]@{ Number = 6; Theme = 'Transylvania'; Active = '' }
 			) -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
 			Write-IntunerTable -Rows @([pscustomobject]@{ Number = 7; Preference = 'Show operation timings'; Value = 'Off' }) -Property @('Number', 'Preference', 'Value') -TabTitle 'Preferences'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Number = 8; Preference = 'App notifications'; Value = 'On' }) -Property @('Number', 'Preference', 'Value') -TabTitle 'Notifications'
+			Write-IntunerTable -Rows @(
+				[pscustomobject]@{ Number = 8; Preference = 'App notifications'; Value = 'On' }
+				[pscustomobject]@{ Number = 9; Preference = 'CSV export'; Value = 'Off' }
+				[pscustomobject]@{ Number = 10; Preference = 'Intune Service Health'; Value = 'On' }
+				[pscustomobject]@{ Number = 11; Preference = 'Update check'; Value = 'Unavailable' }
+			) -Property @('Number', 'Preference', 'Value') -TabTitle 'Notifications'
 			$settingsScreen = Get-IntunerTerminalGuiScreen -SingleKey
 				if ($settingsScreen.Theme -ne 'Dracula' -or $settingsScreen.Grids.Count -ne 3 -or $settingsScreen.Grids[0].Title -ne 'Themes' -or
 					$settingsScreen.Grids[0].Data.Rows[5].Theme -ne 'Transylvania' -or $settingsScreen.Grids[0].Data.Rows[0].Active -ne 'Yes') {
@@ -701,16 +718,24 @@ if ($TerminalGuiSmokeTest) {
 			}
 			$script:irTerminalGuiActive = $true
 			Show-IntunerHeader -View 'Main Menu'
+			$script:irTenantDisplayName = 'Contoso'
+			$script:irTenantHeaderId = 'tenant-a'
+			$script:irServiceHealthTenantId = 'tenant-a'
+			$script:irCurrentServiceHealthState = 'Issues'
 			Write-IntunerMenuOption -Key 'E' -Text 'Exit'
 			Write-IntunerMenuOption -Key 'H' -Text 'Intune Service Health' -Alert '(current issues reported)'
 			$healthAlertMenuScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey
 			$script:irTerminalGuiActive = $false
-			if ($healthAlertMenuScreen.Grids[0].AlertColumn -ne 'Alert' -or
-				$healthAlertMenuScreen.Grids[0].Data.Columns.ColumnName -notcontains 'Alert' -or
-				$healthAlertMenuScreen.Grids[0].Data.Rows[1].Option -ne 'Intune Service Health' -or
-				$healthAlertMenuScreen.Grids[0].Data.Rows[1].Alert -ne '(current issues reported)') {
-				throw 'The Main Menu health alert must be projected separately from its option label.'
+			if (-not $healthAlertMenuScreen.TenantHasHealthIssues -or
+				$healthAlertMenuScreen.Grids[0].Data.Columns.ColumnName -contains 'Alert' -or
+				$healthAlertMenuScreen.Grids[0].Data.Rows[1].Option -ne 'Intune Service Health') {
+				throw 'The Main Menu must project health in the tenant header, not an alert column.'
 			}
+			$script:irServiceHealthTenantId = 'tenant-b'
+			if ((Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey).TenantHasHealthIssues) { throw 'Another tenant must not inherit the health indicator.' }
+			$script:irCurrentServiceHealthState = 'Healthy'
+			$script:irServiceHealthTenantId = 'tenant-a'
+			if ((Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey).TenantHasHealthIssues) { throw 'A healthy tenant must use its normal header color.' }
 			$script:irTerminalGuiActive = $true
 			$originalMenuSelection = (Get-Item -LiteralPath Function:\Read-IntunerMenuSelection).ScriptBlock
 			try {

@@ -111,7 +111,8 @@ Report category breadcrumbs use the category labels shown in the Reports menu: `
 - Wrap Up from the first menu action to the last and Down from the last to the first, skipping non-actionable headings and spacers at the boundaries.
 - Pressing F1 on a selected menu action opens local contextual help with its purpose, authentication and tenant requirements, relevant Graph scopes, and shortcut. Hide scope details for actions that do not access Graph; F1 or ESC closes help without activating the action.
 - Hide the actions sidebar entirely on Main Menu and use the available width for content. Settings selects Dracula, Gray-ish, Monokai, Old-School, Redmondish or Transylvania for the current session. See [THEMES.md](THEMES.md) for theme names and their semantic color mappings.
-- In Settings, present themes in a native dropdown and preferences as indented, outlined native checkboxes. Apply deliberate selections immediately and preserve the existing save-error feedback.
+- Main Menu has Key and Option columns only. Show the current tenant name in red for confirmed Intune service issues; otherwise use the theme's default text color. When enabled, tray notifications report detected issues, changes to active issues, and health-state transitions. The idle Main Menu refreshes health approximately every five minutes.
+- In Settings, present themes, preferences, and notification options as indented, outlined native checkboxes. Only one theme is active; unavailable options are disabled. Apply deliberate selections immediately and preserve the existing save-error feedback.
 
 ### SIDEBAR
 

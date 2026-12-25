@@ -69,7 +69,8 @@ namespace Intuner.TerminalGui
                         { Color.Black, Color.Black },
                         { Color.White, Color.Black },
                         { Color.Gray, Color.Black },
-                        { Color.BrightCyan, Color.BrightYellow }
+                        { Color.BrightCyan, Color.BrightYellow },
+                        { Color.BrightMagenta, Color.BrightYellow }
                     }, Color.White)
                 },
                 {
@@ -237,6 +238,8 @@ namespace Intuner.TerminalGui
 
     internal sealed class StyledWindow : Window
     {
+        public bool TenantHasHealthIssues;
+
         public override void Redraw(Rect bounds)
         {
             base.Redraw(bounds);
@@ -262,10 +265,12 @@ namespace Intuner.TerminalGui
                 var color = Color.White;
                 if (appName >= 0 && index >= appName && index < appName + 6) color = Color.BrightCyan;
                 else if (appName >= 0 && index == appName + 6) color = Color.BrightMagenta;
-                else if ((version >= 0 && index >= version + 9 && (tenant < 0 || index < tenant - 3)) ||
-                    (tenant >= 0 && index >= tenant + 8 && index < titleText.Length - 3))
+                else if (version >= 0 && index >= version + 9 && (tenant < 0 || index < tenant - 3))
                     color = Color.BrightCyan;
-                Driver.SetAttribute(ThemePalette.Make(color, Color.Black));
+                bool tenantValue = tenant >= 0 && index >= tenant + 8 && index < titleText.Length - 3;
+                Driver.SetAttribute(tenantValue && TenantHasHealthIssues
+                    ? Driver.MakeAttribute(Color.BrightRed, ThemePalette.Background)
+                    : ThemePalette.Make(color, Color.Black));
                 Driver.AddRune(rune);
                 index += rune.ToString().Length;
             }
@@ -645,6 +650,7 @@ namespace Intuner.TerminalGui
     public sealed class Screen
     {
         public string Header;
+        public bool TenantHasHealthIssues;
         public string View;
         public string Theme;
         public string SelectedTab;
@@ -682,7 +688,6 @@ namespace Intuner.TerminalGui
         private TextField input;
         private TextField filterInput;
         private FrameView filterBorder;
-        private ComboBox themeCombo;
         private Label activity;
         private ProgressBar activityProgress;
         private View actions;
@@ -974,8 +979,7 @@ namespace Intuner.TerminalGui
             }
             if (key == Key.Esc)
             {
-                if (themeCombo != null && themeCombo.IsShow) themeCombo.Collapse();
-                else Complete("ESC");
+                Complete("ESC");
                 args.Handled = true;
                 return;
             }
@@ -1367,7 +1371,6 @@ namespace Intuner.TerminalGui
             screen = value;
             filterInput = null;
             filterBorder = null;
-            themeCombo = null;
             liveFilterRows = value.LiveFilter && value.Grids != null && value.Grids.Length > 0
                 ? value.Grids.Select(grid => grid.Data.Rows.Cast<DataRow>().Select(row => row.ItemArray.ToArray()).ToArray()).ToArray()
                 : null;
@@ -1383,6 +1386,7 @@ namespace Intuner.TerminalGui
             gridTabs.Clear();
             gridEmptyLabels.Clear();
             window.Title = " | INTUNER | " + value.Header + " | ";
+            ((StyledWindow)window).TenantHasHealthIssues = value.TenantHasHealthIssues;
 
             string activeTitle = value.View.Split(new[] { " -> " }, StringSplitOptions.None)[0];
             if (activeTitle == "Devices" || activeTitle == "Users") activeTitle = "Search";
@@ -1666,7 +1670,7 @@ namespace Intuner.TerminalGui
                     tableView.Add(emptyLabel);
                 }
                 bool themeSettings = value.View == "Settings" && grid.Title == "Themes";
-                bool preferenceSettings = value.View == "Settings" && grid.Title == "Preferences";
+                bool preferenceSettings = value.View == "Settings" && (grid.Title == "Preferences" || grid.Title == "Notifications");
                 if (themeSettings || preferenceSettings)
                 {
                     table.Visible = false;
@@ -1674,34 +1678,19 @@ namespace Intuner.TerminalGui
                     table.BottomLine.Visible = false;
                     if (emptyLabel != null) emptyLabel.Visible = false;
                 }
-                if (themeSettings)
-                {
-                    var rows = grid.Data.Rows.Cast<DataRow>().ToArray();
-                    var themeNames = rows.Select(row => Convert.ToString(row["Theme"])).ToList();
-                    var combo = new ComboBox
-                    {
-                        X = 8, Y = 0, Width = Dim.Fill(1), Height = Dim.Fill(),
-                        ColorScheme = InputColors(), ReadOnly = true, HideDropdownListOnClick = true
-                    };
-                    themeCombo = combo;
-                    combo.SetSource(themeNames);
-                    combo.SelectedItem = Array.FindIndex(rows, row => Convert.ToString(row["Active"]) == "Yes");
-                    combo.OpenSelectedItem += args =>
-                    {
-                        if (combo.SelectedItem >= 0 && combo.SelectedItem < rows.Length)
-                            Complete(Convert.ToString(rows[combo.SelectedItem]["Number"]));
-                    };
-                    tableView.Add(new Label("Theme:") { X = 0, Y = 0, Width = 7, Height = 1 }, combo);
-                }
-                else if (preferenceSettings)
+                if (themeSettings || preferenceSettings)
                 {
                     int rowIndex = 0;
                     foreach (DataRow row in grid.Data.Rows)
                     {
                         string action = Convert.ToString(row["Number"]);
-                        var checkBox = new PreferenceCheckBox(Convert.ToString(row["Preference"]), Convert.ToString(row["Value"]) == "On")
+                        string label = Convert.ToString(row[themeSettings ? "Theme" : "Preference"]);
+                        string setting = Convert.ToString(row[themeSettings ? "Active" : "Value"]);
+                        bool unavailable = setting == "Unavailable";
+                        var checkBox = new PreferenceCheckBox(label + (unavailable ? " (Unavailable)" : ""), setting == (themeSettings ? "Yes" : "On"))
                         {
-                            X = 1, Y = rowIndex++, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White)
+                            X = 1, Y = rowIndex++, Width = Dim.Fill(), Height = 1, ColorScheme = ColorsFor(Color.White),
+                            Enabled = !unavailable
                         };
                         checkBox.Toggled += previous => Complete(action);
                         tableView.Add(checkBox);
@@ -1787,7 +1776,7 @@ namespace Intuner.TerminalGui
             string footerText = value.View == "Main Menu"
                 ? "F9: menu | E to exit | F1: help | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll"
                 : value.View == "Settings"
-                    ? "F9: menu | Tab: focus / tabs | F4: themes | SPACE: toggle | ENTER: select | ESC: return"
+                    ? "F9: menu | Tab: focus / tabs | SPACE: toggle | ENTER: select | ESC: return"
                 : value.View != "Settings" && value.Grids.Any(grid => !grid.ActivateMenu)
                     ? "F9: menu | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll | SPACE: details | ESC: return"
                     : value.Grids.Any(grid => grid.ActivateMenu)

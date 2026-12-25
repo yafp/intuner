@@ -344,7 +344,7 @@ namespace Intuner.TerminalGui.Tests
                     result = Read(menu, () =>
                     {
                         var items = (MenuBarItem[])type.GetMethod("NavigationItems", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
-                        var item = items.Single(item => item.Title.ToString() == route.Key);
+                        var item = items.Single(candidate => candidate.Title.ToString() == route.Key);
                         if (route.Key == "Reports") item.Children.Single(child => child.Title.ToString() == "Open Reports").Action();
                         else item.Action();
                     });
@@ -985,16 +985,29 @@ namespace Intuner.TerminalGui.Tests
                     if (Field("menuHelpPopup") != null) throw new Exception("F1 must close menu help.");
                     window.LayoutSubviews();
                     window.Redraw(window.Bounds);
-                    if (!PaintedWithForeground("current issues reported", Color.BrightRed))
-                        throw new Exception("The Main Menu health alert must be rendered in red.");
+                    if (!PaintedWithForeground("Contoso", Color.BrightRed))
+                        throw new Exception("The affected tenant must be rendered in red.");
                     table.SetSelection(0, 1, false);
                     table.SetNeedsDisplay();
                     window.Redraw(window.Bounds);
-                    if (!PaintedWithForeground("current issues reported", Color.BrightRed))
-                        throw new Exception("The Main Menu health alert must remain red when its option is selected.");
+                    if (!PaintedWithForeground("Contoso", Color.BrightRed))
+                        throw new Exception("The tenant health indicator must remain red when a menu option is selected.");
                     driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
                 });
                 if (result != "ESC") throw new Exception("The health-alert menu must retain normal menu navigation.");
+                foreach (var healthTheme in new[] { "Transylvania", "Old-School", "Dracula", "Gray-ish", "Monokai", "Redmondish" })
+                {
+                    healthAlertMenu.GetType().GetField("Theme").SetValue(healthAlertMenu, healthTheme);
+                    result = Read(healthAlertMenu, () =>
+                    {
+                        var window = (Window)Field("window");
+                        window.Redraw(window.Bounds);
+                        if (!PaintedWithForeground("Contoso", Color.BrightRed))
+                            throw new Exception("Tenant health must remain red in " + healthTheme + ".");
+                        driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
+                    });
+                    if (result != "ESC") throw new Exception("Health screen must remain navigable in every theme.");
+                }
 
                 var settingsGrids = (Array)settings.GetType().GetField("Grids").GetValue(settings);
                 var themeData = (System.Data.DataTable)settingsGrids.GetValue(0).GetType().GetField("Data").GetValue(settingsGrids.GetValue(0));
@@ -1007,7 +1020,7 @@ namespace Intuner.TerminalGui.Tests
                     {
                         var window = (Window)Field("window");
                         var tabs = (TabView)Field("tabs");
-                        var combo = tabs.Tabs.First().View.Subviews.OfType<ComboBox>().Single();
+                        var themeChecks = tabs.Tabs.First().View.Subviews.OfType<CheckBox>().ToArray();
                         window.LayoutSubviews();
                         window.Redraw(window.Bounds);
                         var background = theme == "Old-School" ? Color.Blue :
@@ -1016,18 +1029,17 @@ namespace Intuner.TerminalGui.Tests
                         var redmondish = theme == "Redmondish";
                         var foreground = theme == "Gray-ish" ? Color.Black : darkTheme || redmondish ? Color.DarkGray : Color.Gray;
                         if (window.ColorScheme.Normal.Background != background ||
-                            window.ColorScheme.Normal.Foreground != foreground || !combo.HasFocus ||
-                            combo.SelectedItem < 0 || (string)themeData.Rows[combo.SelectedItem]["Theme"] != theme)
-                            throw new Exception("The theme dropdown must focus and display the active theme using its palette.");
-                        if (!combo.Source.ToList().Cast<object>().Select(item => item.ToString()).SequenceEqual(
-                            new[] { "Dracula", "Gray-ish", "Monokai", "Old-School", "Redmondish", "Transylvania" }))
-                            throw new Exception("The theme dropdown must show all themes in alphabetical order.");
+                            window.ColorScheme.Normal.Foreground != foreground ||
+                            themeChecks.Length != themeData.Rows.Count ||
+                            themeChecks.Count(check => check.Checked) != 1 ||
+                            !themeChecks[Array.FindIndex(themeData.Rows.Cast<System.Data.DataRow>().ToArray(), row => (string)row["Theme"] == theme)].Checked)
+                            throw new Exception("Theme checkboxes must display exactly the active theme using its palette.");
                         var paletteType = sessionType.Assembly.GetType(sessionType.Namespace + ".ThemePalette", true);
                         var foregroundMethod = paletteType.GetMethod("Foreground", BindingFlags.Public | BindingFlags.Static);
                         if (theme == "Gray-ish")
                         {
                             var paletteBackground = (Color)paletteType.GetProperty("Background").GetValue(null, null);
-                            var selection = (Terminal.Gui.Attribute)paletteType.GetProperty("Selection").GetValue(null, null);
+                            var themeSelection = (Terminal.Gui.Attribute)paletteType.GetProperty("Selection").GetValue(null, null);
                             var inputColors = (ColorScheme)sessionType.GetMethod("InputColors", BindingFlags.NonPublic | BindingFlags.Static)
                                 .Invoke(null, null);
                             var standardColors = (ColorScheme)sessionType.GetMethod("ColorsFor", BindingFlags.NonPublic | BindingFlags.Static)
@@ -1035,13 +1047,14 @@ namespace Intuner.TerminalGui.Tests
                             var grayColors = (ColorScheme)sessionType.GetMethod("GrayColors", BindingFlags.NonPublic | BindingFlags.Static)
                                 .Invoke(null, null);
                             if (paletteBackground != Color.DarkGray ||
-                                selection.Value != driver.MakeAttribute(Color.Black, Color.Gray).Value ||
+                                themeSelection.Value != driver.MakeAttribute(Color.Black, Color.Gray).Value ||
                                 inputColors.Focus.Background != Color.BrightYellow ||
                                 standardColors.Focus.Foreground != Color.BrightYellow ||
                                 grayColors.Focus.Foreground != Color.BrightYellow ||
                                 (Color)foregroundMethod.Invoke(null, new object[] { Color.White }) != Color.Black ||
                                 (Color)foregroundMethod.Invoke(null, new object[] { Color.Gray }) != Color.Black ||
                                 (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightCyan }) != Color.BrightYellow ||
+                                (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightMagenta }) != Color.BrightYellow ||
                                 (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightRed }) != Color.White)
                                 throw new Exception("Gray-ish must use its requested canvas, text, focus, selection, and missing-color palette.");
                         }
@@ -1068,12 +1081,8 @@ namespace Intuner.TerminalGui.Tests
                                 (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightCyan }) != Color.BrightBlue ||
                                 (Color)foregroundMethod.Invoke(null, new object[] { Color.BrightMagenta }) != Color.Blue))
                             throw new Exception("Redmondish must use black text and blue variants for UI highlights.");
-                        driver.SendKeys('\0', ConsoleKey.F4, false, false, false);
-                        if (!combo.IsShow || !(bool)Field("waiting"))
-                            throw new Exception("Opening the theme dropdown must not change the setting.");
-                        driver.SendKeys('\0', ConsoleKey.Home, false, false, false);
-                        if (!(bool)Field("waiting")) throw new Exception("Browsing themes must not apply a selection.");
-                        driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                        themeChecks[0].SetFocus();
+                        driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
                     });
                     if (result != "1") throw new Exception("Selecting a theme must return its existing action number.");
                 }
@@ -1111,30 +1120,27 @@ namespace Intuner.TerminalGui.Tests
                         .Invoke(null, new object[] { new MouseEvent { X = origin.X, Y = origin.Y, Flags = MouseFlags.Button1Clicked } });
                 });
                 if (result != "7") throw new Exception("Clicking the preference must return its existing action number.");
+                settings.GetType().GetField("SelectedTab").SetValue(settings, "Notifications");
+                result = Read(settings, () =>
+                {
+                    var tabs = (TabView)Field("tabs");
+                    var notificationChecks = tabs.SelectedTab.View.Subviews.OfType<CheckBox>().ToArray();
+                    if (notificationChecks.Length != 4 || !notificationChecks[0].Checked || notificationChecks[1].Checked ||
+                        !notificationChecks[2].Checked || notificationChecks[3].Enabled)
+                        throw new Exception("Notification checkboxes must reflect saved states and disable unavailable options.");
+                    var checkBox = notificationChecks[0];
+                    checkBox.SetFocus();
+                    driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
+                });
+                if (result != "8") throw new Exception("Toggling notifications must return its existing action number.");
                 settings.GetType().GetField("SelectedTab").SetValue(settings, "Themes");
                 result = Read(settings, () =>
                 {
                     var tabs = (TabView)Field("tabs");
-                    var combo = tabs.SelectedTab.View.Subviews.OfType<ComboBox>().Single();
-                    int selected = combo.SelectedItem;
-                    driver.SendKeys('\0', ConsoleKey.F4, false, false, false);
-                    driver.SendKeys('\0', ConsoleKey.Home, false, false, false);
-                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
-                    if (!(bool)Field("waiting") || combo.IsShow || combo.SelectedItem != selected)
-                        throw new Exception(String.Format("Escape must cancel the open dropdown without applying a theme: waiting={0}, open={1}, selected={2}, original={3}.", Field("waiting"), combo.IsShow, combo.SelectedItem, selected));
-                    driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
-                });
-                if (result != "ESC") throw new Exception("Escape must still leave Settings after closing the dropdown.");
-                result = Read(settings, () =>
-                {
-                    var tabs = (TabView)Field("tabs");
-                    var combo = tabs.SelectedTab.View.Subviews.OfType<ComboBox>().Single();
-                    driver.SendKeys('\0', ConsoleKey.F4, false, false, false);
-                    var list = combo.Subviews.OfType<ListView>().Single();
-                    var origin = ScreenOrigin(list);
+                    var checkBox = tabs.SelectedTab.View.Subviews.OfType<CheckBox>().ElementAt(2);
+                    var origin = ScreenOrigin(checkBox);
                     var processMouse = typeof(Application).GetMethod("ProcessMouseEvent", BindingFlags.Static | BindingFlags.NonPublic);
-                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + 1, Y = origin.Y + 2, Flags = MouseFlags.Button1Pressed } });
-                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X + 1, Y = origin.Y + 2, Flags = MouseFlags.Button1Clicked } });
+                    processMouse.Invoke(null, new object[] { new MouseEvent { X = origin.X, Y = origin.Y, Flags = MouseFlags.Button1Clicked } });
                 });
                 if (result != "3") throw new Exception("Clicking a theme must return the selected theme's action number.");
                 result = Read(settings, () =>
@@ -1145,9 +1151,16 @@ namespace Intuner.TerminalGui.Tests
                     window.Frame = new Rect(0, 0, 56, 12);
                     window.LayoutSubviews();
                     type.GetMethod("Resize", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
-                    var combo = tabs.SelectedTab.View.Subviews.OfType<ComboBox>().Single();
-                    if (combo.Frame.Height < 2 || !combo.Visible)
-                        throw new Exception("The theme dropdown must remain usable at the minimum terminal size.");
+                    var themeCheck = tabs.SelectedTab.View.Subviews.OfType<CheckBox>().First();
+                    if (themeCheck.Frame.Height < 1 || !themeCheck.Visible)
+                        throw new Exception("Theme checkboxes must remain usable at the minimum terminal size.");
+                    var lastTheme = tabs.SelectedTab.View.Subviews.OfType<CheckBox>().Last();
+                    lastTheme.SetFocus();
+                    window.Redraw(window.Bounds);
+                    var lastThemeOrigin = ScreenOrigin(lastTheme);
+                    var bodyOrigin = ScreenOrigin((View)Field("body"));
+                    if (!lastTheme.HasFocus || lastThemeOrigin.Y >= bodyOrigin.Y + ((View)Field("body")).Bounds.Height)
+                        throw new Exception("All theme checkboxes must remain reachable and visible at the minimum terminal size.");
                     tabs.Subviews[0].SetFocus();
                     driver.SendKeys('\0', ConsoleKey.RightArrow, false, false, false);
                     if (tabs.SelectedTab != tabs.Tabs.ElementAt(1))
@@ -1434,7 +1447,7 @@ namespace Intuner.TerminalGui.Tests
                     bool versionLabelWhite = PaintedAt(titleX + versionLabel, origin.Y, "Version: ", driver.MakeAttribute(Color.White, Color.Black).Value);
                     bool versionValueCyan = PaintedAt(titleX + versionLabel + 9, origin.Y, versionValue, driver.MakeAttribute(Color.BrightCyan, Color.Black).Value);
                     bool tenantLabelWhite = PaintedAt(titleX + tenantLabel, origin.Y, "Tenant: ", driver.MakeAttribute(Color.White, Color.Black).Value);
-                    bool tenantValueCyan = PaintedAt(titleX + tenantLabel + 8, origin.Y, tenantValue, driver.MakeAttribute(Color.BrightCyan, Color.Black).Value);
+                    bool tenantValueCyan = PaintedAt(titleX + tenantLabel + 8, origin.Y, tenantValue, driver.MakeAttribute(Color.White, Color.Black).Value);
                     bool suffix = PaintedAt(titleX + expectedTitle.Length - 3, origin.Y, " | ", driver.MakeAttribute(Color.White, Color.Black).Value);
                     bool noDuplicate = driver.Contents[origin.Y, origin.X + 2, 0] == driver.HLine.Value;
                     if (!prefix || !app || !versionLabelWhite || !versionValueCyan || !tenantLabelWhite || !tenantValueCyan || !suffix || !noDuplicate)

@@ -49,6 +49,53 @@ catch { $failures.Add(('Hygiene and relevance core regression: {0}' -f $_.Except
 
 try {
 	& {
+		foreach ($name in @('Get-IntunerHygieneChecks', 'Show-IntunerHygieneScan')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $name) -Value ($definition.Body.GetScriptBlock())
+		}
+		$expected = @(
+			'Unused apps', 'Unused policies', 'Unused scripts', 'Unused filters', 'Targeted empty groups', 'Policies without success',
+			'App assignment overlap', 'Group include/exclude overlap', 'User-targeted device settings', 'Device-targeted user settings',
+			'Beta configurations', 'Possible script secrets', 'Missing script metadata', 'Missing assignment filters',
+			'Policies with no applicable devices', 'Policies without descriptions'
+		)
+		$probe = @{ Tables = [collections.generic.list[object]]::new(); Empty = $false; Error = '' }
+		function Get-IntunerSearchCategories { @(@{ Name = 'Apps'; Scopes = @() }) }
+		$checks = @(Get-IntunerHygieneChecks)
+		function Show-IntunerHeader { param($View) }
+		function Test-GraphAccess { param($RequiredScopes) $true }
+		function Read-IntunerInput { param($Prompt) 'NONE' }
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Get-IntunerHygieneData { param($Checks) @{ Warnings = @() } }
+		function Find-IntunerHygieneIssues {
+			param($Data, $Checks, $ExpectedFilterIds)
+			foreach ($check in $Checks) {
+				if ($probe.Empty -and $check.Id -eq 1) { continue }
+				[pscustomobject]@{ Check = $check.Id; Object = 'Example'; Category = 'Test'; Severity = 'Review'; Evidence = 'Evidence'; Id = 'id' }
+			}
+		}
+		function Write-IntunerBold { param($Text, $ForegroundColor) }
+		function Write-IntunerTable { param($Rows, $Property, $TabTitle) $probe.Tables.Add(@{ Title = $TabTitle; Rows = $Rows; Property = $Property }) }
+		function Write-IntunerReportWarnings { param($Warnings) }
+		function Write-Host { param($Object, $ForegroundColor) if ($Object -like 'Hygiene scan failed:*') { $probe.Error = $Object } }
+		function Get-GraphErrorDetail { param($ErrorRecord) $ErrorRecord.Exception.Message }
+		function Wait-IntunerReport { param($ReturnMenu) }
+		Show-IntunerHygieneScan -Checks $checks
+		if ($probe.Error -or ($probe.Tables.Title -join '|') -ne ($expected -join '|') -or
+			@($probe.Tables.Title | Select-Object -Unique).Count -ne 16 -or 'Notes' -notin $probe.Tables[2].Property) {
+			throw ('All sixteen checks must use their requested unique tab titles, including the scripts table: {0}' -f $probe.Error)
+		}
+		$probe.Tables.Clear(); $probe.Empty = $true
+		Show-IntunerHygieneScan -Checks @($checks[0], $checks[2])
+		if ($probe.Error -or $probe.Tables.Count -ne 1 -or $probe.Tables[0].Title -ne 'Unused scripts') {
+			throw 'Checks without findings must retain their existing no-table behavior.'
+		}
+	}
+}
+catch { $failures.Add(('Hygiene tab-title regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
 		foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerSearchCategories', 'Get-IntunerHygieneChecks', 'Get-IntunerHygieneData', 'Find-IntunerHygieneIssues')) {
 			$irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
 		}

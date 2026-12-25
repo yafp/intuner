@@ -24,14 +24,43 @@ function Get-IntunerServiceHealthColor {
 	return 'Yellow'
 }
 
+function Get-IntunerServiceHealthFingerprint {
+	<#
+	.SYNOPSIS
+	    Builds an in-memory signature of current Intune service issues.
+	.DESCRIPTION
+	    Orders overview statuses and active issue IDs, statuses, and modification times so changes can trigger a notification.
+	.PARAMETER services
+	    Intune service-health overview records.
+	.PARAMETER issues
+	    Active Intune service-health issues.
+	.EXAMPLE
+	    Get-IntunerServiceHealthFingerprint -Services @(@{ id = 'Intune'; status = 'serviceOperational' }) -Issues @()
+	.EXAMPLE
+	    Get-Help Get-IntunerServiceHealthFingerprint -Full
+	.NOTES
+	    The signature is retained only in memory for the current session.
+	.LINK
+	    https://learn.microsoft.com/graph/api/resources/servicehealthissue
+	#>
+	param([object[]]$services = @(), [object[]]$issues = @())
+	$parts = @(
+		foreach ($service in $services) { 'S:' + (ConvertTo-Json -Compress -InputObject @([string]$service.id, [string]$service.status)) }
+		foreach ($issue in $issues) { 'I:' + (ConvertTo-Json -Compress -InputObject @([string]$issue.id, [string]$issue.status, [string]$issue.lastModifiedDateTime)) }
+	)
+	return (($parts | Sort-Object) -join '|')
+}
+
 function Update-IntunerServiceHealthNotificationState {
 	<#
 	.SYNOPSIS
 	    Persists a complete Intune health state and notifies on a transition.
 	.DESCRIPTION
-	    Compares healthy/issues states per tenant using a SHA-256 tenant key. The first valid check establishes a baseline without notifying.
+	    Compares healthy/issues states per tenant using a SHA-256 tenant key. A first detected issue, changed active issue, and subsequent state transitions notify when enabled.
 	.PARAMETER state
 	    Confirmed health classification: Healthy or Issues.
+	.PARAMETER issueFingerprint
+	    In-memory signature of the complete current overview and active issues.
 	.EXAMPLE
 	    Update-IntunerServiceHealthNotificationState -State Issues
 	.EXAMPLE
@@ -41,10 +70,16 @@ function Update-IntunerServiceHealthNotificationState {
 	.LINK
 	    https://learn.microsoft.com/graph/api/resources/servicehealthissue
 	#>
-	param([Parameter(Mandatory)][ValidateSet('Healthy', 'Issues')][string]$state)
+	param([Parameter(Mandatory)][ValidateSet('Healthy', 'Issues')][string]$state, [string]$issueFingerprint = '')
 
 	$tenantId = [string](Get-MgContext).TenantId
 	if ([string]::IsNullOrWhiteSpace($tenantId)) { throw 'The active Graph tenant could not be identified for service-health notifications.' }
+	$firstSessionCheck = $script:irServiceHealthTenantId -ne $tenantId -or $script:irCurrentServiceHealthState -notin @('Healthy', 'Issues') -or -not $script:irServiceHealthNotificationReady
+	$issueChanged = -not $firstSessionCheck -and $state -eq 'Issues' -and $script:irCurrentServiceHealthState -eq 'Issues' -and
+		-not [string]::IsNullOrWhiteSpace($issueFingerprint) -and -not [string]::IsNullOrWhiteSpace([string]$script:irServiceHealthIssueFingerprint) -and
+		$issueFingerprint -ne $script:irServiceHealthIssueFingerprint
+	$script:irServiceHealthTenantId = $tenantId
+	$script:irCurrentServiceHealthState = $state
 	$hashAlgorithm = [System.Security.Cryptography.SHA256]::Create()
 	try {
 		$tenantKey = [BitConverter]::ToString($hashAlgorithm.ComputeHash([Text.Encoding]::UTF8.GetBytes($tenantId.Trim().ToLowerInvariant()))).Replace('-', '')
@@ -61,13 +96,15 @@ function Update-IntunerServiceHealthNotificationState {
 		else { $script:irServiceHealthStates[$tenantKey] = $previousState }
 		throw
 	}
+	$script:irServiceHealthNotificationReady = $true
+	$script:irServiceHealthIssueFingerprint = if ($state -eq 'Issues') { $issueFingerprint } else { '' }
 
 	$notificationShown = $false
-	if ($stateChanged) {
-		$message = if ($state -eq 'Issues') { 'Intune is reporting service issues.' } else { 'Intune service health has returned to normal.' }
+	if ($stateChanged -or $issueChanged -or ($firstSessionCheck -and $state -eq 'Issues')) {
+		$message = if ($issueChanged) { 'Intune service issues have changed.' } elseif ($state -eq 'Issues') { 'Intune is reporting service issues.' } else { 'Intune service health has returned to normal.' }
 		$notificationShown = [bool](Show-IntunerDesktopNotification -Section ServiceHealth -Message $message)
 	}
-	return [pscustomobject]@{ State = $state; Changed = $stateChanged; NotificationShown = $notificationShown }
+	return [pscustomobject]@{ State = $state; Changed = ($stateChanged -or $issueChanged); NotificationShown = $notificationShown }
 }
 
 function ConvertTo-IntunerServiceHealthIssueRows {
@@ -127,10 +164,10 @@ function Show-IntuneServiceHealthReport {
 	    https://learn.microsoft.com/graph/api/serviceannouncement-list-healthoverviews
 	#>
 	Show-IntunerHeader -View 'Intune Service Health'
-	if (-not (Test-GraphAccess -RequiredScopes $script:serviceHealthScopes)) { return }
+	if (-not (Test-GraphAccess -RequiredScopes $script:serviceHealthScopes)) { $script:irCurrentServiceHealthState = 'Unknown'; return }
 	try {
 		$services = @(Invoke-WithSpinner -Action { Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/admin/serviceAnnouncement/healthOverviews' } | Where-Object { $_.service -match '(?i)\bIntune\b' -or $_.id -ieq 'Intune' })
-		if ($services.Count -eq 0) { Write-Host 'No Intune health overview was returned; this does not confirm that Intune is healthy.' -ForegroundColor Yellow }
+		if ($services.Count -eq 0) { $script:irCurrentServiceHealthState = 'Unknown'; Write-Host 'No Intune health overview was returned; this does not confirm that Intune is healthy.' -ForegroundColor Yellow }
 		$issuesAvailable = $false
 		$allIssues = @()
 		if ($services.Count -gt 0) {
@@ -146,11 +183,13 @@ function Show-IntuneServiceHealthReport {
 				$knownHealthy = @($services | Where-Object { (Get-IntunerServiceHealthColor -Status $_.status) -ne 'Green' }).Count -eq 0
 				$healthState = if ($hasIssues) { 'Issues' } elseif ($knownHealthy) { 'Healthy' } else { 'Unknown' }
 				if ($healthState -in @('Healthy', 'Issues')) {
-					try { [void](Update-IntunerServiceHealthNotificationState -State $healthState) }
+					$fingerprint = Get-IntunerServiceHealthFingerprint -Services $services -Issues $activeIssues
+					try { [void](Update-IntunerServiceHealthNotificationState -State $healthState -IssueFingerprint $fingerprint) }
 					catch { Write-Host ('Service-health notification state could not be updated: {0}' -f $_.Exception.Message) -ForegroundColor Yellow }
 				}
+				else { $script:irCurrentServiceHealthState = 'Unknown' }
 			}
-			catch { $issueLoadError = Get-GraphErrorDetail -ErrorRecord $_ }
+			catch { $script:irCurrentServiceHealthState = 'Unknown'; $issueLoadError = Get-GraphErrorDetail -ErrorRecord $_ }
 		}
 		foreach ($service in $services) {
 			Write-IntunerBold -Text $service.service -ForegroundColor Cyan
@@ -171,7 +210,7 @@ function Show-IntuneServiceHealthReport {
 			}
 		}
 	}
-	catch { Write-Host ('Intune service health request failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
+	catch { $script:irCurrentServiceHealthState = 'Unknown'; Write-Host ('Intune service health request failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
 	Write-Host
 	Wait-IntunerReport -ReturnMenu 'Main Menu'
 }

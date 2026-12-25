@@ -179,6 +179,8 @@ function New-ManagedDeviceCollectionUri {
 	    Operating-system names selected for this report.
 	.PARAMETER select
 	    Comma-separated Graph property names to request.
+	.PARAMETER apiVersion
+	    Graph API version; defaults to v1.0.
 	.EXAMPLE
 	    New-ManagedDeviceCollectionUri -Platforms @('Windows') -Select 'id,deviceName'
 	.EXAMPLE
@@ -190,10 +192,11 @@ function New-ManagedDeviceCollectionUri {
 	#>
 	param(
 		[Parameter(Mandatory)][string[]]$platforms,
-		[Parameter(Mandatory)][string]$select
+		[Parameter(Mandatory)][string]$select,
+		[ValidateSet('v1.0', 'beta')][string]$apiVersion = 'v1.0'
 	)
 
-	$uri = 'https://graph.microsoft.com/v1.0/deviceManagement/managedDevices?$select={0}' -f $select
+	$uri = 'https://graph.microsoft.com/{0}/deviceManagement/managedDevices?$select={1}' -f $apiVersion, $select
 	$platformList = @($platforms)
 	if ($platformList.Count -eq 1) {
 		$filterValue = [uri]::EscapeDataString("operatingSystem eq '$($platformList[0])'")
@@ -429,12 +432,14 @@ function Set-IntunerTenantHeader {
 	#>
 	$script:irTenantDisplayName = ''
 	$script:irTenantHeaderWarning = ''
+	$script:irTenantHeaderId = ''
 	if (-not (Get-Module -Name 'Microsoft.Graph.Authentication')) { return }
 
 	$context = Get-MgContext -ErrorAction SilentlyContinue
 	if ($null -eq $context) { return }
 
 	$tenantId = ([string]$context.TenantId).Trim()
+	$script:irTenantHeaderId = $tenantId
 	$script:irTenantDisplayName = $tenantId
 	if ([string]::IsNullOrWhiteSpace($tenantId)) {
 		$script:irTenantHeaderWarning = 'Tenant name unavailable: the active Graph context has no tenant ID.'

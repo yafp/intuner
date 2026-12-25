@@ -166,6 +166,8 @@ function Get-IntunerReportDevices {
 	    Operating systems selected for the report.
 	.PARAMETER select
 	    Comma-separated fields required by the report.
+	.PARAMETER apiVersion
+	    Graph API version; defaults to v1.0. Beta requests bypass the v1.0 snapshot.
 	.EXAMPLE
 	    Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem'
 	.EXAMPLE
@@ -175,15 +177,15 @@ function Get-IntunerReportDevices {
 	.LINK
 	    https://learn.microsoft.com/graph/api/intune-devices-manageddevice-list
 	#>
-	param([Parameter(Mandatory)][string[]]$platforms, [Parameter(Mandatory)][string]$select)
+	param([Parameter(Mandatory)][string[]]$platforms, [Parameter(Mandatory)][string]$select, [ValidateSet('v1.0', 'beta')][string]$apiVersion = 'v1.0')
 	$fields = @($select -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 	$cached = $script:irLookupInventoryCache['devices']
-	if ($script:irGraphCacheIdentity -and -not $script:irReportForceDeviceRefresh -and $null -ne $cached -and
+	if ($apiVersion -eq 'v1.0' -and $script:irGraphCacheIdentity -and -not $script:irReportForceDeviceRefresh -and $null -ne $cached -and
 		([datetime]::UtcNow - $cached.LoadedAtUtc).TotalMinutes -ge 0 -and ([datetime]::UtcNow - $cached.LoadedAtUtc).TotalMinutes -lt 2 -and
 		'operatingSystem' -in $cached.Fields -and @($fields | Where-Object { $_ -notin $cached.Fields }).Count -eq 0) {
 		return @($cached.Items | Where-Object { $_.operatingSystem -in $platforms })
 	}
-	Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select $select)
+	Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select $select -ApiVersion $apiVersion)
 }
 
 function Get-IntunerAssignedObjects {

@@ -1,6 +1,95 @@
 ﻿
 try {
 	& {
+		foreach ($name in @('ConvertFrom-IntunerSearchQuery', 'Get-IntunerSearchRank', 'Format-IntunerCatalogDescription', 'ConvertTo-IntunerSettingSearchText', 'Get-IntunerSearchResults')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $name) -Value ($definition.Body.GetScriptBlock())
+		}
+		$probe = @{ Fail = $false; SettingsCalls = 0; MissingDefinitions = $false; Urls = [collections.generic.list[string]]::new() }
+		$script:irGraphCacheIdentity = $null
+		$script:irSearchInventoryCache = @{}
+		function Get-IntunerBatchCollections {
+			param($Collections, $OnPage)
+			foreach ($request in $Collections) {
+				$probe.Urls.Add($request.Url)
+				$errors = [collections.generic.list[string]]::new()
+				$items = @()
+				if ($request.Url.StartsWith('/deviceManagement/configurationPolicies?')) {
+					& $OnPage $request @(@{ id = 'policy-id'; name = 'Workstations' })
+				}
+				else {
+					$probe.SettingsCalls++
+					if ($probe.Fail) { $errors.Add('HTTP 403') }
+					elseif ($probe.MissingDefinitions) { $items = @(@{ settingInstance = @{ settingDefinitionId = 'id' } }) }
+					else {
+						$items = @(@{
+							settingDefinitions = @(@{ id = 'def'; displayName = 'BitLocker recovery'; options = @(@{ itemId = 'choice-1'; displayName = 'Enabled option' }, @{ itemId = 'choice-2'; displayName = 'Unused option' }) })
+							settingInstance = @{ settingDefinitionId = 'def'; choiceSettingValue = @{ value = 'choice-1'; children = @(@{ simpleSettingValue = @{ value = 'recovery phrase' } }) } }
+						})
+					}
+					if ($items.Count) { & $OnPage $request $items; $items = @() }
+				}
+				[pscustomobject]@{ Request = $request; Errors = $errors; Items = $items }
+			}
+		}
+		$categories = @(@{ Name = 'Policies'; Endpoints = @(@{ Path = 'deviceManagement/configurationPolicies'; Property = 'name' }) })
+		$result = @(Get-IntunerSearchResults -Categories $categories -SearchTerm 'BitLocker')
+		if ($result[0].Matches.Count -ne 1 -or $result[0].Matches[0].Name -ne 'Workstations' -or
+			$result[0].Matches[0].Setting -ne 'BitLocker recovery' -or $result[0].Errors.Count) {
+			throw ('A configured setting name must return its policy and setting label: matches={0}; setting={1}; errors={2}; calls={3}; urls={4}' -f $result[0].Matches.Count, $result[0].Matches[0].Setting, ($result[0].Errors -join '; '), $probe.SettingsCalls, ($probe.Urls -join ','))
+		}
+		$result = @(Get-IntunerSearchResults -Categories $categories -SearchTerm '"recovery phrase"')
+		if ($result[0].Matches.Count -ne 1) { throw 'Nested configured setting values must be searchable.' }
+		$result = @(Get-IntunerSearchResults -Categories $categories -SearchTerm 'Workstations BitLocker')
+		if ($result[0].Matches.Count -ne 1 -or $result[0].Matches[0].Setting -ne 'BitLocker recovery') { throw 'Search terms may match the policy name and an individual setting together.' }
+		$result = @(Get-IntunerSearchResults -Categories $categories -SearchTerm 'simpleSettingValue')
+		if ($result[0].Matches.Count -ne 0) { throw 'Graph property names must not be treated as configured setting text.' }
+		$result = @(Get-IntunerSearchResults -Categories $categories -SearchTerm '"Unused option"')
+		if ($result[0].Matches.Count -ne 0) { throw 'Unselected definition options must not be treated as configured values.' }
+		$result = @(Get-IntunerSearchResults -Categories $categories -SearchTerm '"Enabled option"')
+		if ($result[0].Matches.Count -ne 1) { throw 'Selected option labels must be searchable.' }
+		$result = @(Get-IntunerSearchResults -Categories $categories -SearchTerm 'Workstations')
+		if ($result[0].Matches.Count -ne 1 -or $result[0].Matches[0].Setting) { throw 'Name-only matches must remain unique without unrelated setting labels.' }
+		$calls = $probe.SettingsCalls
+		$result = @(Get-IntunerSearchResults -Categories $categories -SearchTerm '*')
+		if ($result[0].Matches.Count -ne 1 -or $probe.SettingsCalls -ne $calls) { throw 'An all-records query must not load policy settings unnecessarily.' }
+		$probe.Fail = $true
+		$result = @(Get-IntunerSearchResults -Categories $categories -SearchTerm 'BitLocker')
+		if ($result[0].Errors.Count -ne 1) { throw 'A failed settings request must mark the category incomplete.' }
+		$probe.Fail = $false; $probe.MissingDefinitions = $true
+		$result = @(Get-IntunerSearchResults -Categories $categories -SearchTerm 'BitLocker')
+		if ($result[0].Errors.Count -ne 1) { throw 'Missing expanded definitions must mark the category incomplete.' }
+		foreach ($name in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $name) -Value ($definition.Body.GetScriptBlock())
+		}
+		function Get-IntunerGraphEndpoint { 'https://graph.microsoft.com' }
+		function Invoke-GraphBatch {
+			param($Requests, $ApiVersion)
+			foreach ($request in $Requests) {
+				$probe.Urls.Add($request.url)
+				$body = if ($request.url.StartsWith('/deviceManagement/configurationPolicies?')) {
+					@{ value = @(@{ id = 'policy-id'; name = 'Workstations' }) }
+				}
+				elseif ($request.url.Contains('/settings?')) {
+					@{ value = @(); '@odata.nextLink' = 'https://graph.microsoft.com/beta/next' }
+				}
+				else {
+					@{ value = @(@{ settingDefinitions = @(@{ displayName = 'BitLocker recovery' }); settingInstance = @{ value = 'enabled' } }) }
+				}
+				@{ id = $request.id; status = 200; body = $body }
+			}
+		}
+		$result = @(Get-IntunerSearchResults -Categories $categories -SearchTerm 'BitLocker')
+		if ($result[0].Matches.Count -ne 1 -or $result[0].Matches[0].Setting -ne 'BitLocker recovery' -or $result[0].Errors.Count) {
+			throw ('Policy setting search must stream paginated results through the real batch helper: matches={0}; setting={1}; errors={2}; urls={3}' -f $result[0].Matches.Count, $result[0].Matches[0].Setting, ($result[0].Errors -join '; '), ($probe.Urls -join ','))
+		}
+	}
+}
+catch { $failures.Add(('Configuration policy setting search core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
 		foreach ($name in @('Get-IntunerWindowsComplianceSettingSummaries', 'Show-DeviceComplianceReport', 'Wait-IntunerReport')) {
 			$parsed = ($functions | Where-Object Name -eq $name | Select-Object -First 1)
 			Set-Item -LiteralPath ('Function:\' + $name) -Value ($parsed.Body.GetScriptBlock())

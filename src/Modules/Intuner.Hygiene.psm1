@@ -7,7 +7,7 @@ function Get-IntunerHygieneChecks {
 	.SYNOPSIS
 	    Defines all sixteen Hygiene Scanner queries.
 	.DESCRIPTION
-	    Groups six unused-object checks and ten suspicious-configuration checks. Each definition restricts its inventory scan.
+	    Groups six unused-object checks and ten suspicious-configuration checks. Each definition restricts its inventory scan and provides a concise result tab title.
 	.EXAMPLE
 	    Get-IntunerHygieneChecks
 	.EXAMPLE
@@ -21,22 +21,22 @@ function Get-IntunerHygieneChecks {
 	$scriptCategories = @('Scripts', 'Remediations')
 	$allCategories = @(Get-IntunerSearchCategories | Where-Object { $_.Name -ne 'Devices' } | ForEach-Object { $_.Name })
 	@(
-		@{ Id = 1; Section = 'Unused objects'; Name = 'Applications'; Categories = @('Apps') }
-		@{ Id = 2; Section = 'Unused objects'; Name = 'Policies'; Categories = $policyCategories }
-		@{ Id = 3; Section = 'Unused objects'; Name = 'Scripts'; Categories = $scriptCategories }
-		@{ Id = 4; Section = 'Unused objects'; Name = 'Assignment filters'; Categories = $allCategories }
-		@{ Id = 5; Section = 'Unused objects'; Name = 'Empty groups targeted'; Categories = $allCategories }
-		@{ Id = 6; Section = 'Unused objects'; Name = 'Policies with no successful device status'; Categories = @('Configuration Policies') }
-		@{ Id = 7; Section = 'Suspicious configurations'; Name = 'App assignment overlap'; Categories = @('Apps') }
-		@{ Id = 8; Section = 'Suspicious configurations'; Name = 'Group included and excluded overlap'; Categories = $allCategories }
-		@{ Id = 9; Section = 'Suspicious configurations'; Name = 'All user assignments for device-settings'; Categories = @('Configuration Policies') }
-		@{ Id = 10; Section = 'Suspicious configurations'; Name = 'All devices assignments for user-settings'; Categories = @('Configuration Policies') }
-		@{ Id = 11; Section = 'Suspicious configurations'; Name = 'Configurations using /beta capabilities'; Categories = $policyCategories }
-		@{ Id = 12; Section = 'Suspicious configurations'; Name = 'Scripts containing possible secrets'; Categories = $scriptCategories }
-		@{ Id = 13; Section = 'Suspicious configurations'; Name = 'Missing script metadata'; Categories = $scriptCategories }
-		@{ Id = 14; Section = 'Suspicious configurations'; Name = 'Assignments missing intended filters'; Categories = $allCategories }
-		@{ Id = 15; Section = 'Suspicious configurations'; Name = 'Policies with zero applicable devices'; Categories = @('Configuration Policies') }
-		@{ Id = 16; Section = 'Suspicious configurations'; Name = 'Policies without descriptions'; Categories = @($policyCategories + @('Windows Update Policies')) }
+		@{ Id = 1; Section = 'Unused objects'; Name = 'Applications'; TabTitle = 'Unused apps'; Categories = @('Apps') }
+		@{ Id = 2; Section = 'Unused objects'; Name = 'Policies'; TabTitle = 'Unused policies'; Categories = $policyCategories }
+		@{ Id = 3; Section = 'Unused objects'; Name = 'Scripts'; TabTitle = 'Unused scripts'; Categories = $scriptCategories }
+		@{ Id = 4; Section = 'Unused objects'; Name = 'Assignment filters'; TabTitle = 'Unused filters'; Categories = $allCategories }
+		@{ Id = 5; Section = 'Unused objects'; Name = 'Empty groups targeted'; TabTitle = 'Targeted empty groups'; Categories = $allCategories }
+		@{ Id = 6; Section = 'Unused objects'; Name = 'Policies with no successful device status'; TabTitle = 'Policies without success'; Categories = @('Configuration Policies') }
+		@{ Id = 7; Section = 'Suspicious configurations'; Name = 'App assignment overlap'; TabTitle = 'App assignment overlap'; Categories = @('Apps') }
+		@{ Id = 8; Section = 'Suspicious configurations'; Name = 'Group included and excluded overlap'; TabTitle = 'Group include/exclude overlap'; Categories = $allCategories }
+		@{ Id = 9; Section = 'Suspicious configurations'; Name = 'All user assignments for device-settings'; TabTitle = 'User-targeted device settings'; Categories = @('Configuration Policies') }
+		@{ Id = 10; Section = 'Suspicious configurations'; Name = 'All devices assignments for user-settings'; TabTitle = 'Device-targeted user settings'; Categories = @('Configuration Policies') }
+		@{ Id = 11; Section = 'Suspicious configurations'; Name = 'Configurations using /beta capabilities'; TabTitle = 'Beta configurations'; Categories = $policyCategories }
+		@{ Id = 12; Section = 'Suspicious configurations'; Name = 'Scripts containing possible secrets'; TabTitle = 'Possible script secrets'; Categories = $scriptCategories }
+		@{ Id = 13; Section = 'Suspicious configurations'; Name = 'Missing script metadata'; TabTitle = 'Missing script metadata'; Categories = $scriptCategories }
+		@{ Id = 14; Section = 'Suspicious configurations'; Name = 'Assignments missing intended filters'; TabTitle = 'Missing assignment filters'; Categories = $allCategories }
+		@{ Id = 15; Section = 'Suspicious configurations'; Name = 'Policies with zero applicable devices'; TabTitle = 'Policies with no applicable devices'; Categories = @('Configuration Policies') }
+		@{ Id = 16; Section = 'Suspicious configurations'; Name = 'Policies without descriptions'; TabTitle = 'Policies without descriptions'; Categories = @($policyCategories + @('Windows Update Policies')) }
 	)
 }
 
@@ -296,7 +296,7 @@ function Show-IntunerHygieneScan {
 	.SYNOPSIS
 	    Displays selected Hygiene Scanner findings grouped by query.
 	.DESCRIPTION
-	    Checks only selected inventory scopes, asks for intended filter object IDs where needed, fetches once with the spinner, and separates Review findings from Unassessed coverage. R reloads selections; ENTER/ESC returns to the scanner menu.
+	    Checks only selected inventory scopes, asks for intended filter object IDs where needed, fetches once with the spinner, and separates Review findings from Unassessed coverage in concisely named tabs. R reloads selections; ENTER/ESC returns to the scanner menu.
 	.PARAMETER checks
 	    Selected Hygiene Scanner definitions.
 	.EXAMPLE
@@ -333,9 +333,9 @@ function Show-IntunerHygieneScan {
 				$displayRows = @($rows | ForEach-Object {
 					[pscustomobject]@{ Object = $_.Object; Category = $_.Category; Notes = $(if ($_.Severity -eq 'Review') { 'No assignments detected, please confirm manually before removal.' } else { $_.Evidence }); Id = $_.Id }
 				})
-				Write-IntunerTable -Rows $displayRows -Property @('Object', 'Category', 'Notes', 'Id')
+				Write-IntunerTable -Rows $displayRows -Property @('Object', 'Category', 'Notes', 'Id') -TabTitle $check.TabTitle
 			}
-			elseif ($rows.Count) { Write-IntunerTable -Rows $rows -Property @('Object', 'Category', 'Severity', 'Evidence', 'Id') }
+			elseif ($rows.Count) { Write-IntunerTable -Rows $rows -Property @('Object', 'Category', 'Severity', 'Evidence', 'Id') -TabTitle $check.TabTitle }
 			else { Write-Host 'No candidates detected in assessed data.' -ForegroundColor White }
 		}
 		Write-IntunerReportWarnings -Warnings $data.Warnings
