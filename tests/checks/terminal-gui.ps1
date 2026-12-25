@@ -147,7 +147,10 @@ try {
 		function Show-IntuneServiceHealthReport { $events.Add('Health opened') }
 		function Write-IntunerTable {
 			param($Rows, $Property, $TabTitle)
-			if ($TabTitle -eq 'Preferences') { if ($Rows.Preference -ne 'Show operation timings') { throw 'Settings must expose the timing preference.' }; return }
+			if ($TabTitle -eq 'Preferences') {
+				if (($Rows.Preference -join '|') -ne 'Show operation timings|Show data freshness and progress') { throw 'Settings must expose timing and data-status preferences.' }
+				return
+			}
 			if ($TabTitle -eq 'Notifications') {
 				if (@($Rows | Where-Object Preference -eq 'App notifications').Count -ne 1 -or
 					@($Rows | Where-Object { $_.Preference -eq 'Update check' -and $_.Value -eq 'Unavailable' }).Count -ne 1) {
@@ -177,6 +180,16 @@ try {
 		}
 		if (@($events | Where-Object { $_ -eq 'Native lookup opened' }).Count -ne 0 -or 'Invalid menu selection.' -notin $events) { throw 'Device Lookup must no longer be a standalone Main Menu option.' }
 		if (($themeSelections -join ',') -ne 'Transylvania,Gray-ish,Monokai,Old-School,Redmondish,Dracula' -or $themePrompts.Count -ne 6 -or @($themePrompts | Where-Object { $_ -ne 'Select a theme or preference: ' }).Count) { throw 'Theme selection must apply, mark each chosen theme, and avoid a redundant return hint.' }
+		& {
+			function Save-IntunerThemePreference { param($Theme) }
+			$script:irShowDataStatus = $false
+			$answers.Enqueue('12'); $answers.Enqueue('ESC')
+			Show-IntunerSettings
+			if (-not $script:irShowDataStatus) { throw 'Selecting the data-status preference must enable it.' }
+			$answers.Enqueue('12'); $answers.Enqueue('ESC')
+			Show-IntunerSettings
+			if ($script:irShowDataStatus) { throw 'Selecting the data-status preference again must disable it.' }
+		}
 		foreach ($event in @('Catalog lookup opened', 'Reports opened', 'Audit opened', 'About opened', 'Search opened', 'Health opened')) {
 			if (@($events | Where-Object { $_ -eq $event }).Count -ne 1) { throw ('Native main menu did not invoke {0} exactly once.' -f $event) }
 		}
@@ -386,13 +399,18 @@ if ($TerminalGuiSmokeTest) {
 				Save-IntunerThemePreference -Theme 'Old-School'
 				if ((Get-IntunerThemePreference) -ne 'Old-School') { throw 'A selected theme must persist and restore.' }
 				if (Get-IntunerTimingPreference) { throw 'Operation timings must be off by default.' }
+				if (Get-IntunerDataStatusPreference) { throw 'Data freshness and progress must be off by default.' }
 				$script:irShowTimings = $true
+				$script:irShowDataStatus = $true
 				Save-IntunerThemePreference -Theme 'Old-School'
 				if (-not (Get-IntunerTimingPreference)) { throw 'The operation-timing preference must persist and restore.' }
+				if (-not (Get-IntunerDataStatusPreference)) { throw 'The data-status preference must persist and restore.' }
 				Save-IntunerThemePreference -Theme 'Dracula'
 				if ((Get-IntunerThemePreference) -ne 'Dracula') { throw 'Changing the saved theme must replace the prior preference.' }
 				if (-not (Get-IntunerTimingPreference)) { throw 'Changing themes must retain the timing preference.' }
+				if (-not (Get-IntunerDataStatusPreference)) { throw 'Changing themes must retain the data-status preference.' }
 				$script:irShowTimings = $false
+				$script:irShowDataStatus = $false
 				foreach ($theme in @('Monokai', 'Redmondish')) {
 					Save-IntunerThemePreference -Theme $theme
 					if ((Get-IntunerThemePreference) -ne $theme) { throw ('The {0} theme must persist and restore.' -f $theme) }
@@ -412,6 +430,11 @@ if ($TerminalGuiSmokeTest) {
 				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"Theme":"Missing theme"}')
 				if ((Get-IntunerThemePreference) -ne 'Dracula' -or -not $script:irThemePreferenceWarning) {
 					throw 'An unavailable saved theme must use the default and report a warning.'
+				}
+				$script:irThemePreferenceWarning = ''
+				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"ShowDataStatus":"yes"}')
+				if ((Get-IntunerDataStatusPreference) -or $script:irThemePreferenceWarning -notmatch 'ShowDataStatus') {
+					throw 'An invalid data-status preference must remain disabled and report a warning.'
 				}
 				[IO.File]::WriteAllText($script:irThemePreferencePath, '{invalid')
 				if ((Get-IntunerThemePreference) -ne 'Dracula' -or -not $script:irThemePreferenceWarning) {
@@ -694,6 +717,21 @@ if ($TerminalGuiSmokeTest) {
 					throw 'Settings must present Dracula as the active default theme and retain the Transylvania option.'
 			}
 			$script:irTheme = 'Default'
+			Show-IntunerHeader -View 'Reports -> Native test'
+			$script:irShowDataStatus = $true
+			$oldest = [datetime]::UtcNow.AddMinutes(-2)
+			Register-IntunerCachedData -LoadedAtUtc ([datetime]::UtcNow.AddMinutes(-1))
+			Register-IntunerCachedData -LoadedAtUtc $oldest
+			$statusScreen = Get-IntunerTerminalGuiScreen -SingleKey
+			if (-not $statusScreen.ShowDataStatus -or $statusScreen.Timing -notmatch [regex]::Escape($oldest.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss'))) {
+				throw 'Data status must show the oldest cache load time for the current view.'
+			}
+			$script:irShowDataStatus = $false
+			if ((Get-IntunerTerminalGuiScreen -SingleKey).Timing -match 'cached data') { throw 'Disabled data status must not display cache freshness.' }
+			$script:irShowDataStatus = $true
+			Show-IntunerHeader -View 'Reports -> Another view'
+			if ((Get-IntunerTerminalGuiScreen -SingleKey).Timing -match 'cached data') { throw 'Cache freshness must not leak into a different view.' }
+			$script:irShowDataStatus = $false
 			Show-IntunerHeader -View 'Reports -> Native test'
 			Write-IntunerReportCount -Label 'First' -Count 1 -Total 1
 			Write-IntunerPrompt -Prompt 'Press L to list unlinked, R to reload, or ENTER to return: '

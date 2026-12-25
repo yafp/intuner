@@ -47,6 +47,11 @@ namespace Intuner.TerminalGui.Tests
             type.GetMethod("Dispatch", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, new object[] { action });
         }
 
+        private static void FlushFilter()
+        {
+            type.GetMethod("FlushPendingFilter", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(session, null);
+        }
+
         private static string Read(object model, Action act, bool confirmation = false)
         {
             var task = Task.Run(() => confirmation
@@ -1034,6 +1039,7 @@ namespace Intuner.TerminalGui.Tests
                         foreach (var text in new[] { "", "no matching rows", "" })
                         {
                             filter.Text = text;
+                            FlushFilter();
                             var titles = tabs.Tabs.Select(tab => tab.Text.ToString().Trim()).ToArray();
                             if (!expectedTitles.SequenceEqual(titles))
                                 throw new Exception("Platform totals must remain unchanged when summary rows are filtered or restored.");
@@ -1968,13 +1974,48 @@ namespace Intuner.TerminalGui.Tests
                     if (table.Table.Rows.Count != 1 || Convert.ToString(table.Table.Rows[0]["Name"]) != "Test device 200")
                         throw new Exception("The initial filter must immediately narrow the full loaded table.");
                     input.Text = "";
+                    FlushFilter();
                     if (table.Table.Rows.Count != 200) throw new Exception("Clearing the filter must restore every loaded row.");
                     input.Text = "Test device 200";
+                    FlushFilter();
                     if (table.Table.Rows.Count != 1 || Convert.ToString(table.Table.Rows[0]["Name"]) != "Test device 200")
                         throw new Exception("Editing the filter must narrow rows immediately.");
                     driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
                 });
                 if (result != "Test device 200") throw new Exception("Live-filter input must return its confirmed text.");
+
+                filterScreen.GetType().GetField("View").SetValue(filterScreen, "Devices -> Debounce smoke");
+                filterScreen.GetType().GetField("InitialInputText").SetValue(filterScreen, "");
+                Exception debounceFailure = null;
+                Task debounceCheck = null;
+                result = Read(filterScreen, () =>
+                {
+                    var input = (TextField)Field("input");
+                    var table = ((TabView)Field("tabs")).Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
+                    table.SetSelection(0, 198, false);
+                    input.Text = "Test device 1";
+                    input.Text = "Test device 19";
+                    if (table.Table.Rows.Count != 200) throw new Exception("Rapid filter edits must not rebuild the table synchronously.");
+                    debounceCheck = Task.Run(() =>
+                    {
+                        Thread.Sleep(700);
+                        Dispatch(() =>
+                        {
+                            try
+                            {
+                                if (table.Table.Rows.Count != 11 || table.SelectedRow != 10 ||
+                                    Convert.ToString(table.Table.Rows[table.SelectedRow]["Name"]) != "Test device 199")
+                                    throw new Exception("Debounced filtering must apply the latest input and retain the selected record.");
+                                if (!((TabView)Field("tabs")).Tabs.Any(t => t.Text.ToString().Contains("11 of 200")))
+                                    throw new Exception("Debounced filtering must update the visible count.");
+                            }
+                            catch (Exception ex) { debounceFailure = ex; }
+                            driver.SendKeys('\r', ConsoleKey.Enter, false, false, false);
+                        });
+                    });
+                });
+                if (debounceCheck == null || !debounceCheck.Wait(5000) || debounceFailure != null || result != "Test device 19")
+                    throw new Exception("Debounced filter did not complete correctly.", debounceFailure);
 
                 var selectionFilter = Activator.CreateInstance(selection.GetType());
                 foreach (var field in selection.GetType().GetFields()) field.SetValue(selectionFilter, field.GetValue(selection));
@@ -1991,15 +2032,17 @@ namespace Intuner.TerminalGui.Tests
                     var table = tabs.Tabs.SelectMany(t => t.View.Subviews).OfType<TableView>().Single();
                     filter.SetFocus();
                     filter.Text = "not found";
+                    FlushFilter();
                     if (table.Table.Rows.Count != 0 || !Descendants(tabs).OfType<Label>().Any(l => l.Visible && l.Text.ToString() == "No matching rows"))
                         throw new Exception("A filter with no matches must show the matching-empty state.");
                     driver.SendKeys('u', ConsoleKey.U, false, false, true);
+                    FlushFilter();
                     if (filter.Text.ToString() != "" || table.Table.Rows.Count != 200)
                         throw new Exception("Ctrl+U must clear the separate filter and restore all rows.");
                     filter.Text = "Test device 19";
-                    if (table.Table.Rows.Count != 11 || !tabs.Tabs.Any(t => t.Text.ToString().Contains("11 of 200")))
-                        throw new Exception("Numbered selections must filter loaded rows and show both counts.");
                     table.SetFocus();
+                    if (table.Table.Rows.Count != 11 || !tabs.Tabs.Any(t => t.Text.ToString().Contains("11 of 200")))
+                        throw new Exception("Leaving the filter must apply pending input before table actions.");
                     table.SetSelection(0, 10, false);
                     driver.SendKeys(' ', ConsoleKey.Spacebar, false, false, false);
                     if (Field("recordDetailsPopup") == null) throw new Exception("Filtered selections must retain record details.");
@@ -2029,6 +2072,7 @@ namespace Intuner.TerminalGui.Tests
                     if (filter.Text.ToString() != "Test device 19" || table.Table.Rows.Count != 11 || table.SelectedRow != 10)
                         throw new Exception("Rebuilding a view must retain its filter and selected row without losing source rows.");
                     filter.Text = "";
+                    FlushFilter();
                     if (table.Table.Rows.Count != 200) throw new Exception("Clearing a restored filter must recover the full source.");
                     driver.SendKeys('\x1b', ConsoleKey.Escape, false, false, false);
                 });
@@ -2118,12 +2162,14 @@ namespace Intuner.TerminalGui.Tests
                     if (!(bool)Field("waiting") || input.Text.ToString() != "R")
                         throw new Exception("Typing a shortcut into the local filter must not invoke that shortcut.");
                     input.Text = "IT2";
+                    FlushFilter();
                     var links = (string[])healthGrid.GetType().GetField("LinkUrls").GetValue(healthGrid);
                     if (table.Table.Rows.Count != 1 || Convert.ToString(table.Table.Rows[0]["ID"]) != "IT2" ||
                         links.Length != 1 || links[0] != "https://example.com/IT2" ||
                         !tabs.Tabs.Any(t => t.Text.ToString().Trim() == "Recent issues (1 of 4)"))
                         throw new Exception("Filtering must update the visible count and retain the correct record link.");
                     input.Text = "";
+                    FlushFilter();
                     links = (string[])healthGrid.GetType().GetField("LinkUrls").GetValue(healthGrid);
                     if (table.Table.Rows.Count != 4 || links.Length != 4)
                         throw new Exception("Clearing the local filter must restore all records and links.");
@@ -2273,6 +2319,20 @@ namespace Intuner.TerminalGui.Tests
                 if (!cancellation.IsCancellationRequested || !(bool)type.GetProperty("CancellationRequested").GetValue(session, null))
                     throw new Exception("Escape must cancel the active read.");
                 type.GetMethod("EndBusy").Invoke(session, null);
+                selection.GetType().GetField("ShowDataStatus").SetValue(selection, true);
+                type.GetMethod("Busy").Invoke(session, new[] { selection });
+                type.GetMethod("EnableCancellation").Invoke(session, null);
+                type.GetMethod("UpdateProgress").Invoke(session, new object[] { 2, 35 });
+                Dispatch(() =>
+                {
+                    var hint = (Label)Field("cancelHint");
+                    var progress = (ProgressBar)Field("activityProgress");
+                    if (!hint.Visible || !hint.Text.ToString().Contains("2 pages 35 records") ||
+                        progress.ProgressBarStyle != ProgressBarStyle.MarqueeBlocks)
+                        throw new Exception("Enabled data status must show page/record counts while progress remains indeterminate.");
+                });
+                type.GetMethod("EndBusy").Invoke(session, null);
+                selection.GetType().GetField("ShowDataStatus").SetValue(selection, false);
                 type.GetMethod("Busy").Invoke(session, new[] { settings });
                 if ((bool)type.GetProperty("CancellationRequested").GetValue(session, null))
                     throw new Exception("A new busy operation must reset cancellation.");

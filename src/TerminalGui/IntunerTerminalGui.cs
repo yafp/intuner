@@ -666,6 +666,7 @@ namespace Intuner.TerminalGui
         public string Prompt;
         public string Timing;
         public bool ShowTimings;
+        public bool ShowDataStatus;
         public bool SingleKey;
         public bool EditableReload;
         public bool LiveFilter;
@@ -732,6 +733,11 @@ namespace Intuner.TerminalGui
         private object[][][] liveFilterRows;
         private string[][] liveFilterLinks;
         private string[][] liveFilterDetailLinks;
+        private int[][] liveFilterIndexes;
+        private string pendingFilter;
+        private long filterDueTicks;
+        private int progressPages;
+        private int progressRecords;
         private readonly List<TabView.Tab> gridTabs = new List<TabView.Tab>();
         private readonly List<Label> gridEmptyLabels = new List<Label>();
         private sealed class ViewPosition
@@ -777,6 +783,7 @@ namespace Intuner.TerminalGui
                 {
                     if (loading && activityProgress != null && activityProgress.Frame.Width >= 3)
                         activityProgress.Pulse();
+                    if (pendingFilter != null && Stopwatch.GetTimestamp() >= filterDueTicks) FlushPendingFilter();
                     Resize();
                     if (waiting && menuHelpPopup == null && confirmationPopup == null &&
                         (menuBar == null || !menuBar.IsMenuOpen) && screen.IdleTimeoutSeconds > 0)
@@ -892,6 +899,8 @@ namespace Intuner.TerminalGui
                 if (operationCancellation != null) operationCancellation.Dispose();
                 operationCancellation = new CancellationTokenSource();
                 cancellationEnabled = false;
+                progressPages = 0;
+                progressRecords = 0;
                 waiting = false;
                 Build(value, true);
             });
@@ -905,6 +914,7 @@ namespace Intuner.TerminalGui
                 if (!loading || operationCancellation == null) return;
                 cancellationEnabled = true;
                 cancelHint.Visible = true;
+                UpdateProgressHint();
                 token = operationCancellation.Token;
             });
             return token;
@@ -915,6 +925,25 @@ namespace Intuner.TerminalGui
             get { return operationCancellation != null && operationCancellation.IsCancellationRequested; }
         }
 
+        public void UpdateProgress(int pages, int records)
+        {
+            Dispatch(() =>
+            {
+                if (!loading || !screen.ShowDataStatus) return;
+                progressPages = pages;
+                progressRecords = records;
+                UpdateProgressHint();
+            });
+        }
+
+        private void UpdateProgressHint()
+        {
+            if (cancelHint == null || !cancellationEnabled) return;
+            cancelHint.Text = screen.ShowDataStatus && progressPages > 0
+                ? progressPages + " pages " + progressRecords + " records | ESC: cancel"
+                : "ESC: cancel";
+        }
+
         public void EndBusy()
         {
             Dispatch(() => { loading = false; cancellationEnabled = false; cancelHint.Visible = false; activityProgress.Visible = false; activity.Text = "Finished loading"; });
@@ -923,6 +952,7 @@ namespace Intuner.TerminalGui
         private void Complete(string value)
         {
             if (!waiting || window.Bounds.Width < 54 || window.Bounds.Height < 10) return;
+            FlushPendingFilter();
             waiting = false;
             answer = value;
             answered.Set();
@@ -938,7 +968,9 @@ namespace Intuner.TerminalGui
                 var data = grid.Data;
                 var links = new List<string>();
                 var detailLinks = new List<string>();
+                var matchingIndexes = new List<int>();
                 int selectedRow = table.SelectedRow;
+                int selectedIndex = selectedRow >= 0 && selectedRow < liveFilterIndexes[i].Length ? liveFilterIndexes[i][selectedRow] : -1;
                 data.BeginLoadData();
                 try
                 {
@@ -949,6 +981,7 @@ namespace Intuner.TerminalGui
                         if (!String.IsNullOrEmpty(filter) && !values.Any(value =>
                             (Convert.ToString(value) ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)) continue;
                         data.Rows.Add((object[])values.Clone());
+                        matchingIndexes.Add(row);
                         if (liveFilterLinks[i] != null) links.Add(row < liveFilterLinks[i].Length ? liveFilterLinks[i][row] : null);
                         if (liveFilterDetailLinks[i] != null) detailLinks.Add(row < liveFilterDetailLinks[i].Length ? liveFilterDetailLinks[i][row] : null);
                     }
@@ -956,7 +989,9 @@ namespace Intuner.TerminalGui
                 finally { data.EndLoadData(); }
                 if (liveFilterLinks[i] != null) grid.LinkUrls = links.ToArray();
                 if (liveFilterDetailLinks[i] != null) grid.DetailLinkUrls = detailLinks.ToArray();
-                table.SelectedRow = data.Rows.Count == 0 ? 0 : Math.Min(Math.Max(0, selectedRow), data.Rows.Count - 1);
+                int retainedRow = matchingIndexes.IndexOf(selectedIndex);
+                liveFilterIndexes[i] = matchingIndexes.ToArray();
+                table.SelectedRow = data.Rows.Count == 0 ? 0 : retainedRow >= 0 ? retainedRow : Math.Min(Math.Max(0, selectedRow), data.Rows.Count - 1);
                 if (data.Rows.Count > 0) table.EnsureSelectedCellIsVisible();
                 table.SetNeedsDisplay();
                 if (!grid.PreserveTabTitleOnFilter && i < gridTabs.Count && Regex.IsMatch(grid.Title, @"\(\d+\)$"))
@@ -972,6 +1007,14 @@ namespace Intuner.TerminalGui
             }
             if (filterBorder != null) filterBorder.Title = "Filter loaded rows (Ctrl+U clears)";
             tabs.SetNeedsDisplay();
+        }
+
+        private void FlushPendingFilter()
+        {
+            if (pendingFilter == null) return;
+            string filter = pendingFilter;
+            pendingFilter = null;
+            ApplyLiveFilter(filter);
         }
 
         private void HandleKey(View.KeyEventEventArgs args)
@@ -1382,12 +1425,19 @@ namespace Intuner.TerminalGui
         private void SavePosition()
         {
             if (screen == null || busyView || tabs == null) return;
+            FlushPendingFilter();
             var position = new ViewPosition();
             position.Tab = tabs.SelectedTab == null ? null : StyledTabView.NameOf(tabs.SelectedTab);
             position.TabIndex = tabs.Tabs.ToList().IndexOf(tabs.SelectedTab);
             position.Filter = filterInput == null ? null : filterInput.Text.ToString();
-            foreach (var table in tables)
-                position.Tables[table.Id.ToString()] = new[] { table.SelectedRow, table.SelectedColumn };
+            for (int i = 0; i < tables.Count; i++)
+            {
+                var table = tables[i];
+                int sourceRow = liveFilterIndexes != null && i < liveFilterIndexes.Length &&
+                    table.SelectedRow >= 0 && table.SelectedRow < liveFilterIndexes[i].Length
+                    ? liveFilterIndexes[i][table.SelectedRow] : table.SelectedRow;
+                position.Tables[table.Id.ToString()] = new[] { table.SelectedRow, table.SelectedColumn, sourceRow };
+            }
             positions[screen.View] = position;
             if (liveFilterRows != null) ApplyLiveFilter("");
         }
@@ -1409,11 +1459,13 @@ namespace Intuner.TerminalGui
             screen = value;
             filterInput = null;
             filterBorder = null;
+            pendingFilter = null;
             liveFilterRows = value.LiveFilter && value.Grids != null && value.Grids.Length > 0
                 ? value.Grids.Select(grid => grid.Data.Rows.Cast<DataRow>().Select(row => row.ItemArray.ToArray()).ToArray()).ToArray()
                 : null;
             liveFilterLinks = liveFilterRows == null ? null : value.Grids.Select(grid => grid.LinkUrls == null ? null : grid.LinkUrls.ToArray()).ToArray();
             liveFilterDetailLinks = liveFilterRows == null ? null : value.Grids.Select(grid => grid.DetailLinkUrls == null ? null : grid.DetailLinkUrls.ToArray()).ToArray();
+            liveFilterIndexes = liveFilterRows == null ? null : liveFilterRows.Select(rows => Enumerable.Range(0, rows.Length).ToArray()).ToArray();
             ThemePalette.Current = value.Theme ?? "Dracula";
             window.ColorScheme = GrayColors();
             ViewPosition saved;
@@ -1644,7 +1696,7 @@ namespace Intuner.TerminalGui
                 int[] position;
                 if (saved != null && saved.Tables.TryGetValue(table.Id.ToString(), out position) && grid.Data.Rows.Count > 0)
                 {
-                    table.SelectedRow = Math.Min(position[0], grid.Data.Rows.Count - 1);
+                    table.SelectedRow = Math.Min(position.Length > 2 ? position[2] : position[0], grid.Data.Rows.Count - 1);
                     table.SelectedColumn = Math.Min(position[1], grid.Data.Columns.Count - 1);
                 }
                 if (value.View == "About" && grid.LinkColumn != null)
@@ -1800,18 +1852,24 @@ namespace Intuner.TerminalGui
             }
             if (filterInput != null)
             {
-                filterInput.TextChanged += args => ApplyLiveFilter(filterInput.Text.ToString());
+                filterInput.TextChanged += args =>
+                {
+                    pendingFilter = filterInput.Text.ToString();
+                    filterDueTicks = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 5;
+                };
+                filterInput.Leave += args => FlushPendingFilter();
                 string initialFilter = value.SeparateLiveFilter || value.SingleKey ? (saved == null ? "" : saved.Filter) : value.InitialInputText;
                 if (!String.IsNullOrEmpty(initialFilter)) filterInput.Text = initialFilter;
+                pendingFilter = null;
                 ApplyLiveFilter(initialFilter ?? "");
             }
             activity = new Label(busy ? "... fetching data ..." : "") { X = 0, Y = Pos.AnchorEnd(2), Width = busy ? (Dim)23 : Dim.Fill(), Height = 1, ColorScheme = ColorsFor(busy ? Color.BrightMagenta : Color.Gray) };
             activityProgress = new ProgressBar
             {
-                X = 23, Y = Pos.AnchorEnd(2), Width = 12, Height = 1, Visible = busy,
+                X = 23, Y = Pos.AnchorEnd(2), Width = value.ShowDataStatus ? 3 : 12, Height = 1, Visible = busy,
                 ColorScheme = ColorsFor(Color.BrightMagenta), ProgressBarStyle = ProgressBarStyle.MarqueeBlocks
             };
-            cancelHint = new Label("ESC: cancel") { X = 36, Y = Pos.AnchorEnd(2), Width = Dim.Fill(), Height = 1, Visible = false, ColorScheme = ColorsFor(Color.BrightMagenta) };
+            cancelHint = new Label("ESC: cancel") { X = value.ShowDataStatus ? 27 : 36, Y = Pos.AnchorEnd(2), Width = Dim.Fill(), Height = 1, Visible = false, ColorScheme = ColorsFor(Color.BrightMagenta) };
             string footerText = value.View == "Main Menu"
                 ? "F9: menu | E to exit | F1: help | Tab: focus / tabs | Arrows/PgUp/PgDn: scroll"
                 : value.View == "Settings"
@@ -1851,9 +1909,10 @@ namespace Intuner.TerminalGui
             timer.Stop();
             if (!busy)
             {
-                timingText = !value.ShowTimings ? "" :
-                    (String.IsNullOrEmpty(value.Timing) ? "" : value.Timing + " | ") +
-                    "Native view build: " + timer.Elapsed.TotalMilliseconds.ToString("N1") + " ms";
+                timingText = value.ShowTimings || value.ShowDataStatus ? (value.Timing ?? "") : "";
+                if (value.ShowTimings)
+                    timingText += (String.IsNullOrEmpty(timingText) ? "" : " | ") +
+                        "Native view build: " + timer.Elapsed.TotalMilliseconds.ToString("N1") + " ms";
                 activity.Text = timingText;
                 activity.ColorScheme = GrayColors();
             }

@@ -175,7 +175,7 @@ function Get-IntunerMenuHelp {
 			'3' { $description = 'Search available Settings Catalog definitions and their metadata.'; $scopes = $script:policyReportScopes }
 			'4' { $description = 'Explore Intune audit events and administrative changes.'; $scopes = $script:auditHistoryScopes }
 			'A' { $description = 'View application information and Graph permissions. Optional permission and reconnect actions require authentication.' }
-			'S' { $description = 'Change the theme, timing display and notification preferences.' }
+			'S' { $description = 'Change the theme, timing, data status and notification preferences.' }
 			'H' { $description = 'View the Intune service health overview and issues.'; $scopes = $script:serviceHealthScopes; $scopeNote = 'An authorized service-health role is also required.' }
 			'N' { $description = 'Browse Microsoft Intune production and development news.' }
 			'E' { $description = 'Exit, with an option to disconnect an existing Graph session.' }
@@ -320,9 +320,16 @@ function Get-IntunerTerminalGuiScreen {
 	$screen.LiveFilter = $liveFilter.IsPresent
 	$screen.InitialInputText = $initialInputText
 	$screen.ShowTimings = [bool]$script:irShowTimings
-	$screen.Timing = if ($script:irShowTimings -and $null -ne $script:irUiLastLoadDurationSeconds -and $script:irUiLastLoadView -eq $script:irUiView) {
-		'Last data operation: {0:N1} ms' -f ($script:irUiLastLoadDurationSeconds * 1000)
-	} else { '' }
+	$screen.ShowDataStatus = [bool]$script:irShowDataStatus
+	$statusParts = [System.Collections.Generic.List[string]]::new()
+	if ($script:irShowTimings -and $null -ne $script:irUiLastLoadDurationSeconds -and $script:irUiLastLoadView -eq $script:irUiView) {
+		$statusParts.Add(('Last data operation: {0:N1} ms' -f ($script:irUiLastLoadDurationSeconds * 1000)))
+	}
+	if ($script:irShowDataStatus -and $null -ne $script:irUiCachedDataOldestUtc -and $script:irUiCachedDataView -and
+		($script:irUiView -eq $script:irUiCachedDataView -or $script:irUiView.StartsWith($script:irUiCachedDataView + ' -> '))) {
+		$statusParts.Add(('Oldest cached data: {0}' -f $script:irUiCachedDataOldestUtc.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')))
+	}
+	$screen.Timing = $statusParts -join ' | '
 	$text = [System.Collections.Generic.List[string]]::new()
 	$styledLines = [System.Collections.Generic.List[object]]::new()
 	$headings = [System.Collections.Generic.List[string]]::new()

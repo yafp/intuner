@@ -246,6 +246,47 @@ catch { $failures.Add(('Graph cloud routing core regression: {0}' -f $_.Exceptio
 
 try {
 	& {
+		foreach ($name in @('Test-IntunerGraphCollectionResponse', 'Get-GraphCollection', 'Get-IntunerBatchCollections')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $name) -Value ($definition.Body.GetScriptBlock())
+		}
+		$oldActive = $script:irTerminalGuiActive; $oldSession = $script:irTerminalGuiSession
+		$oldPreference = $script:irShowDataStatus; $oldProgress = $script:irDataProgress
+		$session = [pscustomobject]@{ Updates = [collections.generic.list[string]]::new() }
+		$session | Add-Member ScriptMethod EnableCancellation { [System.Threading.CancellationToken]::None }
+		$session | Add-Member ScriptMethod UpdateProgress { param($pages, $records) $this.Updates.Add(('{0}:{1}' -f $pages, $records)) }
+		$script:irTerminalGuiActive = $true; $script:irTerminalGuiSession = $session
+		function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) $Uri }
+		function Invoke-MgGraphRequest {
+			param($Method, $Uri, $ErrorAction)
+			if ($Uri -like '*first') { return @{ value = @('one', 'two'); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/next' } }
+			return @{ value = @('three') }
+		}
+		function Invoke-GraphBatch {
+			param($Requests, $ApiVersion)
+			foreach ($request in $Requests) { @{ id = $request.id; status = 200; body = @{ value = @('one', 'two') } } }
+		}
+		try {
+			$script:irShowDataStatus = $false; $script:irDataProgress = @{ Pages = 0; Records = 0 }
+			[void](Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/first')
+			if ($session.Updates.Count -or $script:irDataProgress.Pages) { throw 'Disabled data status must not collect or display page counts.' }
+			$script:irShowDataStatus = $true
+			[void](Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/first')
+			if (($session.Updates -join ',') -ne '1:2,2:3') { throw 'Collection progress must count each completed page and its records.' }
+			$session.Updates.Clear(); $script:irDataProgress = @{ Pages = 0; Records = 0 }
+			[void](Get-IntunerBatchCollections -Collections @(1..21 | ForEach-Object { @{ Url = ('/item{0}' -f $_) } }))
+			if (($session.Updates -join ',') -ne '20:40,21:42') { throw 'Batch progress must update once per chunk with cumulative page and record counts.' }
+		}
+		finally {
+			$script:irTerminalGuiActive = $oldActive; $script:irTerminalGuiSession = $oldSession
+			$script:irShowDataStatus = $oldPreference; $script:irDataProgress = $oldProgress
+		}
+	}
+}
+catch { $failures.Add(('Graph data progress core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
 		foreach ($name in @('Test-IntunerGraphCollectionResponse', 'Get-GraphCollection', 'Get-IntunerBatchCollections', 'Get-IntunerReportRows', 'Invoke-WithSpinner')) {
 			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
 			Set-Item -LiteralPath ('Function:\' + $name) -Value ($definition.Body.GetScriptBlock())

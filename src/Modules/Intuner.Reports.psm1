@@ -183,6 +183,7 @@ function Get-IntunerReportDevices {
 	if ($apiVersion -eq 'v1.0' -and $script:irGraphCacheIdentity -and -not $script:irReportForceDeviceRefresh -and $null -ne $cached -and
 		([datetime]::UtcNow - $cached.LoadedAtUtc).TotalMinutes -ge 0 -and ([datetime]::UtcNow - $cached.LoadedAtUtc).TotalMinutes -lt 2 -and
 		'operatingSystem' -in $cached.Fields -and @($fields | Where-Object { $_ -notin $cached.Fields }).Count -eq 0) {
+		Register-IntunerCachedData -LoadedAtUtc $cached.LoadedAtUtc
 		return @($cached.Items | Where-Object { $_.operatingSystem -in $platforms })
 	}
 	Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select $select -ApiVersion $apiVersion)
@@ -356,6 +357,7 @@ function Get-IntunerReportRows {
 			for ($index = 0; $index -lt $columnNames.Count; $index++) { $row[$columnNames[$index]] = $values[$index] }
 			$results.Add([pscustomobject]$row)
 		}
+		Add-IntunerPageProgress -RecordCount $pageValues.Count
 		$skip += $pageValues.Count
 		if ($response.SessionId) { $sessionId = [string]$response.SessionId }
 		if ($skip -gt 1000000) { throw 'Report exceeds the one-million-row safety limit; narrow its filter.' }

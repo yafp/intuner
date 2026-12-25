@@ -260,6 +260,7 @@ function Get-GraphCollection {
 		if (-not (Test-IntunerGraphCollectionResponse -Response $response)) { throw 'Graph collection returned a missing or invalid value array.' }
 		if ($null -ne $onPage) { [void](& $onPage @($response.value)) }
 		else { foreach ($item in $response.value) { $results.Add($item) } }
+		Add-IntunerPageProgress -RecordCount @($response.value).Count
 		$nextUri = $response.'@odata.nextLink'
 		if ($nextUri) { $nextUri = Resolve-IntunerGraphUri -Uri $nextUri }
 	}

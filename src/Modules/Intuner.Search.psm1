@@ -327,6 +327,7 @@ function Get-IntunerSearchResults {
 			$page = @{ CategoryIndex = $categoryIndex; Endpoint = $endpoint.Path; Property = $endpoint.Property; SearchProperties = $searchProperties; CategoryIdProperty = [string]$endpoint.CategoryIdProperty; AllowPartialMatches = [bool]$endpoint.AllowPartialMatches; Url = ('/{0}?$select={1}' -f $endpoint.Path, ($selectProperties -join ',')); Stage = @{ Cacheable = $irSearchCacheAllowed; StartedAtUtc = [datetime]::UtcNow; SizeBytes = 0; Items = [System.Collections.Generic.List[object]]::new() } }
 			$cached = if ($irSearchCacheAllowed) { $script:irSearchInventoryCache[$page.Url] } else { $null }
 			if ($null -ne $cached) {
+				Register-IntunerCachedData -LoadedAtUtc $cached.LoadedAtUtc
 				$page.Stage.Cacheable = $false
 				& $irSearchPageAction $page $cached.Items
 			}
@@ -398,6 +399,7 @@ function Get-IntunerSearchResults {
 	foreach ($request in $irPolicySettingRequests) {
 		$cached = if ($irSearchCacheAllowed) { $script:irSearchInventoryCache[$request.Url] } else { $null }
 		if ($null -ne $cached) {
+			Register-IntunerCachedData -LoadedAtUtc $cached.LoadedAtUtc
 			$request.FromCache = $true
 			& $irPolicySettingPageAction $request $cached.Items
 		}
@@ -664,8 +666,9 @@ function Get-IntunerBatchCollections {
 			Assert-IntunerOperationActive -Token $cancelToken
 			$lastIndex = [math]::Min($offset + 19, $requests.Count - 1)
 			$batchRequests = @($requests[$offset..$lastIndex])
+			$batchResponses = @()
 			try {
-				foreach ($response in @(Invoke-GraphBatch -Requests $batchRequests -ApiVersion $apiVersion)) { $responseIndex[[string]$response.id] = $response }
+				$batchResponses = @(Invoke-GraphBatch -Requests $batchRequests -ApiVersion $apiVersion)
 			}
 			catch {
 				$errorText = '{0} {1}' -f $_.Exception.Message, $_.ErrorDetails.Message
@@ -677,6 +680,21 @@ function Get-IntunerBatchCollections {
 				}
 				else { foreach ($request in $batchRequests) { $requestErrors[[string]$request.id] = Get-GraphErrorDetail -ErrorRecord $_ } }
 			}
+			Assert-IntunerOperationActive -Token $cancelToken
+			$batchPageCount = 0
+			$batchRecordCount = 0
+			foreach ($response in $batchResponses) {
+				$responseId = [string]$response.id
+				$index = 0
+				if (-not $responseIndex.ContainsKey($responseId) -and [int]::TryParse($responseId, [ref]$index) -and
+					$index -ge $offset -and $index -le $lastIndex -and [int]$response.status -eq 200) {
+					$request = $results[$pages[$index].Index].Request
+					if ($request.Single) { $batchPageCount++; $batchRecordCount++ }
+					elseif (Test-IntunerGraphCollectionResponse -Response $response.body) { $batchPageCount++; $batchRecordCount += @($response.body.value).Count }
+				}
+				$responseIndex[$responseId] = $response
+			}
+			if ($batchPageCount) { Add-IntunerPageProgress -PageCount $batchPageCount -RecordCount $batchRecordCount }
 		}
 		for ($index = 0; $index -lt $pages.Count; $index++) {
 			Assert-IntunerOperationActive -Token $cancelToken
@@ -855,6 +873,7 @@ function Get-IntunerDeviceAssignments {
 	$startedAtUtc = [datetime]::UtcNow
 	$membershipCache = $script:irDeviceMembershipCache
 	if ($identity -and $null -ne $membershipCache -and $membershipCache.Identity -eq $identity -and $membershipCache.Key -eq $membershipKey -and ($startedAtUtc - $membershipCache.LoadedAtUtc).TotalMinutes -lt 2) {
+		Register-IntunerCachedData -LoadedAtUtc $membershipCache.LoadedAtUtc
 		foreach ($context in $membershipCache.Contexts) { $contexts.Add($context) }
 	}
 	else {
@@ -936,6 +955,7 @@ function Get-IntunerDeviceAssignments {
 		}
 		else { $script:irDeviceAssignmentCategorySnapshots.Remove($snapshotKey) }
 	}
+	else { Register-IntunerCachedData -LoadedAtUtc $inventorySnapshot.CreatedAtUtc }
 	foreach ($warning in $inventorySnapshot.Warnings) { $warnings.Add($warning) }
 	$rows = [System.Collections.Generic.List[object]]::new()
 	if ($category -eq 'Apps' -and $devicePlatform -notin @('Windows', 'iOS', 'Android', 'macOS', 'Linux')) {

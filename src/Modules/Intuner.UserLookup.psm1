@@ -17,7 +17,11 @@ function Get-IntunerLicenseReference {
 	.LINK
 	    https://learn.microsoft.com/entra/identity/users/licensing-service-plan-reference
 	#>
-	if ($null -ne $script:irLicenseReference) { return $script:irLicenseReference }
+	if ($null -ne $script:irLicenseReference) {
+		if ($null -ne $script:irLicenseReferenceLoadedAtUtc) { Register-IntunerCachedData -LoadedAtUtc $script:irLicenseReferenceLoadedAtUtc }
+		return $script:irLicenseReference
+	}
+	$startedAtUtc = [datetime]::UtcNow
 	$uri = 'https://download.microsoft.com/download/e/3/e/e3e9faf2-f28b-490a-9ada-c6089a1fc5b0/Product%20names%20and%20service%20plan%20identifiers%20for%20licensing.csv'
 	$response = Invoke-WebRequest -Uri $uri -UseBasicParsing -TimeoutSec 20 -ErrorAction Stop
 	$content = if ($response.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($response.Content) } else { [string]$response.Content }
@@ -27,6 +31,7 @@ function Get-IntunerLicenseReference {
 		if ($column -notin $reference[0].PSObject.Properties.Name) { throw ('Microsoft license reference is missing column {0}.' -f $column) }
 	}
 	$script:irLicenseReference = $reference
+	$script:irLicenseReferenceLoadedAtUtc = $startedAtUtc
 	return $script:irLicenseReference
 }
 
@@ -198,7 +203,10 @@ function Invoke-UserLookup {
 				try {
 					if (-not $script:irGraphCacheIdentity -or $detailCacheIdentity -ne $script:irGraphCacheIdentity) { $detailCache = @{}; $detailCacheIdentity = $script:irGraphCacheIdentity }
 					$startedAtUtc = [datetime]::UtcNow
-					if ($detailCacheIdentity -and $detailCache.Devices -and ($startedAtUtc - $detailCache.Devices.LoadedAtUtc).TotalMinutes -lt 2) { $data = $detailCache.Devices.Data }
+					if ($detailCacheIdentity -and $detailCache.Devices -and ($startedAtUtc - $detailCache.Devices.LoadedAtUtc).TotalMinutes -lt 2) {
+						Register-IntunerCachedData -LoadedAtUtc $detailCache.Devices.LoadedAtUtc
+						$data = $detailCache.Devices.Data
+					}
 					else {
 						$data = Invoke-WithSpinner -Action { Get-IntunerUserDevices -User $user }
 						if ($detailCacheIdentity -and $script:irGraphCacheIdentity -eq $detailCacheIdentity -and $data.Warnings.Count -eq 0 -and ([datetime]::UtcNow - $startedAtUtc).TotalMinutes -lt 2) {
@@ -244,7 +252,10 @@ function Invoke-UserLookup {
 				if (-not $script:irGraphCacheIdentity -or $detailCacheIdentity -ne $script:irGraphCacheIdentity) { $detailCache = @{}; $detailCacheIdentity = $script:irGraphCacheIdentity }
 				$licenseUri = 'https://graph.microsoft.com/v1.0/users/{0}/licenseDetails?$select=skuPartNumber,skuId,servicePlans' -f [uri]::EscapeDataString([string]$user.id)
 				$startedAtUtc = [datetime]::UtcNow
-				if ($detailCacheIdentity -and $detailCache.Licenses -and ($startedAtUtc - $detailCache.Licenses.LoadedAtUtc).TotalMinutes -lt 2) { $licenseDetails = @($detailCache.Licenses.Data) }
+				if ($detailCacheIdentity -and $detailCache.Licenses -and ($startedAtUtc - $detailCache.Licenses.LoadedAtUtc).TotalMinutes -lt 2) {
+					Register-IntunerCachedData -LoadedAtUtc $detailCache.Licenses.LoadedAtUtc
+					$licenseDetails = @($detailCache.Licenses.Data)
+				}
 				else {
 					$licenseDetails = @(Invoke-WithSpinner -Action { Get-GraphCollection -Uri $licenseUri })
 					if ($detailCacheIdentity -and $script:irGraphCacheIdentity -eq $detailCacheIdentity -and ([datetime]::UtcNow - $startedAtUtc).TotalMinutes -lt 2) {

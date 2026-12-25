@@ -130,6 +130,34 @@ function Get-IntunerNotificationPreferences {
 	return $preferences
 }
 
+function Get-IntunerDataStatusPreference {
+	<#
+	.SYNOPSIS
+	    Loads the data freshness and progress preference.
+	.DESCRIPTION
+	    Defaults to off for older settings and reports malformed values.
+	.EXAMPLE
+	    Get-IntunerDataStatusPreference
+	.EXAMPLE
+	    $enabled = Get-IntunerDataStatusPreference
+	.NOTES
+	    The preference applies to the current user.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/convertfrom-json
+	#>
+	if (-not $script:irThemePreferencePath -or -not [System.IO.File]::Exists($script:irThemePreferencePath)) { return $false }
+	try {
+		$settings = Get-Content -LiteralPath $script:irThemePreferencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+		if ($null -eq $settings.ShowDataStatus) { return $false }
+		if ($settings.ShowDataStatus -isnot [bool]) { throw 'ShowDataStatus must be a Boolean.' }
+		return $settings.ShowDataStatus
+	}
+	catch {
+		$script:irThemePreferenceWarning = 'Saved preferences could not be loaded: {0}' -f $_.Exception.Message
+		return $false
+	}
+}
+
 function Get-IntunerServiceHealthStates {
 	<#
 	.SYNOPSIS
@@ -167,7 +195,7 @@ function Save-IntunerThemePreference {
 	.SYNOPSIS
 	    Saves the current user's application preferences.
 	.DESCRIPTION
-	    Atomically writes the validated theme, timing, notification, and service-health state preferences to the current user's INTUNER settings file.
+	    Atomically writes the validated theme, timing, data status, notification, and service-health state preferences to the current user's INTUNER settings file.
 	.PARAMETER Theme
 	    Theme name to persist.
 	.EXAMPLE
@@ -194,6 +222,7 @@ function Save-IntunerThemePreference {
 		$json = ConvertTo-Json -InputObject @{
 			Theme = $Theme
 			ShowTimings = [bool]$script:irShowTimings
+			ShowDataStatus = [bool]$script:irShowDataStatus
 			Notifications = @{
 				Enabled = [bool]$script:irNotificationsEnabled
 				CsvExport = [bool]$script:irCsvExportNotificationsEnabled
@@ -228,6 +257,7 @@ $script:irThemePreferencePath = if ([string]::IsNullOrWhiteSpace($irAppDataPath)
 $script:irThemePreferenceWarning = ''
 $script:irTheme = Get-IntunerThemePreference
 $script:irShowTimings = Get-IntunerTimingPreference
+$script:irShowDataStatus = Get-IntunerDataStatusPreference
 $irNotificationPreferences = Get-IntunerNotificationPreferences
 $script:irNotificationsEnabled = [bool]$irNotificationPreferences.Enabled
 $script:irCsvExportNotificationsEnabled = [bool]$irNotificationPreferences.CsvExport
@@ -570,7 +600,7 @@ function Show-IntunerSettings {
 	.SYNOPSIS
 	    Selects the active terminal theme and user preferences.
 	.DESCRIPTION
-	    Displays themes, operation timing, and desktop-notification preferences. Selections apply immediately and are saved for the next launch.
+	    Displays themes, operation timing, data status, and desktop-notification preferences. Selections apply immediately and are saved for the next launch.
 	.EXAMPLE
 	    Show-IntunerSettings
 	.EXAMPLE
@@ -588,7 +618,10 @@ function Show-IntunerSettings {
 			[pscustomobject]@{ Number = $index + 1; Theme = $themes[$index]; Active = if ($themes[$index] -eq $script:irTheme) { 'Yes' } else { '' } }
 		})
 		Write-IntunerTable -Rows $rows -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
-		$preferenceRows = @([pscustomobject]@{ Number = $themes.Count + 1; Preference = 'Show operation timings'; Value = if ($script:irShowTimings) { 'On' } else { 'Off' } })
+		$preferenceRows = @(
+			[pscustomobject]@{ Number = $themes.Count + 1; Preference = 'Show operation timings'; Value = if ($script:irShowTimings) { 'On' } else { 'Off' } }
+			[pscustomobject]@{ Number = $themes.Count + 6; Preference = 'Show data freshness and progress'; Value = if ($script:irShowDataStatus) { 'On' } else { 'Off' } }
+		)
 		Write-IntunerTable -Rows $preferenceRows -Property @('Number', 'Preference', 'Value') -TabTitle 'Preferences'
 		$notificationRows = @(
 			[pscustomobject]@{ Number = $themes.Count + 2; Preference = 'App notifications'; Value = if ($script:irNotificationsEnabled) { 'On' } else { 'Off' } }
@@ -600,9 +633,10 @@ function Show-IntunerSettings {
 		$choice = Read-IntunerInput -Prompt 'Select a theme or preference: ' -SingleKey
 		if ($choice -in @('', 'ESC')) { return }
 		$selected = 0
-		if ([int]::TryParse($choice, [ref]$selected) -and $selected -ge 1 -and $selected -le ($themes.Count + 5)) {
+		if ([int]::TryParse($choice, [ref]$selected) -and $selected -ge 1 -and $selected -le ($themes.Count + 6)) {
 			if ($selected -le $themes.Count) { $script:irTheme = $themes[$selected - 1] }
 			elseif ($selected -eq ($themes.Count + 1)) { $script:irShowTimings = -not $script:irShowTimings }
+			elseif ($selected -eq ($themes.Count + 6)) { $script:irShowDataStatus = -not $script:irShowDataStatus }
 			elseif ($selected -eq ($themes.Count + 2)) { $script:irNotificationsEnabled = -not $script:irNotificationsEnabled }
 			elseif ($selected -eq ($themes.Count + 3) -or $selected -eq ($themes.Count + 4)) {
 				if (-not $script:irNotificationsEnabled) {

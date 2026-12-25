@@ -29,6 +29,7 @@ function Get-IntunerLookupInventory {
 	$requestedFields = @($select -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 	$cached = $script:irLookupInventoryCache[$collection]
 	if ($null -ne $cached -and ([datetime]::UtcNow - $cached.LoadedAtUtc).TotalMinutes -lt 2 -and @($requestedFields | Where-Object { $_ -notin $cached.Fields }).Count -eq 0) {
+		Register-IntunerCachedData -LoadedAtUtc $cached.LoadedAtUtc
 		return $cached.Items
 	}
 	$path = if ($collection -eq 'users') { 'users' } else { 'deviceManagement/managedDevices' }
@@ -198,6 +199,7 @@ function Add-IntunerDeviceAppStates {
 		$id = [string]$id
 		$cached = $script:irDeviceAppStateCache.Entries[$id]
 		if ($identity -and $null -ne $cached -and ($startedAtUtc - $cached.LoadedAtUtc).TotalMinutes -lt 2) {
+			Register-IntunerCachedData -LoadedAtUtc $cached.LoadedAtUtc
 			$states[$id] = $cached.State
 		}
 		else {
@@ -255,6 +257,7 @@ function Get-IntunerDeviceComplianceDiagnostics {
 	$identity = [string]$script:irGraphCacheIdentity
 	$cached = $cache['ComplianceDiagnostics']
 	if ($null -ne $cached -and $cached.Identity -eq $identity -and ([datetime]::UtcNow - $cached.LoadedAtUtc).TotalMinutes -lt 2) {
+		Register-IntunerCachedData -LoadedAtUtc $cached.LoadedAtUtc
 		return $cached.Data
 	}
 
@@ -841,6 +844,7 @@ function Invoke-DeviceLookup {
 							$policyCache[$statePath] = @{ LoadedAtUtc = [datetime]::UtcNow; States = $policyStates }
 						}
 						else {
+							Register-IntunerCachedData -LoadedAtUtc $cachedPolicy.LoadedAtUtc
 							$policyStates = @($cachedPolicy.States)
 							Write-Host 'Using policy results loaded within the last two minutes.' -ForegroundColor Yellow
 						}
@@ -980,7 +984,10 @@ function Show-IntunerLookupSummary {
 			return
 		}
 		$irCachedCounts = $script:irLookupSummaryCache[$collection]
-		if ($null -ne $irCachedCounts -and ([datetime]::UtcNow - $irCachedCounts.LoadedAtUtc).TotalMinutes -lt 2) { $irCounts = $irCachedCounts.Counts }
+		if ($null -ne $irCachedCounts -and ([datetime]::UtcNow - $irCachedCounts.LoadedAtUtc).TotalMinutes -lt 2) {
+			Register-IntunerCachedData -LoadedAtUtc $irCachedCounts.LoadedAtUtc
+			$irCounts = $irCachedCounts.Counts
+		}
 		else {
 			$irCounts = Invoke-WithSpinner -Action {
 			$irResults = @{}

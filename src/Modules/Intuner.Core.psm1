@@ -40,6 +40,10 @@ function Show-IntunerHeader {
 	#>
 	param([Parameter(Mandatory)][string]$view)
 
+	if ($script:irUiCachedDataView -and $view -ne $script:irUiCachedDataView -and -not $view.StartsWith($script:irUiCachedDataView + ' -> ')) {
+		$script:irUiCachedDataView = ''
+		$script:irUiCachedDataOldestUtc = $null
+	}
 	$script:irUiActive = $true
 	$script:irUiView = $view
 	$script:irUiLines = [System.Collections.Generic.List[object]]::new()
@@ -495,6 +499,58 @@ function Read-IntunerMenuSelection {
 	return $irSelection
 }
 
+function Add-IntunerPageProgress {
+	<#
+	.SYNOPSIS
+	    Updates the current operation's processed-page count.
+	.DESCRIPTION
+	    Reports completed pages and records without estimating an unknown total.
+	.PARAMETER recordCount
+	    Number of records in the completed page.
+	.PARAMETER pageCount
+	    Number of completed pages represented by the record count.
+	.EXAMPLE
+	    Add-IntunerPageProgress -RecordCount 25
+	.EXAMPLE
+	    Get-Help Add-IntunerPageProgress -Full
+	.NOTES
+	    No progress is collected when the preference is disabled.
+	.LINK
+	    https://learn.microsoft.com/graph/paging
+	#>
+	param([int]$recordCount, [int]$pageCount = 1)
+	if (-not $script:irShowDataStatus -or $null -eq $script:irDataProgress) { return }
+	$script:irDataProgress.Pages += $pageCount
+	$script:irDataProgress.Records += $recordCount
+	$script:irTerminalGuiSession.UpdateProgress($script:irDataProgress.Pages, $script:irDataProgress.Records)
+}
+
+function Register-IntunerCachedData {
+	<#
+	.SYNOPSIS
+	    Records the oldest cache timestamp used by the current view.
+	.DESCRIPTION
+	    Makes cached-data age visible only when the user has enabled data status.
+	.PARAMETER loadedAtUtc
+	    UTC time when the complete cached snapshot started loading.
+	.EXAMPLE
+	    Register-IntunerCachedData -LoadedAtUtc ([datetime]::UtcNow)
+	.EXAMPLE
+	    Get-Help Register-IntunerCachedData -Full
+	.NOTES
+	    Multiple snapshots are represented by their oldest timestamp.
+	.LINK
+	    https://learn.microsoft.com/graph/paging
+	#>
+	param([datetime]$loadedAtUtc)
+	if (-not $script:irShowDataStatus) { return }
+	if (-not $script:irUiCachedDataView -or ($script:irUiView -ne $script:irUiCachedDataView -and -not $script:irUiView.StartsWith($script:irUiCachedDataView + ' -> '))) {
+		$script:irUiCachedDataView = $script:irUiView
+		$script:irUiCachedDataOldestUtc = $null
+	}
+	if ($null -eq $script:irUiCachedDataOldestUtc -or $loadedAtUtc -lt $script:irUiCachedDataOldestUtc) { $script:irUiCachedDataOldestUtc = $loadedAtUtc }
+}
+
 function Invoke-WithSpinner {
 	<#
 	.SYNOPSIS
@@ -515,6 +571,9 @@ function Invoke-WithSpinner {
 	param([Parameter(Mandatory)][scriptblock]$action)
 
 	if ($script:irTerminalGuiActive) {
+		$script:irDataProgress = if ($script:irShowDataStatus) { @{ Pages = 0; Records = 0 } } else { $null }
+		$script:irUiCachedDataView = $script:irUiView
+		$script:irUiCachedDataOldestUtc = $null
 		$script:irTerminalGuiSession.Busy((Get-IntunerTerminalGuiScreen))
 		$loadTimer = [System.Diagnostics.Stopwatch]::StartNew()
 		try {
@@ -530,6 +589,7 @@ function Invoke-WithSpinner {
 			$loadTimer.Stop()
 			$script:irUiLastLoadDurationSeconds = $loadTimer.Elapsed.TotalSeconds
 			$script:irUiLastLoadView = $script:irUiView
+			$script:irDataProgress = $null
 			$script:irTerminalGuiSession.EndBusy()
 		}
 	}

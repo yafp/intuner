@@ -397,6 +397,7 @@ Preferred global conventions:
 - Remove or replace the activity indicator immediately when the operation completes or fails.
 - Activity rendering must not corrupt borders, Sidebar content, Breadcrumbs, or navigation information.
 - For paginated Graph reads, show `ESC: cancel`. Cancellation takes effect between requests and during retry waits; an in-flight request may finish first. Do not present cancelled partial results as complete.
+- When the user enables data freshness and progress in Settings, show processed page and record counts during supported reads without implying a known total. Show the oldest cached-data load time when cached data is reused; this preference is off by default.
 
 ### ERROR OUTPUT
 
