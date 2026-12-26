@@ -286,7 +286,7 @@ try {
 		foreach ($name in @('Get-IntunerReportDevices', 'Invoke-IntunerReport')) { $irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$script:irGraphCacheIdentity = 'identity'
 		$script:irReportForceDeviceRefresh = $false
-		$script:irLookupInventoryCache = @{ devices = @{ LoadedAtUtc = [datetime]::UtcNow; Fields = @('id', 'operatingSystem', 'model'); Items = @(@{ id = 'win'; operatingSystem = 'Windows'; model = 'M' }, @{ id = 'ios'; operatingSystem = 'iOS'; model = 'I' }) } }
+		$script:irReportDeviceCache = @{ 'devices:v1.0:id,model,operatingSystem' = @{ Identity = 'identity'; LoadedAtUtc = [datetime]::UtcNow; Fields = @('id', 'operatingSystem', 'model'); Items = @(@{ id = 'win'; operatingSystem = 'Windows'; model = 'M' }, @{ id = 'ios'; operatingSystem = 'iOS'; model = 'I' }) } }
 		$probe = @{ Reads = 0; Iterations = 0; Seen = [collections.generic.list[string]]::new() }
 		function New-ManagedDeviceCollectionUri { param($Platforms, $Select) 'devices' }
 		function Get-GraphCollection { param($Uri) $probe.Reads++; @{ id = 'fresh'; operatingSystem = 'Windows'; model = 'M' } }
@@ -794,7 +794,7 @@ try {
 		function Invoke-IntunerReport { param($Action) & $Action }
 		function Test-GraphAccess { param($RequiredScopes) $probe.Scopes = @($RequiredScopes); $probe.ScopesAllowed }
 		function Invoke-WithSpinner { param($Action) & $Action }
-		function Get-GraphCollection { param($Uri) $probe.DeviceCalls++; $probe.Uri = $Uri; $devices }
+		function Get-IntunerReportDevices { param($Platforms, $Select, $ApiVersion) $probe.DeviceCalls++; $probe.Platforms = @($Platforms); $probe.Select = $Select; $probe.ReportApiVersion = $ApiVersion; $devices }
 		function Get-IntunerBatchCollections {
 			param($Collections, $ApiVersion)
 			$probe.BatchCalls++; $probe.Requests = @($Collections); $probe.ApiVersion = $ApiVersion
@@ -818,9 +818,10 @@ try {
 		Show-DeviceReportsMenu
 
 		if ('9|Primary user - mismatches' -notin $probe.Menu -or
-			$probe.Uri -ne 'https://graph.microsoft.com/beta/deviceManagement/managedDevices?$select=id,deviceName,operatingSystem,userId,userPrincipalName,userDisplayName,usersLoggedOn' -or
+			$probe.Platforms.Count -ne 0 -or $probe.ReportApiVersion -ne 'beta' -or
+			$probe.Select -ne 'id,deviceName,operatingSystem,userId,userPrincipalName,userDisplayName,usersLoggedOn' -or
 			($probe.Scopes -join ',') -ne 'DeviceManagementManagedDevices.Read.All,User.Read.All') {
-			throw 'The report must require device and user permissions before querying the managed-device data.'
+			throw 'The report must require permissions before using the shared all-platform beta device inventory.'
 		}
 		$mismatch = @($probe.Rows | Where-Object Hostname -eq 'Mismatch device')[0]
 		$missingPrimary = @($probe.Rows | Where-Object Hostname -eq 'Missing primary name')[0]

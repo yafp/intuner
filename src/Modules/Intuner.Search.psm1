@@ -256,8 +256,7 @@ function Get-IntunerSearchResults {
 	$irSearchCacheAllowed = -not [string]::IsNullOrWhiteSpace([string]$irSearchIdentity)
 	$irSearchCacheLimit = 32MB
 	foreach ($irKey in @($script:irSearchInventoryCache.Keys)) {
-		$age = [datetime]::UtcNow - $script:irSearchInventoryCache[$irKey].LoadedAtUtc
-		if ($script:irSearchInventoryCache[$irKey].Identity -ne $irSearchIdentity -or $age.TotalMinutes -ge 2 -or $age.TotalSeconds -lt 0) { $script:irSearchInventoryCache.Remove($irKey) }
+		[void](Invoke-IntunerCache -Action Get -Cache $script:irSearchInventoryCache -Key $irKey -Identity $irSearchIdentity)
 	}
 	$irSearchBudget = @{ UsedBytes = 0 }
 	foreach ($entry in $script:irSearchInventoryCache.Values) { $irSearchBudget.UsedBytes += $entry.SizeBytes }
@@ -325,7 +324,7 @@ function Get-IntunerSearchResults {
 			$selectProperties = @('id') + @($searchProperties | Select-Object -Unique)
 			if ($endpoint.CategoryIdProperty) { $selectProperties += [string]$endpoint.CategoryIdProperty }
 			$page = @{ CategoryIndex = $categoryIndex; Endpoint = $endpoint.Path; Property = $endpoint.Property; SearchProperties = $searchProperties; CategoryIdProperty = [string]$endpoint.CategoryIdProperty; AllowPartialMatches = [bool]$endpoint.AllowPartialMatches; Url = ('/{0}?$select={1}' -f $endpoint.Path, ($selectProperties -join ',')); Stage = @{ Cacheable = $irSearchCacheAllowed; StartedAtUtc = [datetime]::UtcNow; SizeBytes = 0; Items = [System.Collections.Generic.List[object]]::new() } }
-			$cached = if ($irSearchCacheAllowed) { $script:irSearchInventoryCache[$page.Url] } else { $null }
+			$cached = if ($irSearchCacheAllowed) { Invoke-IntunerCache -Action Get -Cache $script:irSearchInventoryCache -Key $page.Url -Identity $irSearchIdentity } else { $null }
 			if ($null -ne $cached) {
 				Register-IntunerCachedData -LoadedAtUtc $cached.LoadedAtUtc
 				$page.Stage.Cacheable = $false
@@ -337,8 +336,8 @@ function Get-IntunerSearchResults {
 	foreach ($source in @(Get-IntunerBatchCollections -Collections $irSearchPending.ToArray() -OnPage $irSearchPageAction)) {
 		$page = $source.Request
 		foreach ($detail in $source.Errors) { $irSearchResults[$page.CategoryIndex].Errors.Add(('{0}: {1}' -f $page.Endpoint, $detail)) }
-		if ($source.Errors.Count -eq 0 -and $page.Stage.Cacheable -and $script:irGraphCacheIdentity -eq $irSearchIdentity -and ([datetime]::UtcNow - $page.Stage.StartedAtUtc).TotalMinutes -lt 2) {
-			$script:irSearchInventoryCache[$page.Url] = @{ Identity = $irSearchIdentity; LoadedAtUtc = $page.Stage.StartedAtUtc; SizeBytes = $page.Stage.SizeBytes; Items = $page.Stage.Items }
+		if ($source.Errors.Count -eq 0 -and $page.Stage.Cacheable) {
+			[void](Invoke-IntunerCache -Action Set -Cache $script:irSearchInventoryCache -Key $page.Url -Identity $irSearchIdentity -Entry @{ LoadedAtUtc = $page.Stage.StartedAtUtc; SizeBytes = $page.Stage.SizeBytes; Items = $page.Stage.Items })
 		}
 	}
 	$irPolicySettingPageAction = {
@@ -397,7 +396,7 @@ function Get-IntunerSearchResults {
 	}
 	$irPolicySettingPending = [System.Collections.Generic.List[object]]::new()
 	foreach ($request in $irPolicySettingRequests) {
-		$cached = if ($irSearchCacheAllowed) { $script:irSearchInventoryCache[$request.Url] } else { $null }
+		$cached = if ($irSearchCacheAllowed) { Invoke-IntunerCache -Action Get -Cache $script:irSearchInventoryCache -Key $request.Url -Identity $irSearchIdentity } else { $null }
 		if ($null -ne $cached) {
 			Register-IntunerCachedData -LoadedAtUtc $cached.LoadedAtUtc
 			$request.FromCache = $true
@@ -408,8 +407,8 @@ function Get-IntunerSearchResults {
 	foreach ($source in @(Get-IntunerBatchCollections -Collections $irPolicySettingPending.ToArray() -OnPage $irPolicySettingPageAction)) {
 		foreach ($detail in $source.Errors) { $irSearchResults[$source.Request.CategoryIndex].Errors.Add(('Settings for policy {0}: {1}' -f $source.Request.PolicyName, $detail)) }
 		$stage = $source.Request.Stage
-		if ($source.Errors.Count -eq 0 -and $stage.Cacheable -and $script:irGraphCacheIdentity -eq $irSearchIdentity -and ([datetime]::UtcNow - $stage.StartedAtUtc).TotalMinutes -lt 2) {
-			$script:irSearchInventoryCache[$source.Request.Url] = @{ Identity = $irSearchIdentity; LoadedAtUtc = $stage.StartedAtUtc; SizeBytes = $stage.SizeBytes; Items = $stage.Items }
+		if ($source.Errors.Count -eq 0 -and $stage.Cacheable) {
+			[void](Invoke-IntunerCache -Action Set -Cache $script:irSearchInventoryCache -Key $source.Request.Url -Identity $irSearchIdentity -Entry @{ LoadedAtUtc = $stage.StartedAtUtc; SizeBytes = $stage.SizeBytes; Items = $stage.Items })
 		}
 		elseif ($stage.Cacheable) { $irSearchBudget.UsedBytes -= $stage.SizeBytes }
 	}
@@ -871,12 +870,14 @@ function Get-IntunerDeviceAssignments {
 	$identity = $script:irGraphCacheIdentity
 	$membershipKey = ConvertTo-Json -Compress -InputObject @([string]$device.id, [string]$device.azureADDeviceId, [string]$device.userId, [string]$device.userPrincipalName)
 	$startedAtUtc = [datetime]::UtcNow
-	$membershipCache = $script:irDeviceMembershipCache
-	if ($identity -and $null -ne $membershipCache -and $membershipCache.Identity -eq $identity -and $membershipCache.Key -eq $membershipKey -and ($startedAtUtc - $membershipCache.LoadedAtUtc).TotalMinutes -lt 2) {
+	$membershipCacheStore = @{ Membership = $script:irDeviceMembershipCache }
+	$membershipCache = Invoke-IntunerCache -Action Get -Cache $membershipCacheStore -Key 'Membership' -Identity $identity
+	if ($null -ne $membershipCache -and $membershipCache.Key -eq $membershipKey) {
 		Register-IntunerCachedData -LoadedAtUtc $membershipCache.LoadedAtUtc
 		foreach ($context in $membershipCache.Contexts) { $contexts.Add($context) }
 	}
 	else {
+		$script:irDeviceMembershipCache = $null
 		$deviceContext = @{ Kind = 'Device'; Label = 'Device'; Groups = @{}; Complete = $false }
 		$contexts.Add($deviceContext)
 		$requests = [System.Collections.Generic.List[object]]::new()
@@ -904,9 +905,9 @@ function Get-IntunerDeviceAssignments {
 			foreach ($group in $result.Items) { if ($group.'@odata.type' -eq '#microsoft.graph.group') { $context.Groups[[string]$group.id] = $true } }
 			$context.Complete = $true
 		}
-		$script:irDeviceMembershipCache = $null
-		if ($identity -and $warnings.Count -eq 0 -and $script:irGraphCacheIdentity -eq $identity -and ([datetime]::UtcNow - $startedAtUtc).TotalMinutes -lt 2) {
-			$script:irDeviceMembershipCache = @{ Identity = $identity; Key = $membershipKey; LoadedAtUtc = $startedAtUtc; Contexts = $contexts.ToArray() }
+		if ($warnings.Count -eq 0) {
+			[void](Invoke-IntunerCache -Action Set -Cache $membershipCacheStore -Key 'Membership' -Identity $identity -Entry @{ Key = $membershipKey; LoadedAtUtc = $startedAtUtc; Contexts = $contexts.ToArray() })
+			$script:irDeviceMembershipCache = $membershipCacheStore.Membership
 		}
 	}
 	$devicePlatform = ([string]$device.operatingSystem).Trim()
@@ -914,8 +915,8 @@ function Get-IntunerDeviceAssignments {
 	$snapshotKey = if ($category -eq 'Apps') {
 		if ($devicePlatform -in @('Windows', 'iOS', 'Android', 'macOS', 'Linux')) { 'Apps:' + $devicePlatform.ToLowerInvariant() } else { 'Apps:unsupported' }
 	} else { $category }
-	$inventorySnapshot = $script:irDeviceAssignmentCategorySnapshots[$snapshotKey]
-	if ($null -eq $inventorySnapshot -or ([datetime]::UtcNow - $inventorySnapshot.CreatedAtUtc).TotalMinutes -ge 5) {
+	$inventorySnapshot = Invoke-IntunerCache -Action Get -Cache $script:irDeviceAssignmentCategorySnapshots -Key $snapshotKey -Identity $identity -MaxAgeMinutes 5 -TimestampProperty 'CreatedAtUtc'
+	if ($null -eq $inventorySnapshot) {
 		$snapshotStartedAtUtc = [datetime]::UtcNow
 		$snapshotWarnings = [System.Collections.Generic.List[string]]::new()
 		$searchCategories = @(Get-IntunerSearchCategories | Where-Object {
@@ -944,16 +945,16 @@ function Get-IntunerDeviceAssignments {
 				catch { $snapshotWarnings.Add(('Assignments unavailable for {0}: {1}' -f $item.($inventory.Request.Property), $_.Exception.Message)) }
 			}
 		}
-		$inventorySnapshot = [pscustomobject]@{
+		$inventorySnapshot = @{
 			CreatedAtUtc = $snapshotStartedAtUtc
 			Warnings = @($snapshotWarnings.ToArray())
 			Sources = @(Get-IntunerBatchCollections -Collections $assignmentRequests.ToArray())
 		}
 		$incompleteSources = @($inventorySnapshot.Sources | Where-Object { $_.Errors.Count -gt 0 })
-		if ($identity -and $script:irGraphCacheIdentity -eq $identity -and ([datetime]::UtcNow - $snapshotStartedAtUtc).TotalMinutes -lt 5 -and $inventorySnapshot.Warnings.Count -eq 0 -and $incompleteSources.Count -eq 0) {
-			$script:irDeviceAssignmentCategorySnapshots[$snapshotKey] = $inventorySnapshot
+		if ($inventorySnapshot.Warnings.Count -eq 0 -and $incompleteSources.Count -eq 0) {
+			[void](Invoke-IntunerCache -Action Set -Cache $script:irDeviceAssignmentCategorySnapshots -Key $snapshotKey -Identity $identity -MaxAgeMinutes 5 -TimestampProperty 'CreatedAtUtc' -Entry $inventorySnapshot)
 		}
-		else { $script:irDeviceAssignmentCategorySnapshots.Remove($snapshotKey) }
+		else { [void](Invoke-IntunerCache -Action Remove -Cache $script:irDeviceAssignmentCategorySnapshots -Key $snapshotKey) }
 	}
 	else { Register-IntunerCachedData -LoadedAtUtc $inventorySnapshot.CreatedAtUtc }
 	foreach ($warning in $inventorySnapshot.Warnings) { $warnings.Add($warning) }

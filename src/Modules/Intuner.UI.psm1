@@ -293,6 +293,121 @@ function ConvertTo-IntunerWrappedLines {
 	[pscustomobject]@{ Lines = $wrapped; ItemIds = $itemIds; Anchors = $anchors }
 }
 
+function Get-IntunerScreenPageLayout {
+	<#
+	.SYNOPSIS
+		Groups wrapped screen lines into pages without splitting records when possible.
+	.DESCRIPTION
+		Builds page boundaries, record numbers, and stable selection anchors for the shared screen renderer.
+	.PARAMETER wrappedLines
+		Rendered screen lines after width-based wrapping.
+	.PARAMETER itemIds
+		Stable logical item identifier for each wrapped line.
+	.PARAMETER pageSize
+		Maximum number of wrapped lines per page.
+	.PARAMETER anchors
+		Source block and line offsets for the wrapped screen lines.
+	.PARAMETER oldAnchor
+		Previously selected source anchor to preserve after a resize.
+	.PARAMETER pageStartLine
+		Previously visible first line when no source anchor needs remapping.
+	.PARAMETER pageIndex
+		Previously selected page index.
+	.EXAMPLE
+		Get-IntunerScreenPageLayout -WrappedLines $lines -ItemIds $ids -PageSize 20 -Anchors $anchors
+	.EXAMPLE
+		Get-Help Get-IntunerScreenPageLayout -Full
+	.NOTES
+		This helper only calculates pagination; the caller owns screen state and rendering.
+	.LINK
+		https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_functions
+	#>
+	param(
+		[Parameter(Mandatory)][AllowEmptyCollection()][object[]]$wrappedLines,
+		[Parameter(Mandatory)][AllowEmptyCollection()][string[]]$itemIds,
+		[Parameter(Mandatory)][ValidateRange(1, 32767)][int]$pageSize,
+		[Parameter(Mandatory)][AllowEmptyCollection()][object[]]$anchors,
+		[AllowNull()][object]$oldAnchor,
+		[int]$pageStartLine = 0,
+		[int]$pageIndex = 0
+	)
+
+	if ($null -ne $oldAnchor) {
+		$fallbackIndex = -1
+		for ($anchorIndex = 0; $anchorIndex -lt $anchors.Count; $anchorIndex++) {
+			if ($anchors[$anchorIndex].Block -eq $oldAnchor.Block) {
+				$fallbackIndex = $anchorIndex
+				if ($anchors[$anchorIndex].Offset -ge $oldAnchor.Offset) { break }
+			}
+		}
+		if ($fallbackIndex -ge 0) { $pageStartLine = $fallbackIndex }
+	}
+
+	$items = [System.Collections.Generic.List[object]]::new()
+	$recordCount = 0
+	for ($wrappedIndex = 0; $wrappedIndex -lt $wrappedLines.Count; $wrappedIndex++) {
+		$itemId = $itemIds[$wrappedIndex]
+		if ($items.Count -eq 0 -or $items[$items.Count - 1].Id -ne $itemId) {
+			$recordNumber = 0
+			if ($itemId -match '^table:\d+:record:\d+$') { $recordCount++; $recordNumber = $recordCount }
+			$items.Add([pscustomobject]@{ Id = $itemId; RecordNumber = $recordNumber; Lines = [System.Collections.Generic.List[int]]::new() })
+		}
+		$items[$items.Count - 1].Lines.Add($wrappedIndex)
+	}
+
+	$pages = [System.Collections.Generic.List[object]]::new()
+	$pageLines = [System.Collections.Generic.List[int]]::new()
+	$pageItemNumbers = [System.Collections.Generic.List[int]]::new()
+	$pageItemIds = [System.Collections.Generic.List[string]]::new()
+	foreach ($item in $items) {
+		if ($item.Lines.Count -gt $pageSize) {
+			$lineOffset = 0
+			while ($lineOffset -lt $item.Lines.Count) {
+				if ($pageLines.Count -eq $pageSize) {
+					$pages.Add([pscustomobject]@{ Lines = $pageLines.ToArray(); ItemNumbers = $pageItemNumbers.ToArray(); ItemIds = $pageItemIds.ToArray() })
+					$pageLines = [System.Collections.Generic.List[int]]::new()
+					$pageItemNumbers = [System.Collections.Generic.List[int]]::new()
+					$pageItemIds = [System.Collections.Generic.List[string]]::new()
+				}
+				$lineEnd = [math]::Min($item.Lines.Count, $lineOffset + $pageSize - $pageLines.Count)
+				while ($lineOffset -lt $lineEnd) { $pageLines.Add($item.Lines[$lineOffset]); $lineOffset++ }
+				if ($item.RecordNumber) { $pageItemNumbers.Add($item.RecordNumber) }
+				$pageItemIds.Add([string]$item.Id)
+			}
+			continue
+		}
+		if ($pageLines.Count -gt 0 -and ($pageLines.Count + $item.Lines.Count) -gt $pageSize) {
+			$pages.Add([pscustomobject]@{ Lines = $pageLines.ToArray(); ItemNumbers = $pageItemNumbers.ToArray(); ItemIds = $pageItemIds.ToArray() })
+			$pageLines = [System.Collections.Generic.List[int]]::new()
+			$pageItemNumbers = [System.Collections.Generic.List[int]]::new()
+			$pageItemIds = [System.Collections.Generic.List[string]]::new()
+		}
+		foreach ($lineIndex in $item.Lines) { $pageLines.Add($lineIndex) }
+		if ($item.RecordNumber) { $pageItemNumbers.Add($item.RecordNumber) }
+		$pageItemIds.Add([string]$item.Id)
+	}
+	if ($pageLines.Count -gt 0) { $pages.Add([pscustomobject]@{ Lines = $pageLines.ToArray(); ItemNumbers = $pageItemNumbers.ToArray(); ItemIds = $pageItemIds.ToArray() }) }
+	if ($pages.Count -eq 0) { $pages.Add([pscustomobject]@{ Lines = @(0); ItemNumbers = @(); ItemIds = @('empty') }) }
+	if ($null -ne $oldAnchor) {
+		for ($candidatePage = 0; $candidatePage -lt $pages.Count; $candidatePage++) {
+			if ($pageStartLine -in $pages[$candidatePage].Lines) { $pageIndex = $candidatePage; break }
+		}
+	}
+	$pageIndex = [math]::Max(0, [math]::Min($pageIndex, $pages.Count - 1))
+	$page = $pages[$pageIndex]
+	return [pscustomobject]@{
+		Pages = $pages.ToArray()
+		Page = $page
+		PageIndex = $pageIndex
+		PageSize = $pageSize
+		RecordCount = $recordCount
+		ItemNumbers = @($page.ItemNumbers)
+		ItemIds = @($page.ItemIds)
+		StartLine = [int]$page.Lines[0]
+		Anchor = [string]$page.ItemIds[0]
+	}
+}
+
 function Write-IntunerScreen {
 	<#
 	.SYNOPSIS
@@ -489,80 +604,22 @@ function Write-IntunerScreen {
 	$wrapped = $irWrappedContent.Lines
 	$irWrappedItemIds = $irWrappedContent.ItemIds
 	$irAnchors = $irWrappedContent.Anchors
-	if ($null -ne $irOldAnchor) {
-		$irFallbackIndex = -1
-		for ($irAnchorIndex = 0; $irAnchorIndex -lt $irAnchors.Count; $irAnchorIndex++) {
-			if ($irAnchors[$irAnchorIndex].Block -eq $irOldAnchor.Block) {
-				$irFallbackIndex = $irAnchorIndex
-				if ($irAnchors[$irAnchorIndex].Offset -ge $irOldAnchor.Offset) { break }
-			}
-		}
-		if ($irFallbackIndex -ge 0) { $script:irUiPageStartLine = $irFallbackIndex }
-	}
 	$script:irUiWrappedAnchors = $irAnchors.ToArray()
 	$script:irUiLastContentWidth = $contentWidth
 	$script:irUiLastContentHeight = $irEffectiveBodyHeight
 	$pageSize = [math]::Max(1, $irEffectiveBodyHeight - 1)
-	$irItems = [System.Collections.Generic.List[object]]::new()
-	$irRecordCount = 0
-	for ($irWrappedIndex = 0; $irWrappedIndex -lt $wrapped.Count; $irWrappedIndex++) {
-		$itemId = $irWrappedItemIds[$irWrappedIndex]
-		if ($irItems.Count -eq 0 -or $irItems[$irItems.Count - 1].Id -ne $itemId) {
-			$irRecordNumber = 0
-			if ($itemId -match '^table:\d+:record:\d+$') { $irRecordCount++; $irRecordNumber = $irRecordCount }
-			$irItems.Add([pscustomobject]@{ Id = $itemId; RecordNumber = $irRecordNumber; Lines = [System.Collections.Generic.List[int]]::new() })
-		}
-		$irItems[$irItems.Count - 1].Lines.Add($irWrappedIndex)
-	}
-	$irPages = [System.Collections.Generic.List[object]]::new()
-	$pageLines = [System.Collections.Generic.List[int]]::new()
-	$pageItemNumbers = [System.Collections.Generic.List[int]]::new()
-	$pageItemIds = [System.Collections.Generic.List[string]]::new()
-	for ($irItemIndex = 0; $irItemIndex -lt $irItems.Count; $irItemIndex++) {
-		$item = $irItems[$irItemIndex]
-		if ($item.Lines.Count -gt $pageSize) {
-			$lineOffset = 0
-			while ($lineOffset -lt $item.Lines.Count) {
-				if ($pageLines.Count -eq $pageSize) {
-					$irPages.Add([pscustomobject]@{ Lines = $pageLines.ToArray(); ItemNumbers = $pageItemNumbers.ToArray(); ItemIds = $pageItemIds.ToArray() })
-					$pageLines = [System.Collections.Generic.List[int]]::new()
-					$pageItemNumbers = [System.Collections.Generic.List[int]]::new()
-					$pageItemIds = [System.Collections.Generic.List[string]]::new()
-				}
-				$lineEnd = [math]::Min($item.Lines.Count, $lineOffset + $pageSize - $pageLines.Count)
-				while ($lineOffset -lt $lineEnd) { $pageLines.Add($item.Lines[$lineOffset]); $lineOffset++ }
-				if ($item.RecordNumber) { $pageItemNumbers.Add($item.RecordNumber) }
-				$pageItemIds.Add([string]$item.Id)
-			}
-			continue
-		}
-		if ($pageLines.Count -gt 0 -and ($pageLines.Count + $item.Lines.Count) -gt $pageSize) {
-			$irPages.Add([pscustomobject]@{ Lines = $pageLines.ToArray(); ItemNumbers = $pageItemNumbers.ToArray(); ItemIds = $pageItemIds.ToArray() })
-			$pageLines = [System.Collections.Generic.List[int]]::new()
-			$pageItemNumbers = [System.Collections.Generic.List[int]]::new()
-			$pageItemIds = [System.Collections.Generic.List[string]]::new()
-		}
-		foreach ($lineIndex in $item.Lines) { $pageLines.Add($lineIndex) }
-		if ($item.RecordNumber) { $pageItemNumbers.Add($item.RecordNumber) }
-		$pageItemIds.Add([string]$item.Id)
-	}
-	if ($pageLines.Count -gt 0) { $irPages.Add([pscustomobject]@{ Lines = $pageLines.ToArray(); ItemNumbers = $pageItemNumbers.ToArray(); ItemIds = $pageItemIds.ToArray() }) }
-	if ($irPages.Count -eq 0) { $irPages.Add([pscustomobject]@{ Lines = @(0); ItemNumbers = @(); ItemIds = @('empty') }) }
-	if ($null -ne $irOldAnchor) {
-		for ($irPageIndex = 0; $irPageIndex -lt $irPages.Count; $irPageIndex++) {
-			if ($script:irUiPageStartLine -in $irPages[$irPageIndex].Lines) { $script:irUiPageIndex = $irPageIndex; break }
-		}
-	}
-	$pageCount = $irPages.Count
+	$irPageLayout = Get-IntunerScreenPageLayout -WrappedLines $wrapped -ItemIds $irWrappedItemIds -PageSize $pageSize -Anchors $irAnchors -OldAnchor $irOldAnchor -PageStartLine $script:irUiPageStartLine -PageIndex $script:irUiPageIndex
+	$pageCount = $irPageLayout.Pages.Count
 	$script:irUiPageCount = $pageCount
-	$script:irUiPageSize = $pageSize
-	$script:irUiPageIndex = [math]::Max(0, [math]::Min($script:irUiPageIndex, $pageCount - 1))
+	$script:irUiPageSize = $irPageLayout.PageSize
+	$script:irUiPageIndex = $irPageLayout.PageIndex
 	$page = $script:irUiPageIndex
-	$currentPage = $irPages[$page]
-	$script:irUiPageItemNumbers = @($currentPage.ItemNumbers)
-	$script:irUiPageItemIds = @($currentPage.ItemIds)
-	$script:irUiPageStartLine = [int]$currentPage.Lines[0]
-	$script:irUiPageAnchor = [string]$currentPage.ItemIds[0]
+	$currentPage = $irPageLayout.Page
+	$irRecordCount = $irPageLayout.RecordCount
+	$script:irUiPageItemNumbers = $irPageLayout.ItemNumbers
+	$script:irUiPageItemIds = $irPageLayout.ItemIds
+	$script:irUiPageStartLine = $irPageLayout.StartLine
+	$script:irUiPageAnchor = $irPageLayout.Anchor
 
 	if ($layout.HasSidebar -and -not $irMainMenu) {
 		$irSidebarCursor = [pscustomobject]@{ Row = 6 }

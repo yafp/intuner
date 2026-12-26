@@ -1,6 +1,48 @@
 ﻿
+function Set-MgRequestContext {
+	[CmdletBinding()]
+	param([int]$ClientTimeout, [int]$MaxRetry)
+	$script:irGraphRequestContextProbe = @{ ClientTimeout = $ClientTimeout; MaxRetry = $MaxRetry }
+}
+
+try {
+	Set-IntunerGraphRequestContext
+	if ($script:irGraphRequestContextProbe.ClientTimeout -ne 60 -or $script:irGraphRequestContextProbe.MaxRetry -ne 0) {
+		throw 'Graph SDK requests must use a finite timeout and leave retries to the application.'
+	}
+}
+catch { $failures.Add(('Graph request context core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	$previousIdentity = $script:irGraphCacheIdentity
+	$script:irGraphCacheIdentity = 'account-a'
+	$cache = @{}
+	$written = Invoke-IntunerCache -Action Set -Cache $cache -Key 'devices' -Entry @{ LoadedAtUtc = [datetime]::UtcNow; Items = @('device') }
+	$read = Invoke-IntunerCache -Action Get -Cache $cache -Key 'devices'
+	if (-not $written -or $read.Identity -ne 'account-a' -or $read.Items[0] -ne 'device') {
+		throw 'Cache writes and reads must retain the active Graph account identity.'
+	}
+	if ($null -ne (Invoke-IntunerCache -Action Get -Cache $cache -Key 'devices' -Identity 'account-b') -or $cache.ContainsKey('devices')) {
+		throw 'A cache entry must be removed when read under a different account identity.'
+	}
+	$cache['expired'] = @{ Identity = 'account-a'; LoadedAtUtc = [datetime]::UtcNow.AddMinutes(-3); Value = 'old' }
+	if ($null -ne (Invoke-IntunerCache -Action Get -Cache $cache -Key 'expired') -or $cache.ContainsKey('expired')) {
+		throw 'Expired cache entries must be removed rather than returned.'
+	}
+	if (Invoke-IntunerCache -Action Set -Cache $cache -Key 'wrong-account' -Identity 'account-b' -Entry @{ Value = 'unsafe' }) {
+		throw 'Cache writes must be rejected when the requested identity is not the active account.'
+	}
+	[void](Invoke-IntunerCache -Action Set -Cache $cache -Key 'snapshot' -MaxAgeMinutes 5 -TimestampProperty 'CreatedAtUtc' -Entry @{ CreatedAtUtc = [datetime]::UtcNow; Value = 'complete' })
+	if ((Invoke-IntunerCache -Action Get -Cache $cache -Key 'snapshot' -MaxAgeMinutes 5 -TimestampProperty 'CreatedAtUtc').Value -ne 'complete') {
+		throw 'Cache expiry must use the requested timestamp and lifetime for longer-lived snapshots.'
+	}
+}
+catch { $failures.Add(('Identity-bound cache core regression: {0}' -f $_.Exception.Message)) }
+finally { $script:irGraphCacheIdentity = $previousIdentity }
+
 $previousGraphCacheIdentity = $script:irGraphCacheIdentity
 $previousLookupInventoryCache = $script:irLookupInventoryCache
+$previousReportDeviceCache = $script:irReportDeviceCache
 $previousReportForceDeviceRefresh = $script:irReportForceDeviceRefresh
 try {
 	& {
@@ -16,16 +58,26 @@ try {
 		}
 		$script:irGraphCacheIdentity = 'test'
 		$script:irReportForceDeviceRefresh = $false
+		$script:irReportDeviceCache = @{}
 		$script:irLookupInventoryCache = @{ devices = @{ LoadedAtUtc = [datetime]::UtcNow; Fields = @('id', 'operatingSystem', 'usersLoggedOn'); Items = @(@{ id = 'cached'; operatingSystem = 'Windows' }) } }
-		function Get-GraphCollection { param($Uri) if ($Uri -notlike 'https://graph.microsoft.com/beta/*') { throw 'Expected a beta request.' }; return @{ id = 'fresh' } }
+		$probe = @{ Requests = 0 }
+		function Get-GraphCollection { param($Uri) if ($Uri -notlike 'https://graph.microsoft.com/beta/*') { throw 'Expected a beta request.' }; $probe.Requests++; return @{ id = 'fresh'; operatingSystem = 'Windows' } }
 		$result = @(Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem,usersLoggedOn' -ApiVersion beta)
-		if ($result.Count -ne 1 -or $result[0].id -ne 'fresh') { throw 'Beta reports must not use a v1.0 inventory snapshot.' }
+		$cachedResult = @(Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem,usersLoggedOn' -ApiVersion beta)
+		$script:irReportForceDeviceRefresh = $true
+		$refreshedResult = @(Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem,usersLoggedOn' -ApiVersion beta)
+		if ($result.Count -ne 1 -or $result[0].id -ne 'fresh' -or
+			$cachedResult.Count -ne 1 -or $cachedResult[0].id -ne 'fresh' -or $probe.Requests -ne 2 -or
+			$refreshedResult.Count -ne 1 -or $refreshedResult[0].id -ne 'fresh') {
+			throw 'Beta report snapshots must be reused by API version and refreshed when forced.'
+		}
 	}
 }
 catch { $failures.Add(('Managed-device API version core regression: {0}' -f $_.Exception.Message)) }
 finally {
 	$script:irGraphCacheIdentity = $previousGraphCacheIdentity
 	$script:irLookupInventoryCache = $previousLookupInventoryCache
+	$script:irReportDeviceCache = $previousReportDeviceCache
 	$script:irReportForceDeviceRefresh = $previousReportForceDeviceRefresh
 }
 

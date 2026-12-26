@@ -422,6 +422,87 @@ function Get-IntunerMenuHelp {
 	return $lines -join [Environment]::NewLine
 }
 
+function Complete-IntunerTerminalGuiScreenProjection {
+	<#
+	.SYNOPSIS
+		Completes data-view controls and shortcuts on a projected Terminal.Gui screen.
+	.DESCRIPTION
+		Applies data-view filtering, contextual shortcuts, prompt hints, and unique tab titles after buffer projection.
+	.PARAMETER screen
+		Native screen model populated from the current view buffer.
+	.PARAMETER prompt
+		Current workflow prompt used to identify selection views.
+	.PARAMETER singleKey
+		Indicates the view accepts immediate contextual shortcuts.
+	.PARAMETER liveFilter
+		Indicates that live filtering was requested by the caller.
+	.PARAMETER structuredMenu
+		Indicates the view is represented as a native menu.
+	.PARAMETER reportTitle
+		Report title inferred from the current breadcrumb.
+	.PARAMETER viewParts
+		Current breadcrumb path split into view components.
+	.EXAMPLE
+		Complete-IntunerTerminalGuiScreenProjection -Screen $screen -Prompt 'Search: '
+	.EXAMPLE
+		Get-Help Complete-IntunerTerminalGuiScreenProjection -Full
+	.NOTES
+		This adapter helper changes only the native screen projection, not the underlying view data.
+	.LINK
+		https://tui-cs.github.io/Terminal.Gui/docs/
+	#>
+	param(
+		[Parameter(Mandatory)][object]$screen,
+		[string]$prompt = '',
+		[switch]$singleKey,
+		[switch]$liveFilter,
+		[switch]$structuredMenu,
+		[string]$reportTitle = '',
+		[AllowEmptyCollection()][string[]]$viewParts = @()
+	)
+
+	$isDataView = $script:irUiView -match '^(Search|Global Search|Settings Catalog|Reports ->|Devices|Users|Audit Log ->|Intune Service Health)'
+	if ($isDataView -and -not $structuredMenu -and $screen.Grids.Count -gt 0 -and @($screen.Grids | Where-Object { $_.ActivateMenu }).Count -eq 0) {
+		foreach ($grid in $screen.Grids) {
+			if ($grid.Title -ne 'Profile' -and -not ($script:irUiView -eq 'Reports -> Devices -> Battery -> Windows' -and $grid.Title -eq 'Battery Capacity') -and $grid.Title -notmatch '\(\d+(?: apps)?\)$') { $grid.Title = '{0} ({1})' -f $grid.Title, $grid.Data.Rows.Count }
+		}
+		if ($singleKey) { $screen.LiveFilter = $true }
+		elseif (-not $liveFilter -and @($screen.Grids | Where-Object { $_.ActivateNumber }).Count -gt 0) {
+			$screen.LiveFilter = $true
+			$screen.SeparateLiveFilter = $true
+		}
+	}
+	$numberedActions = @(Get-IntunerNumberedActions -Actions $script:irUiActions.ToArray())
+	$orderedActions = @($numberedActions | Where-Object Group -eq 'Shared' | Sort-Object { @('R', 'C', 'S').IndexOf([string]$_.Key) }) + @($numberedActions | Where-Object Group -ne 'Shared')
+	$screen.Shortcuts = @(foreach ($action in $orderedActions) {
+		$shortcut = $script:irTerminalGuiShortcutType::new()
+		$shortcut.Key = $action.Key
+		$shortcut.Action = $action.OriginalKey
+		$shortcut.Text = $action.Text
+		$shortcut.Group = $action.Group
+		$shortcut
+	})
+	if ($singleKey -and $screen.Shortcuts.Count -gt 0 -and $screen.Prompt -match '^Press ') {
+		$enterHint = [regex]::Match($screen.Prompt, '(?i)\bENTER\s+(?:to|for)\s+([^,:;]+)')
+		$screen.Prompt = if ($enterHint.Success -and $enterHint.Groups[1].Value.Trim() -ne 'return') {
+			'Enter: {0}' -f $enterHint.Groups[1].Value.Trim()
+		} else { '' }
+	}
+	$usedGridTitles = @{}
+	foreach ($grid in $screen.Grids) {
+		$baseTitle = [string]$grid.Title
+		if ([string]::IsNullOrWhiteSpace($baseTitle)) { $baseTitle = 'Results' }
+		$title = $baseTitle
+		$suffix = 2
+		while ($usedGridTitles.ContainsKey($title)) {
+			$title = '{0} ({1})' -f $baseTitle, $suffix
+			$suffix++
+		}
+		$usedGridTitles[$title] = $true
+		$grid.Title = $title
+	}
+}
+
 function Get-IntunerTerminalGuiScreen {
 	<#
 	.SYNOPSIS
@@ -690,46 +771,7 @@ function Get-IntunerTerminalGuiScreen {
 		$menuGrid.MenuHelp = @($script:irUiMenuOptions | ForEach-Object { if ($_.Spacer) { '' } else { Get-IntunerMenuHelp -View $script:irUiView -Option $_ } })
 		$screen.Grids = @($menuGrid) + @($screen.Grids)
 	}
-	$isDataView = $script:irUiView -match '^(Search|Global Search|Settings Catalog|Reports ->|Devices|Users|Audit Log ->|Intune Service Health)'
-	if ($isDataView -and -not $structuredMenu -and $screen.Grids.Count -gt 0 -and @($screen.Grids | Where-Object { $_.ActivateMenu }).Count -eq 0) {
-		foreach ($grid in $screen.Grids) {
-			if ($grid.Title -ne 'Profile' -and -not ($script:irUiView -eq 'Reports -> Devices -> Battery -> Windows' -and $grid.Title -eq 'Battery Capacity') -and $grid.Title -notmatch '\(\d+(?: apps)?\)$') { $grid.Title = '{0} ({1})' -f $grid.Title, $grid.Data.Rows.Count }
-		}
-		if ($singleKey) { $screen.LiveFilter = $true }
-		elseif (-not $liveFilter -and @($screen.Grids | Where-Object { $_.ActivateNumber }).Count -gt 0) {
-			$screen.LiveFilter = $true
-			$screen.SeparateLiveFilter = $true
-		}
-	}
-	$numberedActions = @(Get-IntunerNumberedActions -Actions $script:irUiActions.ToArray())
-	$orderedActions = @($numberedActions | Where-Object Group -eq 'Shared' | Sort-Object { @('R', 'C', 'S').IndexOf([string]$_.Key) }) + @($numberedActions | Where-Object Group -ne 'Shared')
-	$screen.Shortcuts = @(foreach ($action in $orderedActions) {
-		$shortcut = $script:irTerminalGuiShortcutType::new()
-		$shortcut.Key = $action.Key
-		$shortcut.Action = $action.OriginalKey
-		$shortcut.Text = $action.Text
-		$shortcut.Group = $action.Group
-		$shortcut
-	})
-	if ($singleKey -and $screen.Shortcuts.Count -gt 0 -and $screen.Prompt -match '^Press ') {
-		$enterHint = [regex]::Match($screen.Prompt, '(?i)\bENTER\s+(?:to|for)\s+([^,:;]+)')
-		$screen.Prompt = if ($enterHint.Success -and $enterHint.Groups[1].Value.Trim() -ne 'return') {
-			'Enter: {0}' -f $enterHint.Groups[1].Value.Trim()
-		} else { '' }
-	}
-	$usedGridTitles = @{}
-	foreach ($grid in $screen.Grids) {
-		$baseTitle = [string]$grid.Title
-		if ([string]::IsNullOrWhiteSpace($baseTitle)) { $baseTitle = 'Results' }
-		$title = $baseTitle
-		$suffix = 2
-		while ($usedGridTitles.ContainsKey($title)) {
-			$title = '{0} ({1})' -f $baseTitle, $suffix
-			$suffix++
-		}
-		$usedGridTitles[$title] = $true
-		$grid.Title = $title
-	}
+	Complete-IntunerTerminalGuiScreenProjection -Screen $screen -Prompt $prompt -SingleKey:$singleKey -LiveFilter:$liveFilter -StructuredMenu:$structuredMenu -ReportTitle $reportTitle -ViewParts $viewParts
 	return $screen
 }
 

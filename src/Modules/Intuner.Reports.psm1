@@ -161,9 +161,9 @@ function Get-IntunerReportDevices {
 	.SYNOPSIS
 	    Retrieves selected managed-device fields for a report.
 	.DESCRIPTION
-	    Reuses a complete, compatible Devices snapshot when fresh; a report reload bypasses it.
+	    Reuses a complete, compatible identity-bound report snapshot when fresh; snapshots remain separate by API version and report reloads bypass them.
 	.PARAMETER platforms
-	    Operating systems selected for the report.
+	    Operating systems selected for the report; an empty list selects all platforms.
 	.PARAMETER select
 	    Comma-separated fields required by the report.
 	.PARAMETER apiVersion
@@ -173,20 +173,35 @@ function Get-IntunerReportDevices {
 	.EXAMPLE
 	    Get-Help Get-IntunerReportDevices -Full
 	.NOTES
-	    The caller validates permissions. The snapshot is identity-bound by Test-GraphAccess.
+	    The caller validates permissions. Incomplete requests are not cached.
 	.LINK
 	    https://learn.microsoft.com/graph/api/intune-devices-manageddevice-list
 	#>
-	param([Parameter(Mandatory)][string[]]$platforms, [Parameter(Mandatory)][string]$select, [ValidateSet('v1.0', 'beta')][string]$apiVersion = 'v1.0')
+	param([Parameter(Mandatory)][AllowEmptyCollection()][string[]]$platforms, [Parameter(Mandatory)][string]$select, [ValidateSet('v1.0', 'beta')][string]$apiVersion = 'v1.0')
 	$fields = @($select -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-	$cached = $script:irLookupInventoryCache['devices']
-	if ($apiVersion -eq 'v1.0' -and $script:irGraphCacheIdentity -and -not $script:irReportForceDeviceRefresh -and $null -ne $cached -and
-		([datetime]::UtcNow - $cached.LoadedAtUtc).TotalMinutes -ge 0 -and ([datetime]::UtcNow - $cached.LoadedAtUtc).TotalMinutes -lt 2 -and
-		'operatingSystem' -in $cached.Fields -and @($fields | Where-Object { $_ -notin $cached.Fields }).Count -eq 0) {
+	if ($null -eq $script:irReportDeviceCache) { $script:irReportDeviceCache = @{} }
+	$cachePrefix = 'devices:{0}:' -f $apiVersion
+	$cacheKey = $cachePrefix + (@($fields | Sort-Object -Unique) -join ',')
+	$identity = [string]$script:irGraphCacheIdentity
+	$cached = $null
+	foreach ($candidateKey in @($script:irReportDeviceCache.Keys | Where-Object { $_ -like "$cachePrefix*" })) {
+		$candidate = Invoke-IntunerCache -Action Get -Cache $script:irReportDeviceCache -Key $candidateKey -Identity $identity
+		if ($null -ne $candidate -and 'operatingSystem' -in $candidate.Fields -and @($fields | Where-Object { $_ -notin $candidate.Fields }).Count -eq 0) {
+			$cached = $candidate
+			break
+		}
+	}
+	if (-not $script:irReportForceDeviceRefresh -and $null -ne $cached -and
+		'operatingSystem' -in $cached.Fields) {
 		Register-IntunerCachedData -LoadedAtUtc $cached.LoadedAtUtc
+		if ($platforms.Count -eq 0) { return @($cached.Items) }
 		return @($cached.Items | Where-Object { $_.operatingSystem -in $platforms })
 	}
-	Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select $select -ApiVersion $apiVersion)
+	$items = @(Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select $select -ApiVersion $apiVersion))
+	if ($identity) {
+		[void](Invoke-IntunerCache -Action Set -Cache $script:irReportDeviceCache -Key $cacheKey -Identity $identity -Entry @{ LoadedAtUtc = [datetime]::UtcNow; Fields = $fields; Items = $items })
+	}
+	return $items
 }
 
 function Get-IntunerAssignedObjects {
@@ -306,6 +321,7 @@ function Get-IntunerReportRows {
 		$attempt = 0
 		while ($true) {
 			try {
+				Set-IntunerGraphRequestContext
 				$response = Invoke-MgGraphRequest -Method POST -Uri $reportUri -Body ($body | ConvertTo-Json -Depth 6 -Compress) -ContentType 'application/json' -OutputType HttpResponseMessage -ErrorAction Stop
 				break
 			}

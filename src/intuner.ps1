@@ -1,4 +1,4 @@
-﻿# - INTUNER 0.4.20261226-171503: Graph-based Intune reporting and device assistance.
+﻿# - INTUNER 0.4.20261226-222235: Graph-based Intune reporting and device assistance.
 # - Menu-driven search, device/user lookup, reports, audits, hygiene, and service health.
 # - Requires PowerShell 7.6+ and restored Terminal.Gui dependencies; Graph Authentication loads for Graph features.
 # - Graph operations require an active connection and their feature-specific scopes.

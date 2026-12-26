@@ -1,4 +1,22 @@
 try {
+	$wrappedLines = @(0..5 | ForEach-Object { "line$_" })
+	$itemIds = @('table:0:record:1', 'table:0:record:1', 'line:1', 'table:2:record:2', 'table:2:record:2', 'table:2:record:2')
+	$anchors = @(0..5 | ForEach-Object { [pscustomobject]@{ Block = [math]::Floor($_ / 2); Offset = $_ % 2 } })
+	$pageLayout = Get-IntunerScreenPageLayout -WrappedLines $wrappedLines -ItemIds $itemIds -PageSize 3 -Anchors $anchors
+	if ($pageLayout.Pages.Count -ne 2 -or $pageLayout.RecordCount -ne 2 -or
+		($pageLayout.Pages[0].ItemNumbers -join ',') -ne '1' -or
+		($pageLayout.Pages[1].ItemNumbers -join ',') -ne '2') {
+		throw 'Screen pagination must keep short records together and split long records into sequential pages.'
+	}
+	$oldAnchor = [pscustomobject]@{ Block = 2; Offset = 1 }
+	$anchoredPage = Get-IntunerScreenPageLayout -WrappedLines $wrappedLines -ItemIds $itemIds -PageSize 3 -Anchors $anchors -OldAnchor $oldAnchor -PageIndex 0
+	if ($anchoredPage.PageIndex -ne 1 -or $anchoredPage.StartLine -ne 3 -or $anchoredPage.Anchor -ne 'table:2:record:2') {
+		throw 'Screen pagination must retain the selected source location after the content is reflowed.'
+	}
+}
+catch { $failures.Add(('Screen pagination core regression: {0}' -f $_.Exception.Message)) }
+
+try {
 	$irNumbered = @(Get-IntunerNumberedActions -Actions @(
 		[pscustomobject]@{ Key = '1'; Text = 'Existing' }
 		[pscustomobject]@{ Key = 'L'; Text = 'Timeline' }

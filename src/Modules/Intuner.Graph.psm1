@@ -26,6 +26,24 @@ function Get-IntunerGraphEndpoint {
 	return $parsed.GetLeftPart([UriPartial]::Authority).TrimEnd('/')
 }
 
+function Set-IntunerGraphRequestContext {
+	<#
+	.SYNOPSIS
+		Configures bounded Microsoft Graph SDK requests without SDK retries.
+	.DESCRIPTION
+		Sets a 60-second HTTP timeout and disables SDK retries so application-level retry handling remains the only retry policy.
+	.EXAMPLE
+		Set-IntunerGraphRequestContext
+	.EXAMPLE
+		Get-Help Set-IntunerGraphRequestContext -Full
+	.NOTES
+		Call before each Graph SDK request; paginated and batch reads apply the application's bounded transient retry policy.
+	.LINK
+		https://learn.microsoft.com/powershell/module/microsoft.graph.authentication/set-mgrequestcontext
+	#>
+	Set-MgRequestContext -ClientTimeout 60 -MaxRetry 0 -ErrorAction Stop | Out-Null
+}
+
 function Resolve-IntunerGraphUri {
 	<#
 	.SYNOPSIS
@@ -241,6 +259,7 @@ function Get-GraphCollection {
 		$attempt = 0
 		while ($true) {
 			try {
+				Set-IntunerGraphRequestContext
 				$response = Invoke-MgGraphRequest -Method GET -Uri $nextUri -ErrorAction Stop
 				break
 			}
@@ -276,7 +295,7 @@ function New-ManagedDeviceCollectionUri {
 	.DESCRIPTION
 	    Builds a managed-device collection URI and filters at Graph for a single platform.
 	.PARAMETER platforms
-	    Operating-system names selected for this report.
+		    Operating-system names selected for this report; an empty list selects all platforms.
 	.PARAMETER select
 	    Comma-separated Graph property names to request.
 	.PARAMETER apiVersion
@@ -291,7 +310,7 @@ function New-ManagedDeviceCollectionUri {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
 	param(
-		[Parameter(Mandatory)][string[]]$platforms,
+		[Parameter(Mandatory)][AllowEmptyCollection()][string[]]$platforms,
 		[Parameter(Mandatory)][string]$select,
 		[ValidateSet('v1.0', 'beta')][string]$apiVersion = 'v1.0'
 	)
@@ -336,6 +355,7 @@ function Invoke-GraphBatch {
 		$batchRequests = @($requests[$offset..$lastIndex])
 		$body = @{ requests = $batchRequests } | ConvertTo-Json -Depth 8 -Compress
 		$batchUri = '{0}/{1}/$batch' -f (Get-IntunerGraphEndpoint), $apiVersion
+		Set-IntunerGraphRequestContext
 		$batchResponse = Invoke-MgGraphRequest -Method POST -Uri $batchUri -Body $body -ContentType 'application/json' -ErrorAction Stop
 		foreach ($response in @($batchResponse.responses)) {
 			$responses.Add($response)

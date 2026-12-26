@@ -44,7 +44,7 @@ and a consistent responsive console UI.
 </details>
 
 ## VERSION
-0.4.20261226-171503
+0.4.20261226-222235
 
 ## WHY INTUNER
 - **Work faster:** Access Intune information directly from your terminal without navigating multiple portals.
@@ -71,9 +71,17 @@ The following describes the Intuner functionality on a high-level. Only major fu
 - **Intune News**
   - Offers browser links to Microsoft's Intune production news and features in development.
 - **Intune Service Health**
-  - Gives insights about the current health state of the Intune service by Microsoft. Optional desktop notifications can report health-state transitions.
+  - Gives insights about the current health state of the Intune service by Microsoft.
 - **Settings**
-  - The selected terminal theme, optional operation timings, and desktop-notification preferences are saved for the current user and restored on the next launch. Notifications include CSV exports and Intune service-health changes.
+  - The selected terminal theme, optional operation timings, desktop-notification preferences and more are saved for the current user and restored on the next launch. 
+
+
+## QUICKSTART
+Currently Intuner does not yet support an install routine. Therefore you have to
+- Download / unpack the current source
+- Install dependencies by `.\tests\Restore-IntunerTerminalGui.ps1`
+- Start it by `.\src\intuner.ps1`
+
 
 
 ## REQUIREMENTS
@@ -126,13 +134,6 @@ Permissions are checked per feature, so you don’t need every scope below for e
 - `Organization.Read.All`
 - `ServiceHealth.Read.All`
 - `User.Read.All`
-
-## QUICKSTART
-Currently Intuner does not yet support an install routine. Therefore you have to
-- Download / unpack the current source
-- Install dependencies by `.\tests\Restore-IntunerTerminalGui.ps1`
-- Start it by `.\src\intuner.ps1`
-
 
 ## NAVIGATION
 - Menu shortcuts and contextual single-key actions execute without ENTER.

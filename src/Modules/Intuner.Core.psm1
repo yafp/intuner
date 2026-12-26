@@ -551,6 +551,95 @@ function Register-IntunerCachedData {
 	if ($null -eq $script:irUiCachedDataOldestUtc -or $loadedAtUtc -lt $script:irUiCachedDataOldestUtc) { $script:irUiCachedDataOldestUtc = $loadedAtUtc }
 }
 
+function Invoke-IntunerCache {
+	<#
+	.SYNOPSIS
+		Reads, writes, or removes an identity-bound cache entry.
+	.DESCRIPTION
+		Applies a common account-identity and age check to cached Graph data, removing stale entries before returning a miss.
+	.PARAMETER action
+		Cache operation: Get, Set, or Remove.
+	.PARAMETER cache
+		Hashtable storing cache entries by key.
+	.PARAMETER key
+		Cache entry key.
+	.PARAMETER identity
+		Active Graph account identity that owns the entry; defaults to the current session identity.
+	.PARAMETER maxAgeMinutes
+		Maximum age allowed for a cached entry.
+	.PARAMETER entry
+		Hashtable to store when Action is Set.
+	.PARAMETER timestampProperty
+		Entry property containing its UTC creation time.
+	.EXAMPLE
+		$entry = Invoke-IntunerCache -Action Get -Cache $cache -Key 'devices'
+	.EXAMPLE
+		Invoke-IntunerCache -Action Set -Cache $cache -Key 'devices' -Entry @{ Items = $devices; LoadedAtUtc = [datetime]::UtcNow }
+	.NOTES
+		Graph results are cached only when the active account identity is known and unchanged.
+	.LINK
+		https://learn.microsoft.com/graph/best-practices-concept
+	#>
+	param(
+		[Parameter(Mandatory)][ValidateSet('Get', 'Set', 'Remove')][string]$action,
+		[Parameter(Mandatory)][hashtable]$cache,
+		[Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$key,
+		[string]$identity = [string]$script:irGraphCacheIdentity,
+		[ValidateRange(0.01, 1440)][double]$maxAgeMinutes = 2,
+		[AllowNull()][object]$entry,
+		[ValidateNotNullOrEmpty()][string]$timestampProperty = 'LoadedAtUtc'
+	)
+
+	if ($action -eq 'Remove') {
+		$cache.Remove($key)
+		return
+	}
+	if ($action -eq 'Set') {
+		if ([string]::IsNullOrWhiteSpace($identity) -or $identity -cne [string]$script:irGraphCacheIdentity) { return $false }
+		if ($entry -isnot [System.Collections.IDictionary]) { throw 'Cache entries must be dictionaries.' }
+		if (-not $entry.Contains($timestampProperty)) { $entry[$timestampProperty] = [datetime]::UtcNow }
+		$loadedAtUtc = [datetime]::MinValue
+		if (-not [datetime]::TryParse([string]$entry[$timestampProperty], [ref]$loadedAtUtc)) { return $false }
+		$age = [datetime]::UtcNow - $loadedAtUtc
+		if ($age.TotalMinutes -lt 0 -or $age.TotalMinutes -ge $maxAgeMinutes) { return $false }
+		$entry['Identity'] = $identity
+		$cache[$key] = $entry
+		return $true
+	}
+
+	if (-not $cache.ContainsKey($key)) { return }
+	$cached = $cache[$key]
+	if ([string]::IsNullOrWhiteSpace($identity) -or $identity -cne [string]$script:irGraphCacheIdentity -or $null -eq $cached) {
+		$cache.Remove($key)
+		return
+	}
+	$cachedIdentity = if ($cached -is [System.Collections.IDictionary]) {
+		if ($cached.Contains('Identity')) { [string]$cached['Identity'] } else { '' }
+	}
+	else {
+		$identityProperty = $cached.PSObject.Properties['Identity']
+		if ($null -ne $identityProperty) { [string]$identityProperty.Value } else { '' }
+	}
+	$loadedAt = if ($cached -is [System.Collections.IDictionary]) {
+		if ($cached.Contains($timestampProperty)) { $cached[$timestampProperty] } else { $null }
+	}
+	else {
+		$timestamp = $cached.PSObject.Properties[$timestampProperty]
+		if ($null -ne $timestamp) { $timestamp.Value } else { $null }
+	}
+	$loadedAtUtc = [datetime]::MinValue
+	if ($cachedIdentity -cne $identity -or $null -eq $loadedAt -or -not [datetime]::TryParse([string]$loadedAt, [ref]$loadedAtUtc)) {
+		$cache.Remove($key)
+		return
+	}
+	$age = [datetime]::UtcNow - $loadedAtUtc
+	if ($age.TotalMinutes -lt 0 -or $age.TotalMinutes -ge $maxAgeMinutes) {
+		$cache.Remove($key)
+		return
+	}
+	return $cached
+}
+
 function Invoke-WithSpinner {
 	<#
 	.SYNOPSIS

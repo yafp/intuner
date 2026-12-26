@@ -1,5 +1,54 @@
 ﻿#requires -Version 7.6
 
+function Get-IntunerLoggedOnUsers {
+	<#
+	.SYNOPSIS
+		Retrieves logged-on-user details for selected managed devices.
+	.DESCRIPTION
+		Loads the beta usersLoggedOn property only for devices requested by a report drill-down and returns per-device errors separately.
+	.PARAMETER devices
+		Selected managed devices with IDs.
+	.EXAMPLE
+		Get-IntunerLoggedOnUsers -Devices $selectedDevices
+	.EXAMPLE
+		Get-Help Get-IntunerLoggedOnUsers -Full
+	.NOTES
+		The caller validates Graph access and decides how to present incomplete device details.
+	.LINK
+		https://learn.microsoft.com/graph/api/intune-devices-manageddevice-get?view=graph-rest-beta
+	#>
+	param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$devices)
+
+	$requests = [System.Collections.Generic.List[object]]::new()
+	$warnings = [System.Collections.Generic.List[string]]::new()
+	foreach ($device in $devices) {
+		$deviceId = [string]$device.id
+		if ([string]::IsNullOrWhiteSpace($deviceId)) {
+			$warnings.Add('Logged-on-user details unavailable for a device without an ID.')
+			continue
+		}
+		$requests.Add(@{
+			DeviceId = $deviceId
+			Single = $true
+			Url = '/deviceManagement/managedDevices/{0}?$select=id,usersLoggedOn' -f [uri]::EscapeDataString($deviceId)
+		})
+	}
+	$usersByDeviceId = @{}
+	foreach ($result in @(Get-IntunerBatchCollections -Collections $requests.ToArray() -ApiVersion 'beta')) {
+		$deviceId = [string]$result.Request.DeviceId
+		if ($result.Errors.Count -gt 0) {
+			$warnings.Add(('Logged-on-user details unavailable for {0}: {1}' -f $deviceId, ($result.Errors -join '; ')))
+			continue
+		}
+		if ($result.Items.Count -ne 1 -or $null -eq $result.Items[0]) {
+			$warnings.Add(('Graph returned no logged-on-user details for {0}.' -f $deviceId))
+			continue
+		}
+		$usersByDeviceId[$deviceId] = @($result.Items[0].usersLoggedOn)
+	}
+	return [pscustomobject]@{ UsersByDeviceId = $usersByDeviceId; Warnings = $warnings.ToArray() }
+}
+
 function Show-DeviceComplianceReport {
 	<#
 	.SYNOPSIS
@@ -82,7 +131,7 @@ function Show-OsVersionsReport {
 	.SYNOPSIS
 	    Counts friendly OS release labels within each selected platform.
 	.DESCRIPTION
-	    Counts friendly OS release labels within each selected platform and lets a selected version open its managed devices with last sign-in and sync timestamps. Uses Graph beta for usersLoggedOn, checks Graph access before queries, and offers reload or ENTER/ESC to return.
+	    Counts friendly OS release labels within each selected platform and lets a selected version open its managed devices with last sign-in and sync timestamps. Loads Graph beta usersLoggedOn details only for devices selected in a drill-down, checks Graph access before queries, and offers reload or ENTER/ESC to return.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-OsVersionsReport }
 	.EXAMPLE
@@ -101,7 +150,7 @@ function Show-OsVersionsReport {
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-IntunerReportDevices -Platforms $platforms -Select 'id,deviceName,operatingSystem,osVersion,lastSyncDateTime,usersLoggedOn' -ApiVersion 'beta'
+			Get-IntunerReportDevices -Platforms $platforms -Select 'id,deviceName,operatingSystem,osVersion,lastSyncDateTime' -ApiVersion 'beta'
 		})
 	}
 	catch {
@@ -111,6 +160,7 @@ function Show-OsVersionsReport {
 	}
 
 	Show-IntunerHeader -View ('Reports -> Devices -> OS Versions -> {0}' -f ($platforms -join ', '))
+	$loggedOnUsersByDeviceId = @{}
 	foreach ($platform in $platforms) {
 		$platformDevices = @($devices | Where-Object { $_.operatingSystem -ieq $platform })
 		$total = $platformDevices.Count
@@ -139,10 +189,19 @@ function Show-OsVersionsReport {
 				else {
 					@($platformDevices | Where-Object { (Get-OsVersionLabel -OperatingSystem $_.operatingSystem -Version $_.osVersion) -eq $version })
 				}
+				$missingLoggedOnDetails = @($selectedDevices | Where-Object { -not $loggedOnUsersByDeviceId.ContainsKey([string]$_.id) })
+				$loggedOnWarnings = @()
+				if ($missingLoggedOnDetails.Count -gt 0) {
+					$loggedOnDetails = Invoke-WithSpinner -Action { Get-IntunerLoggedOnUsers -Devices $missingLoggedOnDetails }
+					foreach ($deviceId in $loggedOnDetails.UsersByDeviceId.Keys) {
+						$loggedOnUsersByDeviceId[$deviceId] = @($loggedOnDetails.UsersByDeviceId[$deviceId])
+					}
+					$loggedOnWarnings = @($loggedOnDetails.Warnings)
+				}
 				$deviceRows = @($selectedDevices | ForEach-Object {
 					$device = $_
 					$lastSignIn = [DateTimeOffset]::MinValue
-					foreach ($loggedOnUser in @($device.usersLoggedOn)) {
+					foreach ($loggedOnUser in @($loggedOnUsersByDeviceId[[string]$device.id])) {
 						$loggedOnAt = [DateTimeOffset]::MinValue
 						if ([DateTimeOffset]::TryParse([string]$loggedOnUser.lastLogOnDateTime, [ref]$loggedOnAt) -and $loggedOnAt -gt $lastSignIn) {
 							$lastSignIn = $loggedOnAt
@@ -157,6 +216,7 @@ function Show-OsVersionsReport {
 					}
 				})
 				Show-IntunerReportList -View ('Reports -> Devices -> OS Versions -> {0} -> {1} devices' -f $platform, $version) -Rows $deviceRows -Property @('DeviceName', 'LastSignInDateTime', 'LastSyncDateTime')
+				if ($loggedOnWarnings.Count -gt 0) { Write-IntunerReportWarnings -Warnings $loggedOnWarnings }
 				continue
 			}
 		}
@@ -785,7 +845,7 @@ function Show-PrimaryUserNotEqualLastLoggedInReport {
 
 	try {
 		$devices = @(Invoke-WithSpinner -Action {
-			Get-GraphCollection -Uri 'https://graph.microsoft.com/beta/deviceManagement/managedDevices?$select=id,deviceName,operatingSystem,userId,userPrincipalName,userDisplayName,usersLoggedOn'
+			Get-IntunerReportDevices -Platforms @() -Select 'id,deviceName,operatingSystem,userId,userPrincipalName,userDisplayName,usersLoggedOn' -ApiVersion 'beta'
 		})
 	}
 	catch {

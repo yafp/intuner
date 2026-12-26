@@ -173,7 +173,6 @@ function Invoke-UserLookup {
 			Write-Host
 		}
 		$detailCache = @{}
-		$detailCacheIdentity = $script:irGraphCacheIdentity
 		$actionResults = [ordered]@{}
 		$selectedActionTab = 'Profile'
 		while ($true) {
@@ -201,16 +200,17 @@ function Invoke-UserLookup {
 			if ($action -eq 'D') {
 				if (-not (Test-GraphAccess -RequiredScopes $script:userLookupScopes)) { continue }
 				try {
-					if (-not $script:irGraphCacheIdentity -or $detailCacheIdentity -ne $script:irGraphCacheIdentity) { $detailCache = @{}; $detailCacheIdentity = $script:irGraphCacheIdentity }
+					$detailCacheIdentity = [string]$script:irGraphCacheIdentity
 					$startedAtUtc = [datetime]::UtcNow
-					if ($detailCacheIdentity -and $detailCache.Devices -and ($startedAtUtc - $detailCache.Devices.LoadedAtUtc).TotalMinutes -lt 2) {
-						Register-IntunerCachedData -LoadedAtUtc $detailCache.Devices.LoadedAtUtc
-						$data = $detailCache.Devices.Data
+					$cachedDevices = Invoke-IntunerCache -Action Get -Cache $detailCache -Key 'Devices' -Identity $detailCacheIdentity
+					if ($null -ne $cachedDevices) {
+						Register-IntunerCachedData -LoadedAtUtc $cachedDevices.LoadedAtUtc
+						$data = $cachedDevices.Data
 					}
 					else {
 						$data = Invoke-WithSpinner -Action { Get-IntunerUserDevices -User $user }
-						if ($detailCacheIdentity -and $script:irGraphCacheIdentity -eq $detailCacheIdentity -and $data.Warnings.Count -eq 0 -and ([datetime]::UtcNow - $startedAtUtc).TotalMinutes -lt 2) {
-							$detailCache.Devices = @{ LoadedAtUtc = $startedAtUtc; Data = $data }
+						if ($data.Warnings.Count -eq 0) {
+							[void](Invoke-IntunerCache -Action Set -Cache $detailCache -Key 'Devices' -Identity $detailCacheIdentity -Entry @{ LoadedAtUtc = $startedAtUtc; Data = $data })
 						}
 					}
 					$deviceSummary = if ($data.Warnings.Count -gt 0) { 'Associated devices: {0} returned (incomplete; see warnings)' -f $data.Rows.Count }
@@ -249,18 +249,17 @@ function Invoke-UserLookup {
 				continue
 			}
 			try {
-				if (-not $script:irGraphCacheIdentity -or $detailCacheIdentity -ne $script:irGraphCacheIdentity) { $detailCache = @{}; $detailCacheIdentity = $script:irGraphCacheIdentity }
+				$detailCacheIdentity = [string]$script:irGraphCacheIdentity
 				$licenseUri = 'https://graph.microsoft.com/v1.0/users/{0}/licenseDetails?$select=skuPartNumber,skuId,servicePlans' -f [uri]::EscapeDataString([string]$user.id)
 				$startedAtUtc = [datetime]::UtcNow
-				if ($detailCacheIdentity -and $detailCache.Licenses -and ($startedAtUtc - $detailCache.Licenses.LoadedAtUtc).TotalMinutes -lt 2) {
-					Register-IntunerCachedData -LoadedAtUtc $detailCache.Licenses.LoadedAtUtc
-					$licenseDetails = @($detailCache.Licenses.Data)
+				$cachedLicenses = Invoke-IntunerCache -Action Get -Cache $detailCache -Key 'Licenses' -Identity $detailCacheIdentity
+				if ($null -ne $cachedLicenses) {
+					Register-IntunerCachedData -LoadedAtUtc $cachedLicenses.LoadedAtUtc
+					$licenseDetails = @($cachedLicenses.Data)
 				}
 				else {
 					$licenseDetails = @(Invoke-WithSpinner -Action { Get-GraphCollection -Uri $licenseUri })
-					if ($detailCacheIdentity -and $script:irGraphCacheIdentity -eq $detailCacheIdentity -and ([datetime]::UtcNow - $startedAtUtc).TotalMinutes -lt 2) {
-						$detailCache.Licenses = @{ LoadedAtUtc = $startedAtUtc; Data = $licenseDetails }
-					}
+					[void](Invoke-IntunerCache -Action Set -Cache $detailCache -Key 'Licenses' -Identity $detailCacheIdentity -Entry @{ LoadedAtUtc = $startedAtUtc; Data = $licenseDetails })
 				}
 				$licenseReference = @()
 				$referenceError = ''

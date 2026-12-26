@@ -329,7 +329,7 @@ try {
 		$probe = @{ Uris = [collections.generic.list[string]]::new() }
 		$script:irGraphCacheIdentity = 'identity'
 		$fields = 'id,deviceName,serialNumber,operatingSystem,model,complianceState,lastSyncDateTime,azureADDeviceId,userId,userPrincipalName'
-		$script:irLookupInventoryCache = @{ devices = @{ LoadedAtUtc = [datetime]::UtcNow; Fields = @($fields -split ','); Items = @(@{ id = '1'; deviceName = 'Cache'; userId = 'user' }) } }
+		$script:irLookupInventoryCache = @{ devices = @{ Identity = 'identity'; LoadedAtUtc = [datetime]::UtcNow; Fields = @($fields -split ','); Items = @(@{ id = '1'; deviceName = 'Cache'; userId = 'user' }) } }
 		function Get-MgContext { @{ Scopes = @('DeviceManagementManagedDevices.Read.All') } }
 		function Get-GraphCollection { param($Uri) $probe.Uris.Add($Uri); if ($Uri -match '/deviceManagement/managedDevices\?') { return @(@{ id = '2'; deviceName = 'Fresh'; userId = 'user' }) }; return @() }
 		function Get-GraphErrorDetail { param($ErrorRecord) $ErrorRecord.Exception.Message }
@@ -511,12 +511,13 @@ catch { $failures.Add(('Merged app report core regression: {0}' -f $_.Exception.
 
 try {
 	& {
-		foreach ($name in @('Show-HardwareModelsReport', 'Show-OsVersionsReport')) { $irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
+		foreach ($name in @('Show-HardwareModelsReport', 'Show-OsVersionsReport', 'Get-IntunerLoggedOnUsers')) { $irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
 		$irOutput = [collections.generic.list[string]]::new()
 		$irTabTitles = [collections.generic.list[string]]::new()
 		$irDeviceDetails = [collections.generic.list[object]]::new()
 		$irDeviceSelects = [collections.generic.list[string]]::new()
 		$irDeviceApiVersions = [collections.generic.list[string]]::new()
+		$irLoggedOnRequests = [collections.generic.list[object]]::new()
 		function Test-GraphAccess { param($RequiredScopes) return $true }
 		function Read-IntunerPlatformSelection { param($ReportName) return 'Windows' }
 		function New-ManagedDeviceCollectionUri { param($Platforms, $Select) return 'devices' }
@@ -546,20 +547,39 @@ try {
 		if ($irTabTitles.Count -ne 1 -or $irTabTitles[0] -ne 'Windows (2)') { throw 'Hardware tabs must identify their platform and device count.' }
 		$irOutput.Clear(); $irTabTitles.Clear()
 		function Read-IntunerPlatformSelection { param($ReportName, [switch]$AllowMultiple) return @('Windows', 'iOS') }
+		$irOsDevices = @(
+			@{ id = 'win-1'; deviceName = 'PC-10-A'; operatingSystem = 'Windows'; osVersion = '10'; lastSyncDateTime = '2026-12-02T10:00:00Z' },
+			@{ id = 'win-2'; deviceName = 'PC-10-B'; operatingSystem = 'Windows'; osVersion = '10'; lastSyncDateTime = '2026-12-02T11:00:00Z' },
+			@{ id = 'win-3'; deviceName = 'PC-11'; operatingSystem = 'Windows'; osVersion = '11'; lastSyncDateTime = '2026-12-01T10:00:00Z' },
+			@{ id = 'ios-1'; deviceName = 'Phone-17'; operatingSystem = 'iOS'; osVersion = '17'; lastSyncDateTime = '2026-12-01T10:00:00Z' }
+		)
+		$irLoggedOnById = @{
+			'win-1' = @(@{ lastLogOnDateTime = '2026-12-01T10:00:00Z' })
+			'win-2' = @(@{ lastLogOnDateTime = '2026-12-02T09:00:00Z' })
+			'win-3' = @()
+			'ios-1' = @()
+		}
 		function Get-GraphCollection {
 			param($Uri)
 			return @(
-				@{ id = 'win-1'; deviceName = 'PC-10-A'; operatingSystem = 'Windows'; osVersion = '10'; lastSyncDateTime = '2026-12-02T10:00:00Z'; usersLoggedOn = @(@{ lastLogOnDateTime = '2026-12-01T10:00:00Z' }) },
-				@{ id = 'win-2'; deviceName = 'PC-10-B'; operatingSystem = 'Windows'; osVersion = '10'; lastSyncDateTime = '2026-12-02T11:00:00Z'; usersLoggedOn = @(@{ lastLogOnDateTime = '2026-12-02T09:00:00Z' }) },
-				@{ id = 'win-3'; deviceName = 'PC-11'; operatingSystem = 'Windows'; osVersion = '11'; lastSyncDateTime = '2026-12-01T10:00:00Z'; usersLoggedOn = @() },
-				@{ id = 'ios-1'; deviceName = 'Phone-17'; operatingSystem = 'iOS'; osVersion = '17'; lastSyncDateTime = '2026-12-01T10:00:00Z'; usersLoggedOn = @() }
+				@{ operatingSystem = 'Windows'; manufacturer = 'Vendor A'; model = 'Model X' },
+				@{ operatingSystem = 'Windows'; manufacturer = 'Vendor B'; model = 'Model X' }
 			)
+		}
+		function Get-IntunerReportDevices { param($Platforms, $Select, $ApiVersion = 'v1.0') $irDeviceSelects.Add($Select); $irDeviceApiVersions.Add($ApiVersion); if ($Select -match 'manufacturer') { return @(Get-GraphCollection -Uri 'devices') }; return $irOsDevices }
+		function Get-IntunerBatchCollections {
+			param($Collections, $ApiVersion)
+			foreach ($request in $Collections) {
+				$irLoggedOnRequests.Add($request)
+				[pscustomobject]@{ Request = $request; Items = @(@{ usersLoggedOn = $irLoggedOnById[$request.DeviceId] }); Errors = @() }
+			}
 		}
 		function Get-OsVersionLabel { param($OperatingSystem, $Version) return $Version }
 		function Write-IntunerTable { param($Rows, $Property, $TabTitle, [switch]$ActivateEnter) $irTabTitles.Add([string]$TabTitle); $irOutput.Add($TabTitle); foreach ($row in $Rows) { $irOutput.Add(('{0}:{1}' -f $row.Version, $row.Devices)) } }
 		Show-OsVersionsReport
 		if (($irOutput -join '|') -ne 'Windows (2)|Overall devices:3|10:2|11:1|iOS (1)|Overall devices:1|17:1' -or ($irTabTitles -join '|') -ne 'Windows (2)|iOS (1)') { throw 'OS Versions must render one platform-specific table with the distinct OS-version count in its title.' }
-		if ($irDeviceSelects[-1] -ne 'id,deviceName,operatingSystem,osVersion,lastSyncDateTime,usersLoggedOn' -or $irDeviceApiVersions[-1] -ne 'beta' -or
+		if ($irDeviceSelects[-1] -ne 'id,deviceName,operatingSystem,osVersion,lastSyncDateTime' -or $irDeviceApiVersions[-1] -ne 'beta' -or
+			$irLoggedOnRequests.Count -ne 2 -or @($irLoggedOnRequests | Where-Object { -not $_.Single -or $_.Url -notmatch '\$select=id,usersLoggedOn' }).Count -ne 0 -or
 			$irDeviceDetails.Count -ne 1 -or $irDeviceDetails[0].Rows.Count -ne 2 -or
 			($irDeviceDetails[0].Rows.DeviceName -join ',') -ne 'PC-10-A,PC-10-B' -or
 			$irDeviceDetails[0].Rows[0].LastSignInDateTime -ne '2026-12-01T10:00:00.0000000+00:00' -or
@@ -742,7 +762,7 @@ try {
 		if ($functionBodies['Get-IntunerHygieneData'] -notmatch 'Get-IntunerBatchCollections -Collections \$groupRequests') { throw 'Hygiene group-membership probes must use retry-aware batching.' }
 		$irAssignmentBody = $functionBodies['Get-IntunerDeviceAssignments']
 		$irMembershipIndex = $irAssignmentBody.IndexOf('memberOf')
-		$irSnapshotIndex = $irAssignmentBody.IndexOf('$inventorySnapshot = $script:irDeviceAssignmentCategorySnapshots')
+		$irSnapshotIndex = $irAssignmentBody.IndexOf('$inventorySnapshot = Invoke-IntunerCache')
 		if ($irMembershipIndex -lt 0 -or $irSnapshotIndex -le $irMembershipIndex) { throw 'Device and user memberships must be refreshed before assignment inventories are reused.' }
 		if ($functionBodies['Invoke-DeviceLookup'] -match 'userExperienceAnalyticsDeviceScores|Write-EndpointAnalyticsScore') { throw 'Endpoint Analytics must not load in the basic Devices view.' }
 		$irAuditViews = @(Get-IntunerAuditViews)

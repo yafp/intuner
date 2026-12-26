@@ -1,5 +1,12 @@
 # INTUNER - CHANGELOG.md
 
+## VERSION 0.4.20261226-222235
+- [#94](https://github.com/yafp/intuner/issues/94) - Split long UI rendering functions into focused helpers.
+- [#93](https://github.com/yafp/intuner/issues/93) - Centralize identity-bound cache reads, writes, and expiry.
+- [#87](https://github.com/yafp/intuner/issues/87) - Reuse compatible device report snapshots in the primary-user mismatch report.
+- [#86](https://github.com/yafp/intuner/issues/86) - Load logged-on users only for selected OS-version drill-down devices.
+- [#83](https://github.com/yafp/intuner/issues/83) - Bound Graph request timeouts and disable SDK retries to avoid multiplying application retries.
+
 ## VERSION 0.4.20261226-171503
 - Removing 7 no longer needed packages
 

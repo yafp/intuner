@@ -27,15 +27,16 @@ function Get-IntunerLookupInventory {
 	#>
 	param([Parameter(Mandatory)][ValidateSet('users', 'devices')][string]$collection, [Parameter(Mandatory)][string]$select)
 	$requestedFields = @($select -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-	$cached = $script:irLookupInventoryCache[$collection]
-	if ($null -ne $cached -and ([datetime]::UtcNow - $cached.LoadedAtUtc).TotalMinutes -lt 2 -and @($requestedFields | Where-Object { $_ -notin $cached.Fields }).Count -eq 0) {
+	$identity = [string]$script:irGraphCacheIdentity
+	$cached = Invoke-IntunerCache -Action Get -Cache $script:irLookupInventoryCache -Key $collection -Identity $identity
+	if ($null -ne $cached -and @($requestedFields | Where-Object { $_ -notin $cached.Fields }).Count -eq 0) {
 		Register-IntunerCachedData -LoadedAtUtc $cached.LoadedAtUtc
 		return $cached.Items
 	}
 	$path = if ($collection -eq 'users') { 'users' } else { 'deviceManagement/managedDevices' }
 	$startedAtUtc = [datetime]::UtcNow
 	$items = @(Get-GraphCollection -Uri ('https://graph.microsoft.com/v1.0/{0}?$select={1}' -f $path, $select))
-	$script:irLookupInventoryCache[$collection] = @{ LoadedAtUtc = $startedAtUtc; Fields = $requestedFields; Items = $items }
+	[void](Invoke-IntunerCache -Action Set -Cache $script:irLookupInventoryCache -Key $collection -Identity $identity -Entry @{ LoadedAtUtc = $startedAtUtc; Fields = $requestedFields; Items = $items })
 	return $items
 }
 
@@ -197,8 +198,8 @@ function Add-IntunerDeviceAppStates {
 	$staged = @{}
 	$requests = @(foreach ($id in @($assignmentData.Rows | Where-Object { $_.Category -eq 'Apps' -and $_.Id } | Select-Object -ExpandProperty Id -Unique)) {
 		$id = [string]$id
-		$cached = $script:irDeviceAppStateCache.Entries[$id]
-		if ($identity -and $null -ne $cached -and ($startedAtUtc - $cached.LoadedAtUtc).TotalMinutes -lt 2) {
+		$cached = Invoke-IntunerCache -Action Get -Cache $script:irDeviceAppStateCache.Entries -Key $id -Identity $identity
+		if ($null -ne $cached) {
 			Register-IntunerCachedData -LoadedAtUtc $cached.LoadedAtUtc
 			$states[$id] = $cached.State
 		}
@@ -223,8 +224,8 @@ function Add-IntunerDeviceAppStates {
 		}
 		$reported = @($staged[$id] | Sort-Object -Unique)
 		$states[$id] = if ($reported.Count) { $reported -join ', ' } else { 'Not reported' }
-		if ($identity -and $script:irGraphCacheIdentity -eq $identity -and ([datetime]::UtcNow - $startedAtUtc).TotalMinutes -lt 2) {
-			$script:irDeviceAppStateCache.Entries[$id] = @{ LoadedAtUtc = $startedAtUtc; State = $states[$id] }
+		if ($identity -and $script:irGraphCacheIdentity -eq $identity) {
+			[void](Invoke-IntunerCache -Action Set -Cache $script:irDeviceAppStateCache.Entries -Key $id -Identity $identity -Entry @{ LoadedAtUtc = $startedAtUtc; State = $states[$id] })
 		}
 	}
 	foreach ($row in @($assignmentData.Rows | Where-Object { $_.Category -eq 'Apps' })) {
@@ -255,8 +256,8 @@ function Get-IntunerDeviceComplianceDiagnostics {
 	#>
 	param([Parameter(Mandatory)][object]$device, [Parameter(Mandatory)][hashtable]$cache)
 	$identity = [string]$script:irGraphCacheIdentity
-	$cached = $cache['ComplianceDiagnostics']
-	if ($null -ne $cached -and $cached.Identity -eq $identity -and ([datetime]::UtcNow - $cached.LoadedAtUtc).TotalMinutes -lt 2) {
+	$cached = Invoke-IntunerCache -Action Get -Cache $cache -Key 'ComplianceDiagnostics' -Identity $identity
+	if ($null -ne $cached) {
 		Register-IntunerCachedData -LoadedAtUtc $cached.LoadedAtUtc
 		return $cached.Data
 	}
@@ -322,7 +323,7 @@ function Get-IntunerDeviceComplianceDiagnostics {
 	}
 
 	$data = [pscustomobject]@{ PolicyRecords = $records.ToArray(); Warnings = $warnings.ToArray(); Available = $true }
-	$cache['ComplianceDiagnostics'] = @{ Identity = $identity; LoadedAtUtc = [datetime]::UtcNow; Data = $data }
+	[void](Invoke-IntunerCache -Action Set -Cache $cache -Key 'ComplianceDiagnostics' -Identity $identity -Entry @{ LoadedAtUtc = [datetime]::UtcNow; Data = $data })
 	return $data
 }
 
@@ -391,6 +392,7 @@ function Show-IntunerDeviceHealthCheck {
 				$encodedDeviceId = [uri]::EscapeDataString($entraDeviceId.ToString())
 				$directoryDevice = Invoke-WithSpinner -Action {
 					$uri = Resolve-IntunerGraphUri -Uri "https://graph.microsoft.com/v1.0/devices(deviceId='$encodedDeviceId')?`$select=id,accountEnabled,trustType" -AllowGlobalTemplate
+					Set-IntunerGraphRequestContext
 					Invoke-MgGraphRequest -Method GET -Uri $uri -ErrorAction Stop
 				}
 			}
@@ -664,6 +666,7 @@ function Get-IntunerDeviceTimeline {
 	if (Test-GraphAccess -RequiredScopes $script:deviceLookupScopes -NoWaitOnMissingScopes) {
 		try {
 			$uri = Resolve-IntunerGraphUri -Uri ('https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/{0}?$select=lastSyncDateTime,deviceActionResults' -f [uri]::EscapeDataString([string]$device.id)) -AllowGlobalTemplate
+			Set-IntunerGraphRequestContext
 			$details = Invoke-MgGraphRequest -Method GET -Uri $uri -ErrorAction Stop
 			if ($null -eq $details) { throw 'Graph returned no managed-device details.' }
 			foreach ($property in @('lastSyncDateTime', 'deviceActionResults')) {
@@ -773,6 +776,7 @@ function Invoke-DeviceLookup {
 				$hardwareDetails = Invoke-WithSpinner -Action {
 					$encodedDeviceId = [uri]::EscapeDataString([string]$device.id)
 					$uri = Resolve-IntunerGraphUri -Uri "https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/$($encodedDeviceId)?`$select=physicalMemoryInBytes,totalStorageSpaceInBytes,freeStorageSpaceInBytes,isEncrypted,partnerReportedThreatState,deviceHealthAttestationState,deviceActionResults" -AllowGlobalTemplate
+					Set-IntunerGraphRequestContext
 					Invoke-MgGraphRequest -Method GET -Uri $uri -ErrorAction Stop
 				}
 			}
@@ -838,10 +842,10 @@ function Invoke-DeviceLookup {
 						$policyCacheIdentity = $script:irGraphCacheIdentity
 					}
 					try {
-						$cachedPolicy = $policyCache[$statePath]
-						if ($null -eq $cachedPolicy -or ([datetime]::UtcNow - $cachedPolicy.LoadedAtUtc).TotalMinutes -ge 2) {
+						$cachedPolicy = Invoke-IntunerCache -Action Get -Cache $policyCache -Key $statePath -Identity $policyCacheIdentity
+						if ($null -eq $cachedPolicy) {
 							$policyStates = @(Invoke-WithSpinner -Action { Get-GraphCollection -Uri "https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/$($device.id)/$statePath" -RetryThrottle })
-							$policyCache[$statePath] = @{ LoadedAtUtc = [datetime]::UtcNow; States = $policyStates }
+							[void](Invoke-IntunerCache -Action Set -Cache $policyCache -Key $statePath -Identity $policyCacheIdentity -Entry @{ LoadedAtUtc = [datetime]::UtcNow; States = $policyStates })
 						}
 						else {
 							Register-IntunerCachedData -LoadedAtUtc $cachedPolicy.LoadedAtUtc
@@ -926,6 +930,7 @@ function Invoke-ManagedDeviceSync {
 		Invoke-WithSpinner -Action {
 			$encodedDeviceId = [uri]::EscapeDataString($deviceId)
 			$uri = Resolve-IntunerGraphUri -Uri "https://graph.microsoft.com/v1.0/deviceManagement/managedDevices/$encodedDeviceId/syncDevice" -AllowGlobalTemplate
+			Set-IntunerGraphRequestContext
 			Invoke-MgGraphRequest -Method POST -Uri $uri -ErrorAction Stop | Out-Null
 		}
 		Write-Host ('[{0}] Sync request accepted by Graph; device completion is not yet confirmed.' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')) -ForegroundColor Green
@@ -983,8 +988,8 @@ function Show-IntunerLookupSummary {
 			Write-Host
 			return
 		}
-		$irCachedCounts = $script:irLookupSummaryCache[$collection]
-		if ($null -ne $irCachedCounts -and ([datetime]::UtcNow - $irCachedCounts.LoadedAtUtc).TotalMinutes -lt 2) {
+		$irCachedCounts = Invoke-IntunerCache -Action Get -Cache $script:irLookupSummaryCache -Key $collection
+		if ($null -ne $irCachedCounts) {
 			Register-IntunerCachedData -LoadedAtUtc $irCachedCounts.LoadedAtUtc
 			$irCounts = $irCachedCounts.Counts
 		}
@@ -997,6 +1002,7 @@ function Show-IntunerLookupSummary {
 					$irEnabled = if ($irState -eq 'Enabled') { 'true' } else { 'false' }
 					$irUri += '?$filter=' + [uri]::EscapeDataString('accountEnabled eq ' + $irEnabled)
 				}
+				Set-IntunerGraphRequestContext
 				$irResponse = Invoke-MgGraphRequest -Method GET -Uri (Resolve-IntunerGraphUri -Uri $irUri -AllowGlobalTemplate) -Headers @{ ConsistencyLevel = 'eventual' } -OutputType PSObject -ErrorAction Stop
 				$irCount = 0
 				if (-not [int]::TryParse([string]$irResponse, [ref]$irCount) -or $irCount -lt 0) {
@@ -1006,7 +1012,7 @@ function Show-IntunerLookupSummary {
 			}
 			return $irResults
 			}
-			$script:irLookupSummaryCache[$collection] = @{ LoadedAtUtc = [datetime]::UtcNow; Counts = $irCounts }
+			[void](Invoke-IntunerCache -Action Set -Cache $script:irLookupSummaryCache -Key $collection -Entry @{ LoadedAtUtc = [datetime]::UtcNow; Counts = $irCounts })
 		}
 		Write-IntunerCountHeader -ItemName $collection -ShortPercent
 		Write-IntunerReportCount -Label ('All {0}' -f $collection) -Count $irCounts.All -Total $irCounts.All -Bold
