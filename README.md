@@ -143,5 +143,6 @@ Currently Intuner does not yet support an install routine. Therefore you have to
 - **Arrows/PgUp/PgDn** navigate native tables and text. Resizing preserves the logical position where possible.
 - **C** exports CSV where offered.
 - **E** exits from the Main Menu and offers to disconnect Microsoft Graph.
+- **SPACE** opens and closes detail views for selected recors (where supported)
 
 Contextual actions appear in the sidebar when space permits. The same shortcuts remain usable when the sidebar is hidden.
