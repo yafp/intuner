@@ -149,7 +149,7 @@ try {
 	$irTerminalGuiDependencyManifest = Import-PowerShellDataFile -Path (Join-Path $irSourcePath 'TerminalGui.Dependencies.psd1')
 	$irTerminalGuiDependencyDocumentation = [regex]::Match(
 		(Get-Content -LiteralPath (Join-Path $irProjectPath 'README.md') -Raw),
-		'(?ms)^### TERMINAL\.GUI DEPENDENCIES\r?\n(?<body>.*?)(?=^#{1,3} |\z)'
+		'(?ms)^#### TERMINAL\.GUI DEPENDENCIES\r?\n(?<body>.*?)(?=^#{1,4} |\z)'
 	).Groups['body'].Value
 	foreach ($irPackage in $irTerminalGuiDependencyManifest.Packages) {
 		if ([string]::IsNullOrWhiteSpace($irPackage.Assembly)) { throw ('Missing runtime assembly for {0}.' -f $irPackage.Id) }
@@ -300,7 +300,7 @@ if ($script:irNotificationCalls.Count -ne 1 -or $script:irNotificationCalls[0] -
 '@)
 	$irDocumentedScopes = @(& $moduleInfo.NewBoundScriptBlock($irDocumentationProbe))
 	$irDocumentation = Get-Content -LiteralPath (Join-Path $irProjectPath 'README.md') -Raw
-	$irScopeSection = [regex]::Match($irDocumentation, '(?m)^#### GRAPH SCOPES\r?\n(?<body>(?:- `[^\r\n]+`\r?\n)+)').Groups['body'].Value.Trim()
+	$irScopeSection = [regex]::Match($irDocumentation, '(?m)^##### GRAPH SCOPES\r?\n(?<body>(?:- `[^\r\n]+`\r?\n)+)').Groups['body'].Value.Trim()
 	$irExpectedScopeSection = ($irDocumentedScopes | ForEach-Object { '- `{0}`' -f $_ }) -join "`n"
 	if (($irScopeSection -replace '\r\n', "`n") -ne $irExpectedScopeSection) { throw 'README scopes must be minimal, sorted, unique and match the implemented scope groups.' }
 	$irMainMenu = $functions | Where-Object Name -eq 'Start-Intuner' | Select-Object -First 1

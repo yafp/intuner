@@ -784,6 +784,11 @@ namespace Intuner.TerminalGui
                 if (Style.ShowVerticalHeaderLines && x - 1 >= 0) separators.Add(x - 1);
                 var name = " " + column.ColumnName + " ";
                 SetAttribute(ThemePalette.Make(Color.BrightCyan, Color.Black));
+                for (int headerX = Math.Max(0, x); headerX < Math.Min(bounds.Width, x + width); headerX++)
+                {
+                    Move(headerX, headerRow);
+                    AddRune(' ');
+                }
                 int nameX = 0;
                 foreach (var rune in name.EnumerateRunes())
                 {
@@ -1875,9 +1880,10 @@ namespace Intuner.TerminalGui
             }
             foreach (var grid in value.Grids)
             {
+                bool serviceHealthTable = value.View == "Intune Service Health";
                 var table = new StyledTableView(grid.Data)
                 {
-                    Id = Regex.Replace(grid.Title, @" \(\d+\)$", "") + "#" + tables.Count, Width = Dim.Fill(), Height = Dim.Fill(1), FullRowSelect = String.IsNullOrEmpty(grid.LinkColumn),
+                    Id = Regex.Replace(grid.Title, @" \(\d+\)$", "") + "#" + tables.Count, Width = Dim.Fill(), Height = Dim.Fill(1), FullRowSelect = serviceHealthTable || String.IsNullOrEmpty(grid.LinkColumn),
                     MultiSelect = false,
                     SearchColumns = grid.SearchColumns,
                     SearchPatterns = ThemePalette.Current != "Old-School" ? new Regex[0] : (grid.SearchTerms ?? new string[0])
@@ -1933,7 +1939,7 @@ namespace Intuner.TerminalGui
                     style.ColorGetter = cell =>
                     {
                         var cellValue = Convert.ToString(cell.CellValue);
-                        var healthStatus = column.ColumnName == "Status" && value.View == "Intune Service Health";
+                        var healthStatus = column.ColumnName == "Status" && serviceHealthTable;
                         var menuAlert = column.ColumnName == grid.AlertColumn;
                         var colors = menuAlert
                             ? ColorsFor(Color.BrightRed)
@@ -1966,6 +1972,9 @@ namespace Intuner.TerminalGui
                         {
                             colors = colors with { HotNormal = table.GetScheme().HotNormal, HotFocus = table.GetScheme().HotFocus };
                         }
+                        if (grid.ActivateMenu || serviceHealthTable)
+                            colors = colors with { Focus = menuAlert && cell.RowIndex == table.SelectedRow
+                                ? colors.HotFocus : ThemePalette.Selection };
                         return colors;
                     };
                 }

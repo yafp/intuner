@@ -172,12 +172,71 @@ $source += @'
                 });
                 Check(reading.Wait(TimeSpan.FromSeconds(10)) && reading.Result == "\u0001NAV:2/2/1",
                     "nested report Enter requests navigation");
+                var issues = new DataTable();
+                foreach (var column in new[] { "ID", "Status", "Updated", "Resolved", "Title" }) issues.Columns.Add(column);
+                issues.Rows.Add("A", "serviceDegradation", "today", "", "First issue");
+                issues.Rows.Add("B", "serviceRestored", "yesterday", "", "Second issue");
+                var healthScreen = new Screen {
+                    Header = "Test", View = "Intune Service Health", Theme = "Dracula",
+                    Text = "", Headings = new string[0], StyledLines = new StyledLine[0],
+                    Notice = "", Prompt = "", SingleKey = true, LiveFilter = true,
+                    Grids = new[] { new Grid { Title = "Recent issues (2)", Data = issues, LinkColumn = "ID" } },
+                    Shortcuts = new Shortcut[0]
+                };
+                reading = System.Threading.Tasks.Task.Run(() => session.Read(healthScreen));
+                WaitForRead(session);
+                Ui(session, () => {
+                    var app = (IApplication)Field(session, "app");
+                    var table = ((List<StyledTableView>)Field(session, "tables"))[0];
+                    table.SetFocus();
+                    Check(table.HasFocus, "recent issues table receives focus");
+                    var cellToScreen = typeof(StyledTableView).GetMethod("CellToScreen", BindingFlags.Instance | BindingFlags.NonPublic);
+                    var origin = table.FrameToScreen().Location;
+                    Action draw = () => {
+                        app.Driver.Clip = new Region(app.Driver.Screen);
+                        table.SetNeedsDraw();
+                        table.Draw(new DrawContext());
+                    };
+                    Func<int, int, Color> background = (column, row) => {
+                        var cell = ((Point?)cellToScreen.Invoke(table, new object[] { column, row })).Value;
+                        return app.Driver.Contents[origin.Y + cell.Y, origin.X + cell.X].Attribute.Value.Background.GetClosestNamedColor16();
+                    };
+                    draw();
+                    Check(background(0, 0) == ThemePalette.Selection.Background.GetClosestNamedColor16() &&
+                        background(1, 0) == ThemePalette.Selection.Background.GetClosestNamedColor16(),
+                        "recent issue selection highlights both link and status columns");
+                    table.NewKeyDownEvent(new Key(Key.CursorDown));
+                    Check(table.SelectedRow == 1, "down selects the next issue");
+                    draw();
+                    Check(background(0, 1) == ThemePalette.Selection.Background.GetClosestNamedColor16() &&
+                        background(1, 1) == ThemePalette.Selection.Background.GetClosestNamedColor16() &&
+                        background(0, 0) == ThemePalette.Background, "highlight follows the selected issue");
+                    var statusCell = ((Point?)cellToScreen.Invoke(table, new object[] { 1, 0 })).Value;
+                    Check(app.Driver.Contents[origin.Y + statusCell.Y, origin.X + statusCell.X].Attribute.Value.Foreground.GetClosestNamedColor16() ==
+                        ThemePalette.Foreground(Color.BrightRed), "unselected issue retains its status color");
+                    table.NewKeyDownEvent(new Key(Key.CursorUp));
+                    Check(table.SelectedRow == 0, "up selects the previous issue");
+                    table.NewKeyDownEvent(new Key(Key.CursorRight));
+                    Check(table.SelectedColumn == 1, "issue table retains horizontal navigation");
+                    table.NewKeyDownEvent(new Key(Key.CursorLeft));
+                    Check(table.SelectedColumn == 0, "issue link column remains reachable");
+                    table.NewKeyDownEvent(new Key(Key.Enter));
+                    Check(((Label)Field(session, "notice")).Text.Contains("Link unavailable"),
+                        "Enter still activates the selected issue link");
+                    ((Window)Field(session, "window")).NewKeyDownEvent(Key.Esc);
+                });
+                Check(reading.Wait(TimeSpan.FromSeconds(10)) && reading.Result == "ESC", "service health closes on Escape");
                 var menuData = new DataTable();
+                menuData.Columns.Add("Key");
                 menuData.Columns.Add("Option");
-                foreach (var name in new[] { "Heading", "First", "", "Second", "" }) menuData.Rows.Add(name);
+                menuData.Rows.Add("", "Heading");
+                menuData.Rows.Add("[1]", "First");
+                menuData.Rows.Add("", "");
+                menuData.Rows.Add("[2]", "Second");
+                menuData.Rows.Add("", "");
                 var menuScreen = new Screen {
                     Header = "Test",
-                    View = "Menu",
+                    View = "Main Menu",
                     Theme = "Dracula",
                     Notice = "",
                     Prompt = "",
@@ -194,23 +253,47 @@ $source += @'
                 string focusState = "";
                 Ui(session, () => {
                     var table = ((List<StyledTableView>)Field(session, "tables"))[0];
-                    bool focusResult = table.SetFocus();
                     tableFocused = table.HasFocus;
                     focusState = "visible=" + table.Visible + ", canFocus=" + table.CanFocus +
                         ", parent=" + table.SuperView + ", parentCanFocus=" + table.SuperView.CanFocus +
                         ", tabsCanFocus=" + ((TabView)Field(session, "tabs")).CanFocus +
-                        ", setFocus=" + focusResult + ", windowFocus=" + ((Window)Field(session, "window")).MostFocused;
+                        ", windowFocus=" + ((Window)Field(session, "window")).MostFocused;
                     for (View v = table; v != null; v = v.SuperView)
                         focusState += "; " + v.GetType().Name + "(visible=" + v.Visible + ",enabled=" + v.Enabled +
                             ",focusable=" + v.CanFocus + ",tab=" + v.TabStop + ",focused=" + v.HasFocus + ")";
                     Check(table.SelectedRow == 1, "menu initially selects first actionable row");
-                    table.NewKeyDownEvent(Key.CursorDown);
+                    Check(tableFocused, "main menu initially focuses its table: " + focusState);
+                    var app = (IApplication)Field(session, "app");
+                    app.Driver.Clip = new Region(app.Driver.Screen);
+                    table.SetNeedsDraw();
+                    table.Draw(new DrawContext());
+                    var origin = table.FrameToScreen().Location;
+                    var cellToScreen = typeof(StyledTableView).GetMethod("CellToScreen", BindingFlags.Instance | BindingFlags.NonPublic);
+                    var firstCell = ((Point?)cellToScreen.Invoke(table, new object[] { 0, 1 })).Value;
+                    var secondCell = ((Point?)cellToScreen.Invoke(table, new object[] { 1, 1 })).Value;
+                    var selectionBackground = ThemePalette.Selection.Background.GetClosestNamedColor16();
+                    for (int x = firstCell.X; x < Math.Min(table.Viewport.Width - 1, table.GetContentSize().Width - 1); x++)
+                        Check(app.Driver.Contents[origin.Y + firstCell.Y, origin.X + x].Attribute.Value.Background.GetClosestNamedColor16() == selectionBackground,
+                            "selected menu row spans both columns at x=" + x + ": " +
+                            app.Driver.Contents[origin.Y + firstCell.Y, origin.X + x].Attribute);
+                    foreach (var x in new[] { firstCell.X + 4, secondCell.X + 7 })
+                        Check(app.Driver.Contents[origin.Y + 1, origin.X + x].Attribute.Value.Background.GetClosestNamedColor16() == ThemePalette.Background,
+                            "header padding uses canvas background at x=" + x + ": " + app.Driver.Contents[origin.Y + 1, origin.X + x].Attribute);
+                    app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
                     Check(table.SelectedRow == 3, "menu skips spacer when moving down");
-                    table.NewKeyDownEvent(Key.CursorDown);
+                    app.Driver.Clip = new Region(app.Driver.Screen);
+                    table.SetNeedsDraw();
+                    table.Draw(new DrawContext());
+                    var nextCell = ((Point?)cellToScreen.Invoke(table, new object[] { 1, 3 })).Value;
+                    Check(app.Driver.Contents[origin.Y + nextCell.Y, origin.X + nextCell.X].Attribute.Value.Background.GetClosestNamedColor16() == selectionBackground,
+                        "highlight follows keyboard selection");
+                    Check(app.Driver.Contents[origin.Y + firstCell.Y, origin.X + firstCell.X].Attribute.Value.Background.GetClosestNamedColor16() == ThemePalette.Background,
+                        "previous row loses selection highlight");
+                    app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
                     Check(table.SelectedRow == 1, "menu wraps from last to first action");
-                    table.NewKeyDownEvent(Key.CursorUp);
+                    app.Keyboard.RaiseKeyDownEvent(Key.CursorUp);
                     Check(table.SelectedRow == 3, "menu wraps from first to last action");
-                    table.NewKeyDownEvent(Key.Enter);
+                    app.Keyboard.RaiseKeyDownEvent(Key.Enter);
                 });
                 bool finished = reading.Wait(TimeSpan.FromSeconds(10));
                 Check(finished && reading.Result == "2",

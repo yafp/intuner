@@ -22,29 +22,29 @@ and a consistent responsive console UI.
 <details>
 <summary>Show all screenshots</summary>
 
-<b>Search:</b>
+<b>Search</b>
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___01_Search.png)
 
-<b>Reports:</b>
+<b>Reports</b>
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___02_Reports.png)
 
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___02_Reports_01.png)
 
-<b>Settings Catalog:</b>
+<b>Settings Catalog</b>
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___03_SettingsCatalog.png)
 
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___03_SettingsCatalog_01.png)
 
-<b>Audit:</b>
+<b>Audit</b>
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___04_Audit.png)
 
-<b>Dialogs:</b>
+<b>Dialogs</b>
 ![Intuner UI Screenshot](https://raw.githubusercontent.com/yafp/intuner/refs/heads/main/.github/screenshots/Intuner_0_4_x___05_Exit.png)
 
 </details>
 
 ## VERSION
-0.4.20261226-121843
+0.4.20261226-165802
 
 ## WHY INTUNER
 - **Work faster:** Access Intune information directly from your terminal without navigating multiple portals.
@@ -77,23 +77,24 @@ The following describes the Intuner functionality on a high-level. Only major fu
 
 
 ## REQUIREMENTS
-- Windows
-- PowerShell 7.6 or newer. Windows PowerShell 5.x is not supported.
+### OVERVIEW
+- Windows 11
+- PowerShell
+  - Version: 7.6 or newer
+  - Modules: Microsoft.Graph.Authentication
+- Terminal.GUI
+- Multiple Microsoft Graph Read permissions (see below for details)
 
-### POWERSHELL MODULES
+### DETAILS
+#### POWERSHELL MODULES
 You need at least the following PowerShell module installed
 - `Microsoft.Graph.Authentication`
-
-INTUNER loads this module after the Main Menu has been idle for three seconds, or
-when you select a Graph-backed feature. The Main Menu, Settings, and About view
-are available before connecting; About actions that request or reconnect Graph
-permissions prompt for a connection when needed.
 
 In case you are missing it - please execute:
 
 `Install-Module -Name Microsoft.Graph.Authentication -Scope CurrentUser -Repository PSGallery`
 
-### TERMINAL.GUI DEPENDENCIES
+#### TERMINAL.GUI DEPENDENCIES
 The interactive UI also requires these pinned local NuGet packages:
 
 - `Terminal.Gui` 2.6.0 and its pinned .NET 10 managed and native dependencies
@@ -106,12 +107,12 @@ Terminal.Gui 2.6.0 runs in an isolated assembly load context so its .NET 10 depe
 
 
 
-### MICROSOFT GRAPH PERMISSIONS
+#### MICROSOFT GRAPH PERMISSIONS
 Permissions are checked per feature, so you don’t need every scope below for every task; use **About** to
 - see which are available
 - and request missing ones when needed (admin consent may be required).
 
-#### GRAPH SCOPES
+##### GRAPH SCOPES
 - `Device.Read.All`
 - `DeviceManagementApps.Read.All`
 - `DeviceManagementConfiguration.Read.All`

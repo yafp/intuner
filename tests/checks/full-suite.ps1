@@ -179,7 +179,7 @@ if ($scopeRequestText -notmatch 'Start-Process' -or
 	$failures.Add('Scope requests must run in a separate process using the current account context.')
 }
 $readme = Get-Content -LiteralPath (Join-Path $irProjectPath 'README.md') -Raw
-$scopeSection = [regex]::Match($readme, '(?ms)^#### GRAPH SCOPES\s*\r?\n(?<body>.*?)(?=^#{1,4}\s|\z)')
+$scopeSection = [regex]::Match($readme, '(?ms)^##### GRAPH SCOPES\s*\r?\n(?<body>.*?)(?=^#{1,5}\s|\z)')
 if (-not $scopeSection.Success) {
 	$failures.Add('README must include a Graph scopes section.')
 }
