@@ -51,6 +51,50 @@ function Get-IntunerServiceHealthFingerprint {
 	return (($parts | Sort-Object) -join '|')
 }
 
+function Get-IntunerServiceHealthData {
+	<#
+	.SYNOPSIS
+	    Retrieves Intune service health and issue history in a batch.
+	.DESCRIPTION
+	    Follows all pages, retries an unsupported issue filter without it, and keeps incomplete sources distinct from empty results.
+	.EXAMPLE
+	    Get-IntunerServiceHealthData
+	.EXAMPLE
+	    Get-Help Get-IntunerServiceHealthData -Full
+	.NOTES
+	    The caller validates permissions and handles notification and display behavior.
+	.LINK
+	    https://learn.microsoft.com/graph/api/serviceannouncement-list-issues
+	#>
+	$filter = [uri]::EscapeDataString("contains(tolower(service),'intune')")
+	$requests = @(
+		@{ Name = 'Overview'; Url = '/admin/serviceAnnouncement/healthOverviews' }
+		@{ Name = 'Issues'; Url = '/admin/serviceAnnouncement/issues?$filter=' + $filter }
+	)
+	$results = @(Get-IntunerBatchCollections -Collections $requests -ApiVersion 'v1.0')
+	$overview = @($results | Where-Object { $_.Request.Name -eq 'Overview' } | Select-Object -First 1)
+	$issues = @($results | Where-Object { $_.Request.Name -eq 'Issues' } | Select-Object -First 1)
+	$usedFallback = $false
+	if ($issues.Count -and $issues[0].Errors.Count -and
+		@($issues[0].Errors | Where-Object { $_ -notmatch '^HTTP (400|501):' }).Count -eq 0) {
+		$usedFallback = $true
+		$issues = @(Get-IntunerBatchCollections -Collections @(@{ Name = 'Issues'; Url = '/admin/serviceAnnouncement/issues' }) -ApiVersion 'v1.0')
+	}
+	$overviewError = if (-not $overview.Count) { 'Missing overview response' } elseif ($overview[0].Errors.Count) { $overview[0].Errors -join '; ' } else { '' }
+	$issueError = if (-not $issues.Count) { 'Missing issue response' } elseif ($issues[0].Errors.Count) { $issues[0].Errors -join '; ' } else { '' }
+	$services = @(if (-not $overviewError) { $overview[0].Items | Where-Object { $_.service -match '(?i)\bIntune\b' -or $_.id -ieq 'Intune' } })
+	$allIssues = @(if (-not $issueError) { $issues[0].Items | Where-Object { $_.service -match '(?i)\bIntune\b' } })
+	$activeIssues = @($allIssues | Where-Object { $_.isResolved -eq $false -or ($null -eq $_.isResolved -and (Get-IntunerServiceHealthColor -Status $_.status) -eq 'Red') })
+	$hasIssues = @($services | Where-Object { (Get-IntunerServiceHealthColor -Status $_.status) -eq 'Red' }).Count -gt 0 -or $activeIssues.Count -gt 0
+	$knownHealthy = $services.Count -gt 0 -and @($services | Where-Object { (Get-IntunerServiceHealthColor -Status $_.status) -ne 'Green' }).Count -eq 0
+	$state = if ($overviewError -or $issueError) { 'Unknown' } elseif ($hasIssues) { 'Issues' } elseif ($knownHealthy) { 'Healthy' } else { 'Unknown' }
+	return [pscustomobject]@{
+		Services = @($services); Issues = @($allIssues); OverviewError = $overviewError; IssueError = $issueError
+		State = $state; IssueCount = $activeIssues.Count; UsedFallback = $usedFallback
+		Fingerprint = Get-IntunerServiceHealthFingerprint -Services $services -Issues $activeIssues
+	}
+}
+
 function Update-IntunerServiceHealthNotificationState {
 	<#
 	.SYNOPSIS
@@ -166,25 +210,20 @@ function Show-IntuneServiceHealthReport {
 	Show-IntunerHeader -View 'Intune Service Health'
 	if (-not (Test-GraphAccess -RequiredScopes $script:serviceHealthScopes)) { $script:irCurrentServiceHealthState = 'Unknown'; return }
 	try {
-		$services = @(Invoke-WithSpinner -Action { Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/admin/serviceAnnouncement/healthOverviews' } | Where-Object { $_.service -match '(?i)\bIntune\b' -or $_.id -ieq 'Intune' })
+		$healthData = Invoke-WithSpinner -Action { Get-IntunerServiceHealthData }
+		if ($healthData.OverviewError) { throw $healthData.OverviewError }
+		if ($healthData.UsedFallback) { Write-Host 'The service did not support the issue filter; all service issues were retrieved.' -ForegroundColor Yellow }
+		$services = @($healthData.Services)
 		if ($services.Count -eq 0) { $script:irCurrentServiceHealthState = 'Unknown'; Write-Host 'No Intune health overview was returned; this does not confirm that Intune is healthy.' -ForegroundColor Yellow }
-		$issuesAvailable = $false
-		$allIssues = @()
+		$issuesAvailable = -not $healthData.IssueError
+		$allIssues = @($healthData.Issues)
+		$issueLoadError = $healthData.IssueError
 		if ($services.Count -gt 0) {
 			try {
-				$allIssues = @(Invoke-WithSpinner -Action {
-					Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/admin/serviceAnnouncement/issues' | Where-Object {
-						$_.service -match '(?i)\bIntune\b'
-					}
-				})
-				$issuesAvailable = $true
-				$activeIssues = @($allIssues | Where-Object { $_.isResolved -eq $false -or ($null -eq $_.isResolved -and (Get-IntunerServiceHealthColor -Status $_.status) -eq 'Red') })
-				$hasIssues = @($services | Where-Object { (Get-IntunerServiceHealthColor -Status $_.status) -eq 'Red' }).Count -gt 0 -or $activeIssues.Count -gt 0
-				$knownHealthy = @($services | Where-Object { (Get-IntunerServiceHealthColor -Status $_.status) -ne 'Green' }).Count -eq 0
-				$healthState = if ($hasIssues) { 'Issues' } elseif ($knownHealthy) { 'Healthy' } else { 'Unknown' }
+				if (-not $issuesAvailable) { throw $issueLoadError }
+				$healthState = $healthData.State
 				if ($healthState -in @('Healthy', 'Issues')) {
-					$fingerprint = Get-IntunerServiceHealthFingerprint -Services $services -Issues $activeIssues
-					try { [void](Update-IntunerServiceHealthNotificationState -State $healthState -IssueFingerprint $fingerprint) }
+					try { [void](Update-IntunerServiceHealthNotificationState -State $healthState -IssueFingerprint $healthData.Fingerprint) }
 					catch { Write-Host ('Service-health notification state could not be updated: {0}' -f $_.Exception.Message) -ForegroundColor Yellow }
 				}
 				else { $script:irCurrentServiceHealthState = 'Unknown' }

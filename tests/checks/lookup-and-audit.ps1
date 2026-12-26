@@ -592,11 +592,11 @@ catch { $failures.Add(('Hardware vendor core regression: {0}' -f $_.Exception.Me
 
 try {
 	& {
-		foreach ($name in @('Show-RemediationFailuresReport', 'Show-PlatformScriptsOverviewReport')) {
+		foreach ($name in @('Show-RemediationFailuresReport', 'Show-PlatformScriptsOverviewReport', 'Test-IntunerGraphFields')) {
 			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
 			Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
 		}
-		$probe = @{ Tables = [collections.generic.list[object]]::new(); Messages = [collections.generic.list[string]]::new(); Scopes = @() }
+		$probe = @{ Tables = [collections.generic.list[object]]::new(); Messages = [collections.generic.list[string]]::new(); Scopes = @(); MissingFields = $false }
 		$script:scriptReportScopes = @('scripts')
 		function Test-GraphAccess { param($RequiredScopes) $probe.Scopes = @($RequiredScopes); $true }
 		function Show-IntunerHeader { param($View) }
@@ -617,6 +617,8 @@ try {
 				$items = [collections.generic.list[object]]::new()
 				$errors = [collections.generic.list[string]]::new()
 				if ($request.Id -eq 'missing') { $errors.Add('Denied') }
+				elseif ($request.Id -eq 'failed' -and $probe.MissingFields -eq 'Missing') { $items.Add(@{ id = 'incomplete' }) }
+				elseif ($request.Id -eq 'failed' -and $probe.MissingFields -eq 'Unknown') { $items.Add(@{ remediationState = 'unknownFutureValue'; runState = 'newState'; errorCode = 0 }) }
 				elseif ($request.Id -eq 'failed') { $items.Add(@{ remediationState = 'remediationFailed'; runState = 'fail'; errorCode = 1 }) }
 				else { $items.Add(@{ remediationState = 'success'; runState = 'success'; errorCode = 0 }) }
 				[pscustomobject]@{ Request = $request; Items = $items; Errors = $errors }
@@ -639,6 +641,14 @@ try {
 			($rows.Assignment -join ',') -ne 'Assigned,Unassigned,Unavailable' -or $rows[0].FailedDevices -ne 1 -or
 			$rows[1].FailedDevices -ne 'Not applicable' -or $rows[2].Errors -ne 'Denied') {
 			throw 'Platform scripts must include assigned, unassigned, and unavailable scripts in one table.'
+		}
+		foreach ($probeMode in @('Missing', 'Unknown')) {
+			$probe.MissingFields = $probeMode; $probe.Tables.Clear()
+			Show-RemediationFailuresReport
+			if (@($probe.Tables[0].Rows | Where-Object { $_.Remediation -eq 'Failure' -and $_.FailedDevices -eq 'Unavailable' }).Count -ne 1) { throw 'Missing or unknown remediation state must not be reported as zero failures.' }
+			$probe.Tables.Clear()
+			Show-PlatformScriptsOverviewReport
+			if (@($probe.Tables[0].Rows | Where-Object { $_.Script -eq 'Assigned' -and $_.FailedDevices -eq 'Unavailable' }).Count -ne 1) { throw 'Missing or unknown script execution fields must not be reported as zero failures.' }
 		}
 	}
 }
@@ -681,13 +691,10 @@ try {
 		function Get-IntunerServiceHealthFingerprint { param($Services, $Issues) return 'fingerprint' }
 		function Update-IntunerServiceHealthNotificationState { param($State) $script:irCurrentServiceHealthState = $State }
 		function Show-ReportCategoriesMenu { }
-		function Get-GraphCollection {
-			param($Uri)
-			$irState.Requests++
+		function Get-IntunerServiceHealthData {
+			$irState.Requests += if ($irState.Mode -eq 'Failure') { 1 } else { 2 }
 			if ($irState.Mode -eq 'Failure') { throw 'Mock Graph failure' }
-			if ($Uri -like '*/healthOverviews') { return @{ id = 'Intune'; service = 'Microsoft Intune'; status = 'serviceOperational' } }
-			if ($irState.Mode -eq 'Active') { return @(@{ service = 'Microsoft Intune'; isResolved = $false; status = 'investigating' }, @{ service = 'Exchange'; isResolved = $false }) }
-			return @{ service = 'Microsoft Intune'; isResolved = $true; status = 'resolved' }
+			return @{ State = $(if ($irState.Mode -eq 'Active') { 'Issues' } else { 'Healthy' }); Fingerprint = 'fingerprint'; OverviewError = ''; IssueError = '' }
 		}
 		function Show-DeviceLookupMenu { }
 		function Exit-Intuner { }

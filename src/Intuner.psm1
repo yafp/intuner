@@ -49,12 +49,12 @@ function Get-IntunerThemePreference {
 		$script:irThemePreferenceWarning = 'User settings path is unavailable; using the default theme.'
 		return 'Dracula'
 	}
-	if (-not [System.IO.File]::Exists($script:irThemePreferencePath)) { return 'Dracula' }
+	if ($null -eq $script:irSavedSettings) { return 'Dracula' }
 
 	try {
-		$settings = Get-Content -LiteralPath $script:irThemePreferencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+		$settings = $script:irSavedSettings
 		$savedTheme = [string]$settings.Theme
-	if ($savedTheme -eq 'Transylvania (Default)') { return 'Transylvania' }
+		if ($savedTheme -eq 'Transylvania (Default)') { return 'Transylvania' }
 		if ($savedTheme -eq 'Catppuccin') { return 'Redmondish' }
 		if ($savedTheme -eq 'Solarized Light') { return 'Dracula' }
 		if ($savedTheme -in $script:irThemeOptions) { return $savedTheme }
@@ -83,9 +83,9 @@ function Get-IntunerTimingPreference {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/convertfrom-json
 	#>
-	if (-not $script:irThemePreferencePath -or -not [System.IO.File]::Exists($script:irThemePreferencePath)) { return $false }
+	if ($null -eq $script:irSavedSettings) { return $false }
 	try {
-		$settings = Get-Content -LiteralPath $script:irThemePreferencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+		$settings = $script:irSavedSettings
 		if ($null -eq $settings.ShowTimings) { return $false }
 		if ($settings.ShowTimings -isnot [bool]) { throw 'ShowTimings must be a Boolean.' }
 		return $settings.ShowTimings
@@ -112,9 +112,9 @@ function Get-IntunerNotificationPreferences {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/convertfrom-json
 	#>
 	$preferences = @{ Enabled = $false; CsvExport = $true; ServiceHealth = $true }
-	if (-not $script:irThemePreferencePath -or -not [System.IO.File]::Exists($script:irThemePreferencePath)) { return $preferences }
+	if ($null -eq $script:irSavedSettings) { return $preferences }
 	try {
-		$settings = Get-Content -LiteralPath $script:irThemePreferencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+		$settings = $script:irSavedSettings
 		if ($null -eq $settings.Notifications) { return $preferences }
 		foreach ($name in @('Enabled', 'CsvExport', 'ServiceHealth')) {
 			$value = $settings.Notifications.$name
@@ -145,9 +145,9 @@ function Get-IntunerDataStatusPreference {
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/convertfrom-json
 	#>
-	if (-not $script:irThemePreferencePath -or -not [System.IO.File]::Exists($script:irThemePreferencePath)) { return $false }
+	if ($null -eq $script:irSavedSettings) { return $false }
 	try {
-		$settings = Get-Content -LiteralPath $script:irThemePreferencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+		$settings = $script:irSavedSettings
 		if ($null -eq $settings.ShowDataStatus) { return $false }
 		if ($settings.ShowDataStatus -isnot [bool]) { throw 'ShowDataStatus must be a Boolean.' }
 		return $settings.ShowDataStatus
@@ -174,9 +174,9 @@ function Get-IntunerServiceHealthStates {
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/convertfrom-json
 	#>
 	$states = @{}
-	if (-not $script:irThemePreferencePath -or -not [System.IO.File]::Exists($script:irThemePreferencePath)) { return $states }
+	if ($null -eq $script:irSavedSettings) { return $states }
 	try {
-		$settings = Get-Content -LiteralPath $script:irThemePreferencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+		$settings = $script:irSavedSettings
 		if ($null -eq $settings.ServiceHealthStates) { return $states }
 		foreach ($property in $settings.ServiceHealthStates.PSObject.Properties) {
 			if ($property.Name -match '^[A-Fa-f0-9]{64}$' -and [string]$property.Value -in @('Healthy', 'Issues')) {
@@ -255,6 +255,14 @@ $script:irThemeOptions = @('Dracula', 'Gray-ish', 'Monokai', 'Old-School', 'Redm
 $irAppDataPath = [Environment]::GetFolderPath('ApplicationData')
 $script:irThemePreferencePath = if ([string]::IsNullOrWhiteSpace($irAppDataPath)) { '' } else { Join-Path $irAppDataPath 'INTUNER\settings.json' }
 $script:irThemePreferenceWarning = ''
+$script:irSavedSettings = $null
+if ($script:irThemePreferencePath -and [System.IO.File]::Exists($script:irThemePreferencePath)) {
+	try {
+		$script:irSavedSettings = Get-Content -LiteralPath $script:irThemePreferencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+		if ($null -eq $script:irSavedSettings) { throw 'Settings must contain a JSON object.' }
+	}
+	catch { $script:irThemePreferenceWarning = 'Saved preferences could not be loaded: {0}' -f $_.Exception.Message }
+}
 $script:irTheme = Get-IntunerThemePreference
 $script:irShowTimings = Get-IntunerTimingPreference
 $script:irShowDataStatus = Get-IntunerDataStatusPreference
@@ -274,7 +282,7 @@ $script:irFeatureGroups = @{
 	Audit = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Audit.psm1')
 	Hygiene = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.Hygiene.psm1')
 	AppUpdates = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.AppUpdates.psm1')
-	ServiceHealth = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Notifications.psm1', 'Modules\Intuner.ServiceHealth.psm1')
+	ServiceHealth = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.Notifications.psm1', 'Modules\Intuner.ServiceHealth.psm1')
 }
 $script:irLoadedFeatureFiles = @{}
 
@@ -479,6 +487,7 @@ function Start-Intuner {
 		$choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey -IdleTimeoutSeconds $idleTimeoutSeconds
 		}
 
+		try {
 		switch ($choice) {
 			'IDLE' {
 				if ($irStartupGraphPromptPending) {
@@ -503,19 +512,8 @@ function Start-Intuner {
 					continue
 				}
 				try {
-					$irHealthData = Invoke-WithSpinner -Action {
-						$irOverview = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/admin/serviceAnnouncement/healthOverviews' | Where-Object { $_.service -match '(?i)\bIntune\b' -or $_.id -ieq 'Intune' })
-						$irIssues = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/admin/serviceAnnouncement/issues' | Where-Object { $_.service -match '(?i)\bIntune\b' })
-						$irActiveIssues = @($irIssues | Where-Object { $_.isResolved -eq $false -or ($null -eq $_.isResolved -and (Get-IntunerServiceHealthColor -Status $_.status) -eq 'Red') })
-						$irIssueState = @($irOverview | Where-Object { (Get-IntunerServiceHealthColor -Status $_.status) -eq 'Red' }).Count -gt 0 -or $irActiveIssues.Count -gt 0
-						$irKnownHealthy = $irOverview.Count -gt 0 -and @($irOverview | Where-Object { (Get-IntunerServiceHealthColor -Status $_.status) -ne 'Green' }).Count -eq 0
-						[pscustomobject]@{
-							State = if ($irIssueState) { 'Issues' } elseif ($irKnownHealthy) { 'Healthy' } else { 'Unknown' }
-							IssueCount = $irActiveIssues.Count
-							Fingerprint = Get-IntunerServiceHealthFingerprint -Services $irOverview -Issues $irActiveIssues
-						}
-					}
-					$irHealthError = ''
+					$irHealthData = Invoke-WithSpinner -Action { Get-IntunerServiceHealthData }
+					$irHealthError = if ($irHealthData.OverviewError -or $irHealthData.IssueError) { 'Intune health check failed; open Intune Service Health for details.' } elseif ($irHealthData.UsedFallback) { 'Intune health filter unsupported; all service issues were retrieved.' } else { '' }
 					if ($irHealthData.State -in @('Healthy', 'Issues')) {
 						try { [void](Update-IntunerServiceHealthNotificationState -State $irHealthData.State -IssueFingerprint $irHealthData.Fingerprint) }
 						catch { $irHealthError = 'Service-health notification state could not be updated: {0}' -f $_.Exception.Message }
@@ -574,6 +572,9 @@ function Start-Intuner {
 			}
 			default { Write-Host 'Invalid menu selection.' -ForegroundColor Yellow }
 		}
+		}
+		catch [System.OperationCanceledException] { $script:irMenuNavigation = '' }
+		catch { Show-IntunerUnexpectedError -ErrorRecord $_ -Operation MainMenu }
 	}
 	if (-not $script:irMenuNavigation) { break }
 	}

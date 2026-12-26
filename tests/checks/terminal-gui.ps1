@@ -200,11 +200,11 @@ try {
 			if (@($events | Where-Object { $_ -eq $event }).Count -ne 1) { throw ('Native main menu did not invoke {0} exactly once.' -f $event) }
 		}
 		function Connect-IntunerGraph { throw 'Expected startup failure' }
-		$answers.Enqueue('1')
-		$failed = $false
-		try { Start-Intuner } catch { $failed = $_.Exception.Message -eq 'Expected startup failure' }
-		if (-not $failed -or $script:irTerminalGuiActive -or $null -ne $script:irTerminalGuiSession -or $events[-1] -ne 'Disposed') {
-			throw 'Native startup failures must propagate and release the session.'
+		function Show-IntunerUnexpectedError { param($ErrorRecord, $Operation) $events.Add("Recovered:$Operation") }
+		$answers.Enqueue('1'); $answers.Enqueue('E')
+		Start-Intuner
+		if ('Recovered:MainMenu' -notin $events -or $script:irTerminalGuiActive -or $null -ne $script:irTerminalGuiSession -or $events[-1] -ne 'Disposed') {
+			throw 'Unexpected action failures must return to the menu and release the session on exit.'
 		}
 		$menu.Clear(); $events.Clear()
 		function Connect-IntunerGraph { throw 'Non-Graph views must not connect to Graph.' }

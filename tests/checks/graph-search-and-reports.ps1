@@ -720,7 +720,7 @@ catch { $failures.Add(('Device sync-age threshold core regression: {0}' -f $_.Ex
 
 try {
 	& {
-		foreach ($name in @('Show-DeviceReportsMenu', 'Show-PrimaryUserNotEqualLastLoggedInReport', 'Get-IntunerMenuHelp')) {
+		foreach ($name in @('Show-DeviceReportsMenu', 'Show-PrimaryUserNotEqualLastLoggedInReport', 'Get-IntunerMenuHelp', 'Test-IntunerGraphFields')) {
 			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
 			Set-Item -LiteralPath ('Function:\' + $definition.Name) -Value ($definition.Body.GetScriptBlock())
 		}
@@ -862,6 +862,35 @@ try {
 		$devices = @($devices | Where-Object deviceName -eq 'Matching device')
 		Show-PrimaryUserNotEqualLastLoggedInReport
 		if ($probe.Rows.Count -ne 0 -or $probe.BatchCalls -ne $batchCalls) { throw 'No mismatches must not trigger directory lookups.' }
+		$probe.Messages.Clear(); $devices = @(@{ userId = $primaryId; deviceName = 'Incomplete' })
+		Show-PrimaryUserNotEqualLastLoggedInReport
+		if (($probe.Messages -join ' ') -notmatch 'data unavailable' -or $probe.BatchCalls -ne $batchCalls) { throw 'Missing logged-on-user fields must not be shown as an empty mismatch result.' }
 	}
 }
 catch { $failures.Add(('Primary-user mismatch report core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($name in @('Show-WindowsBatteryReport', 'Format-EndpointAnalyticsScore', 'Test-IntunerGraphFields')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
+		}
+		$probe = @{ Missing = $true; Messages = [collections.generic.list[string]]::new(); Counts = @{} }
+		function Show-IntunerHeader { param($View) }
+		function Test-GraphAccess { param($RequiredScopes) return $true }
+		function Read-IntunerInput { param($Prompt) return '80' }
+		function Invoke-WithSpinner { param($Action) & $Action }
+		function Get-IntunerReportDevices { param($Platforms, $Select) return @{ deviceName = 'PC'; operatingSystem = 'Windows' } }
+		function Get-GraphCollection { param($Uri) if ($probe.Missing) { return @{ deviceName = 'PC' } }; return @{ deviceName = 'PC'; batteryHealthScore = $null } }
+		function Write-Host { param($Object, $ForegroundColor) $probe.Messages.Add([string]$Object) }
+		function Wait-IntunerReport { param($ReturnMenu) }
+		function Write-IntunerCountHeader { param($ItemName) }
+		function Write-IntunerReportCount { param($Label, $Count, $Total, $Color, [switch]$Bold) $probe.Counts[$Label] = $Count }
+		Show-WindowsBatteryReport
+		if (($probe.Messages -join ' ') -notmatch 'data unavailable' -or $probe.Counts.Count) { throw 'Missing beta score fields must not produce misleading counts.' }
+		$probe.Missing = $false; $probe.Messages.Clear()
+		Show-WindowsBatteryReport
+		if ($probe.Counts['Score unavailable'] -ne 1 -or $probe.Counts['  Score not reported'] -ne 1) { throw 'A present null score must remain an unavailable device score.' }
+	}
+}
+catch { $failures.Add(('Battery response schema regression: {0}' -f $_.Exception.Message)) }

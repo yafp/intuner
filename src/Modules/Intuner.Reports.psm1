@@ -285,6 +285,38 @@ function Show-IntunerReportList {
 	finally { foreach ($irName in $irSaved.Keys) { Set-Variable -Name $irName -Scope Script -Value $irSaved[$irName] } }
 }
 
+function Test-IntunerGraphFields {
+	<#
+	.SYNOPSIS
+	    Checks that returned Graph records contain the fields needed by a report.
+	.DESCRIPTION
+	    Accepts an empty collection and distinguishes an absent field from a present null value.
+	.PARAMETER records
+	    Graph objects returned by a complete collection.
+	.PARAMETER fields
+	    Required property names.
+	.EXAMPLE
+	    Test-IntunerGraphFields -Records @(@{ id = '1'; status = $null }) -Fields @('id', 'status')
+	.EXAMPLE
+	    Get-Help Test-IntunerGraphFields -Full
+	.NOTES
+	    A present null value may still need feature-specific handling.
+	.LINK
+	    https://learn.microsoft.com/graph/use-the-api
+	#>
+	param([AllowEmptyCollection()][object[]]$records = @(), [Parameter(Mandatory)][string[]]$fields)
+	foreach ($record in $records) {
+		if ($null -eq $record) { return $false }
+		foreach ($field in $fields) {
+			if ($record -is [System.Collections.IDictionary]) {
+				if (-not $record.Contains($field)) { return $false }
+			}
+			elseif ($null -eq $record.PSObject.Properties[$field]) { return $false }
+		}
+	}
+	return $true
+}
+
 function Get-IntunerReportRows {
 	<#
 	.SYNOPSIS
@@ -352,6 +384,8 @@ function Get-IntunerReportRows {
 		if ($response -is [string]) { $response = $response | ConvertFrom-Json -ErrorAction Stop }
 		if ($response.value -is [string]) { $response = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($response.value)) | ConvertFrom-Json -ErrorAction Stop }
 		$columnNames = @($response.Schema | ForEach-Object { [string]$_.Column })
+		if (@($columnNames | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -or
+			@($columnNames | Select-Object -Unique).Count -ne $columnNames.Count) { throw ('Report {0} returned invalid or duplicate schema columns.' -f $name) }
 		foreach ($column in $select) { if ($column -notin $columnNames) { throw ('Report {0} did not return required column {1}.' -f $name, $column) } }
 		if ($null -ne $previousColumns -and (Compare-Object -ReferenceObject $previousColumns -DifferenceObject $columnNames -SyncWindow 0)) { throw ('Report {0} changed schema between pages.' -f $name) }
 		$previousColumns = $columnNames

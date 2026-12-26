@@ -60,6 +60,8 @@
 
 ### ERROR HANDLING
 
+- Use try/catch at interactive action boundaries so unexpected feature failures are reported and return users to the menu; retain finally blocks for cleanup.
+- Diagnostics must not log raw exceptions, tokens, personal data, or sensitive Graph request details.
 - Do not silently suppress exceptions.
 - Catch errors only where they can be handled meaningfully, enriched with relevant context, or converted into an appropriate user-facing result.
 - Preserve original error information where useful for diagnostics.

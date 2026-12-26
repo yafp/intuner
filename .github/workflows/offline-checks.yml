@@ -1,6 +1,8 @@
 name: Offline PowerShell checks
 
 on:
+  push:
+  pull_request:
   workflow_dispatch:
     inputs:
       suite:
@@ -45,7 +47,7 @@ jobs:
       - name: Run offline checks
         shell: pwsh
         env:
-          INTUNER_CHECK_SUITE: ${{ inputs.suite }}
+          INTUNER_CHECK_SUITE: ${{ inputs.suite || 'core' }}
         run: |
           $PSVersionTable | Out-String | Write-Output
           $actualVersion = '{0}.{1}' -f $PSVersionTable.PSVersion.Major, $PSVersionTable.PSVersion.Minor

@@ -105,6 +105,10 @@ function Show-RemediationFailuresReport {
 				$result = $stateIndex[[string]$package.id]
 				$errorMessage = if ($null -eq $result) { 'Missing batch response' } elseif ($result.Errors.Count) { $result.Errors -join '; ' } else { $null }
 				$states = if ($errorMessage) { @() } else { $result.Items.ToArray() }
+				if (-not $errorMessage -and (-not (Test-IntunerGraphFields -Records $states -Fields @('remediationState')) -or
+					@($states | Where-Object { $_.remediationState -notin @('skipped', 'success', 'remediationFailed', 'scriptError') }).Count)) {
+					$errorMessage = 'Data unavailable: remediation state is missing or unrecognized.'
+				}
 				[pscustomobject]@{ Name = $package.displayName; Failures = @($states | Where-Object { $_.remediationState -in @('remediationFailed', 'scriptError') }).Count; Results = $states.Count; Error = $errorMessage }
 			}
 			[pscustomobject]@{ Rows = @($rows) }
@@ -147,6 +151,10 @@ function Show-PlatformScriptsOverviewReport {
 				$result = $stateIndex[[string]$entry.Item.id]
 				$errorMessage = if ($entry.Error) { $entry.Error } elseif ($entry.Assignments.Count -gt 0 -and $null -eq $result) { 'Missing batch response' } elseif ($result.Errors.Count) { $result.Errors -join '; ' } else { $null }
 				$states = if ($errorMessage -or $entry.Assignments.Count -eq 0) { @() } else { $result.Items.ToArray() }
+				if (-not $errorMessage -and (-not (Test-IntunerGraphFields -Records $states -Fields @('runState', 'errorCode')) -or
+					@($states | Where-Object { $_.runState -notin @('success', 'fail', 'scriptError', 'pending', 'notApplicable') }).Count)) {
+					$errorMessage = 'Data unavailable: script execution fields are missing or unrecognized.'
+				}
 				$failures = @($states | Where-Object { $_.runState -in @('fail', 'scriptError') -or ($null -ne $_.errorCode -and [long]$_.errorCode -ne 0) }).Count
 				[pscustomobject]@{ Name = $entry.Item.displayName; Assigned = $entry.Assignments.Count -gt 0; Failures = $failures; Results = $states.Count; Error = $errorMessage }
 			}

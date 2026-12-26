@@ -87,6 +87,38 @@ public static class IntunerWingetIndexReader {
 	}
 }
 
+function Get-IntunerAppUpdateCollection {
+	<#
+	.SYNOPSIS
+	    Retrieves an app inventory using the most selective supported query.
+	.DESCRIPTION
+	    Tries filtered and selected queries first; only an unsupported-query response permits a less selective retry.
+	.PARAMETER uris
+	    Ordered Graph collection URLs, from most selective to the unfiltered fallback.
+	.EXAMPLE
+	    Get-IntunerAppUpdateCollection -Uris @('https://graph.microsoft.com/v1.0/deviceManagement/detectedApps')
+	.EXAMPLE
+	    Get-Help Get-IntunerAppUpdateCollection -Full
+	.NOTES
+	    The caller validates scopes. Authentication and transient failures never trigger fallback.
+	.LINK
+	    https://learn.microsoft.com/graph/query-parameters
+	#>
+	param([Parameter(Mandatory)][string[]]$uris)
+	for ($index = 0; $index -lt $uris.Count; $index++) {
+		try {
+			$items = @(Get-GraphCollection -Uri $uris[$index])
+			return [pscustomobject]@{ Items = $items; UsedFallback = ($index -gt 0); QueryIndex = $index }
+		}
+		catch [System.OperationCanceledException] { throw }
+		catch {
+			$status = $_.Exception.Response.StatusCode
+			$unsupported = if ($null -ne $status) { [int]$status -in @(400, 501) } else { $_.Exception.Message -match '(?i)\bHTTP\s*(400|501)\b|\bBadRequest\b|\bNotImplemented\b' }
+			if (-not $unsupported -or $index -eq ($uris.Count - 1)) { throw }
+		}
+	}
+}
+
 function Show-IntunerAppUpdateReport {
 	<#
 	.SYNOPSIS
@@ -107,8 +139,31 @@ function Show-IntunerAppUpdateReport {
 	try {
 		$mappings = @(Get-IntunerAppUpdateMappings -Path $script:irAppUpdateMappingPath)
 		$data = Invoke-WithSpinner -Action {
-			$apps = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/beta/deviceAppManagement/mobileApps' | Where-Object { $_.'@odata.type' -eq '#microsoft.graph.win32LobApp' })
-			$detected = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/deviceManagement/detectedApps' | Where-Object { $_.platform -eq 'windows' })
+			$appInventory = Get-IntunerAppUpdateCollection -Uris @(
+				'https://graph.microsoft.com/beta/deviceAppManagement/mobileApps?$select=id,displayName,displayVersion,msiInformation&$filter=isof(%27microsoft.graph.win32LobApp%27)'
+				'https://graph.microsoft.com/beta/deviceAppManagement/mobileApps?$select=id,displayName,displayVersion,msiInformation'
+				'https://graph.microsoft.com/beta/deviceAppManagement/mobileApps'
+			)
+			$detectedInventory = Get-IntunerAppUpdateCollection -Uris @(
+				'https://graph.microsoft.com/v1.0/deviceManagement/detectedApps?$select=id,displayName,publisher,version,deviceCount,platform&$filter=platform%20eq%20%27windows%27'
+				'https://graph.microsoft.com/v1.0/deviceManagement/detectedApps?$select=id,displayName,publisher,version,deviceCount,platform'
+				'https://graph.microsoft.com/v1.0/deviceManagement/detectedApps'
+			)
+			if (-not (Test-IntunerGraphFields -Records $appInventory.Items -Fields @('id', 'displayName', '@odata.type')) -or
+				-not (Test-IntunerGraphFields -Records $detectedInventory.Items -Fields @('id', 'displayName', 'platform'))) {
+				throw 'App inventory data unavailable: Graph omitted required fields.'
+			}
+			$apps = @($appInventory.Items | Where-Object { $_.'@odata.type' -eq '#microsoft.graph.win32LobApp' })
+			if ($appInventory.QueryIndex -lt 2 -and @($apps | Where-Object {
+				-not (Test-IntunerGraphFields -Records @($_) -Fields @('displayVersion')) -and
+				-not (Test-IntunerGraphFields -Records @($_) -Fields @('msiInformation'))
+			}).Count) {
+				$fullInventory = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/beta/deviceAppManagement/mobileApps')
+				if (-not (Test-IntunerGraphFields -Records $fullInventory -Fields @('id', 'displayName', '@odata.type'))) { throw 'App inventory data unavailable: Graph omitted required fields.' }
+				$apps = @($fullInventory | Where-Object { $_.'@odata.type' -eq '#microsoft.graph.win32LobApp' })
+				$appInventory.UsedFallback = $true
+			}
+			$detected = @($detectedInventory.Items | Where-Object { $_.platform -eq 'windows' })
 			$catalog = if ($mappings.Count) { Get-IntunerWingetVersions } else { @{} }
 			$requests = @(foreach ($item in $detected) {
 				$mapping = @($mappings | Where-Object { $_.DetectedName -and $_.DetectedName -ieq [string]$item.displayName -and $_.DetectedPublisher -ieq [string]$item.publisher } | Select-Object -First 1)
@@ -116,10 +171,11 @@ function Show-IntunerAppUpdateReport {
 			})
 			$devices = @{}
 			foreach ($response in @(Get-IntunerBatchCollections -Collections $requests -ApiVersion 'v1.0')) { $devices[[string]$response.Request.Id] = $response }
-			[pscustomobject]@{ Apps = $apps; Detected = $detected; Catalog = $catalog; Devices = $devices }
+			[pscustomobject]@{ Apps = $apps; Detected = $detected; Catalog = $catalog; Devices = $devices; UsedFallback = ($appInventory.UsedFallback -or $detectedInventory.UsedFallback) }
 		}
 		$rows = [System.Collections.Generic.List[object]]::new()
 		$warnings = [System.Collections.Generic.List[string]]::new()
+		if ($data.UsedFallback) { $warnings.Add('Graph did not support an optimized app inventory query; a less selective query was used.') }
 		foreach ($mapping in $mappings) {
 			if (-not $data.Catalog.ContainsKey($mapping.WingetId)) { $warnings.Add(('Package not found in winget catalog: {0}' -f $mapping.WingetId)) }
 			if ($mapping.IntuneAppId -and -not @($data.Apps | Where-Object { [string]$_.id -ieq $mapping.IntuneAppId }).Count) { $warnings.Add(('Mapped Intune Win32 app not found: {0}' -f $mapping.IntuneAppId)) }

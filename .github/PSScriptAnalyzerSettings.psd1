@@ -1,0 +1,22 @@
+@{
+    IncludeRules = @('*')
+    Rules = @{
+        PSAlignAssignmentStatement = @{ Enable = $true }
+        PSAvoidExclaimOperator = @{ Enable = $true }
+        PSAvoidLongLines = @{ Enable = $true }
+        PSAvoidSemicolonsAsLineTerminators = @{ Enable = $true }
+        PSAvoidUsingDoubleQuotesForConstantString = @{ Enable = $true }
+        PSPlaceCloseBrace = @{ Enable = $true; IgnoreOneLineBlock = $true }
+        PSPlaceOpenBrace = @{ Enable = $true; IgnoreOneLineBlock = $true }
+        PSUseCompatibleCommands = @{ Enable = $true; TargetProfiles = @('intuner-windows-ps76') }
+        PSUseCompatibleSyntax = @{ Enable = $true; TargetVersions = @('7.6') }
+        PSUseCompatibleTypes = @{ Enable = $true; TargetProfiles = @('intuner-windows-ps76') }
+        PSUseConsistentIndentation = @{ Enable = $true; Kind = 'tab'; PipelineIndentation = 'None' }
+        PSUseConsistentParameterSetName = @{ Enable = $true }
+        PSUseConsistentParametersKind = @{ Enable = $true; ParametersKind = 'ParamBlock' }
+        PSUseConsistentWhitespace = @{ Enable = $true }
+        PSUseConstrainedLanguageMode = @{ Enable = $true }
+        PSUseCorrectCasing = @{ Enable = $true }
+        PSUseSingleValueFromPipelineParameter = @{ Enable = $true }
+    }
+}

@@ -49,6 +49,88 @@ catch { $failures.Add(('PowerShell runtime requirement regression: {0}' -f $_.Ex
 
 try {
 	& {
+		foreach ($name in @('Get-IntunerThemePreference', 'Get-IntunerTimingPreference', 'Get-IntunerDataStatusPreference', 'Get-IntunerNotificationPreferences', 'Get-IntunerServiceHealthStates')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
+		}
+		$oldSettings = $script:irSavedSettings
+		$oldPath = $script:irThemePreferencePath
+		$oldOptions = $script:irThemeOptions
+		$oldWarning = $script:irThemePreferenceWarning
+		try {
+			$script:irThemePreferencePath = 'unused'
+			$script:irThemeOptions = @('Dracula', 'Transylvania')
+			$script:irSavedSettings = [pscustomobject]@{
+				Theme = 'Transylvania (Default)'; ShowTimings = $true; ShowDataStatus = $true
+				Notifications = [pscustomobject]@{ Enabled = $true; CsvExport = $false }
+				ServiceHealthStates = [pscustomobject]@{ ('a' * 64) = 'Healthy' }
+			}
+			$notifications = Get-IntunerNotificationPreferences
+			$states = Get-IntunerServiceHealthStates
+			if ((Get-IntunerThemePreference) -ne 'Transylvania' -or -not (Get-IntunerTimingPreference) -or
+				-not (Get-IntunerDataStatusPreference) -or -not $notifications.Enabled -or $notifications.CsvExport -or
+				-not $notifications.ServiceHealth -or $states[('a' * 64)] -ne 'Healthy') {
+				throw 'Preference getters must use the shared settings object and preserve defaults and migrations.'
+			}
+			$script:irSavedSettings.ShowTimings = 'invalid'
+			if ((Get-IntunerTimingPreference) -or $script:irThemePreferenceWarning -notmatch 'Boolean') { throw 'Malformed preferences must produce a warning and a safe default.' }
+			$script:irSavedSettings = $null
+			if ((Get-IntunerThemePreference) -ne 'Dracula' -or (Get-IntunerTimingPreference)) { throw 'Missing settings must use defaults.' }
+		}
+		finally {
+			$script:irSavedSettings = $oldSettings
+			$script:irThemePreferencePath = $oldPath
+			$script:irThemeOptions = $oldOptions
+			$script:irThemePreferenceWarning = $oldWarning
+		}
+	}
+}
+catch { $failures.Add(('Shared settings regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
+		foreach ($name in @('Show-IntunerUnexpectedError', 'Invoke-IntunerReport')) {
+			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+			Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
+		}
+		$probe = @{ Output = [collections.generic.list[string]]::new(); Prompts = 0 }
+		function Show-IntunerHeader { param($View) }
+		function Write-Host { param($Object, $ForegroundColor) $probe.Output.Add([string]$Object) }
+		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $probe.Prompts++; return '' }
+		$oldPath = $script:irThemePreferencePath
+		$oldSelections = $script:reportSelections
+		$oldReload = $script:reloadReport
+		$directory = Join-Path ([System.IO.Path]::GetTempPath()) ('intuner-error-test-' + [guid]::NewGuid().ToString('N'))
+		$logPath = Join-Path $directory 'errors.log'
+		$script:irThemePreferencePath = Join-Path $directory 'settings.json'
+		$script:reportSelections = @{ Original = $true }
+		$script:reloadReport = $false
+		try {
+			Invoke-IntunerReport -Action { throw 'secret-token-and-personal-data' }
+			$log = [System.IO.File]::ReadAllText($logPath)
+			if ($log -notmatch 'operation=Report category=' -or $log -match 'secret-token|personal-data' -or
+				($probe.Output -join ' ') -match 'secret-token|personal-data' -or $probe.Prompts -ne 1 -or -not $script:reportSelections.Original) {
+				throw 'Unexpected report failures must log only safe diagnostics, wait, and restore report state.'
+			}
+			Invoke-IntunerReport -Action { throw [System.OperationCanceledException]::new('cancel') }
+			if ($probe.Prompts -ne 1 -or ([System.IO.File]::ReadAllText($logPath)) -ne $log) { throw 'Cancellation must return without an error diagnostic.' }
+			$script:irThemePreferencePath = ''
+			Invoke-IntunerReport -Action { throw 'another secret' }
+			if (($probe.Output -join ' ') -notmatch 'diagnostic could not be saved' -or $probe.Prompts -ne 2) { throw 'Logging failures must be visible while preserving recovery.' }
+		}
+		finally {
+			$script:irThemePreferencePath = $oldPath
+			$script:reportSelections = $oldSelections
+			$script:reloadReport = $oldReload
+			if ([System.IO.File]::Exists($logPath)) { [System.IO.File]::Delete($logPath) }
+			if ([System.IO.Directory]::Exists($directory)) { [System.IO.Directory]::Delete($directory) }
+		}
+	}
+}
+catch { $failures.Add(('Unexpected error recovery regression: {0}' -f $_.Exception.Message)) }
+
+try {
+	& {
 		foreach ($irName in @('Get-IntunerAuditViews', 'Show-IntunerAuditMenu')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
 			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
@@ -266,17 +348,21 @@ catch { $failures.Add(('Windows app update mapping/version regression: {0}' -f $
 
 try {
 	& {
-		foreach ($irName in @('Show-IntunerAppUpdateReport', 'Compare-IntunerAppVersion')) {
+		foreach ($irName in @('Show-IntunerAppUpdateReport', 'Get-IntunerAppUpdateCollection', 'Test-IntunerGraphFields', 'Compare-IntunerAppVersion')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
 			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
-		$irTest = @{ Rows = @(); Warnings = @(); Requests = @(); Failure = $false }
+		$irTest = @{ Rows = @(); Warnings = @(); Requests = @(); Failure = $false; InventoryMode = ''; InventoryUrls = [collections.generic.list[string]]::new() }
 		function Show-IntunerHeader { param($View) }
 		function Test-GraphAccess { param($RequiredScopes) return $true }
 		function Get-IntunerAppUpdateMappings { param($Path) return [pscustomobject]@{ WingetId = 'Example.App'; IntuneAppId = '11111111-1111-1111-1111-111111111111'; DetectedName = 'Example'; DetectedPublisher = 'Example Corp' } }
 		function Invoke-WithSpinner { param($Action) & $Action }
 		function Get-GraphCollection {
 			param($Uri)
+			$irTest.InventoryUrls.Add($Uri)
+			if ($irTest.InventoryMode -eq 'Denied') { throw 'HTTP 403: Denied' }
+			if ($irTest.InventoryMode -eq 'Fallback' -and $Uri -match '\?|\&') { throw 'HTTP 400: Unsupported query' }
+			if ($irTest.InventoryMode -eq 'VersionOmitted' -and $Uri -match 'mobileApps\?') { return @{ id = '11111111-1111-1111-1111-111111111111'; '@odata.type' = '#microsoft.graph.win32LobApp'; displayName = 'Example' } }
 			if ($Uri -match 'mobileApps') { return @(@{ id = '11111111-1111-1111-1111-111111111111'; '@odata.type' = '#microsoft.graph.win32LobApp'; displayName = 'Example'; displayVersion = '1.0' }, @{ id = '22222222-2222-2222-2222-222222222222'; '@odata.type' = '#microsoft.graph.win32LobApp'; displayName = 'Other'; displayVersion = '1.0' }) }
 			return @(@{ id = 'detected'; platform = 'windows'; displayName = 'Example'; publisher = 'Example Corp'; version = '2.0'; deviceCount = 1 }, @{ id = 'unmapped'; platform = 'windows'; displayName = 'Other'; publisher = 'Other Corp'; version = '1.0'; deviceCount = 3 })
 		}
@@ -294,6 +380,7 @@ try {
 		function Get-GraphErrorDetail { param($ErrorRecord) return $ErrorRecord.Exception.Message }
 		Show-IntunerAppUpdateReport
 		if ($irTest.Requests.Count -ne 1 -or $irTest.Requests[0].Id -ne 'detected') { throw 'Only explicitly mapped discovered apps should query device relationships.' }
+		if ($irTest.InventoryUrls.Count -ne 2 -or @($irTest.InventoryUrls | Where-Object { $_ -notmatch '\$select=' -or $_ -notmatch '\$filter=' }).Count) { throw 'Both app inventories must request only required fields and try server-side filters.' }
 		if (@($irTest.Rows | Where-Object { $_.Kind -eq 'Package' -and $_.Application -eq 'Example' -and $_.Status -eq 'Outdated' }).Count -ne 1 -or
 			@($irTest.Rows | Where-Object { $_.Kind -eq 'Device' -and $_.Device -eq 'PC-1' -and $_.Status -eq 'Current' }).Count -ne 1 -or
 			@($irTest.Rows | Where-Object { $_.Device -eq 'Mac-1' }).Count -ne 0 -or
@@ -301,13 +388,25 @@ try {
 		$irTest.Failure = $true
 		Show-IntunerAppUpdateReport
 		if (@($irTest.Rows | Where-Object { $_.Device -eq 'Unavailable' -and $_.Status -eq 'Unknown' }).Count -ne 1 -or ($irTest.Warnings -join ' ') -notmatch 'HTTP 403') { throw 'Incomplete device inventory must remain unknown and show its error.' }
+		$irTest.Failure = $false; $irTest.InventoryMode = 'Fallback'; $irTest.InventoryUrls.Clear()
+		Show-IntunerAppUpdateReport
+		if ($irTest.InventoryUrls.Count -ne 6 -or ($irTest.Warnings -join ' ') -notmatch 'less selective' -or
+			@($irTest.Rows | Where-Object { $_.Kind -eq 'Package' -and $_.Application -eq 'Example' }).Count -ne 1) { throw 'Unsupported app queries must retry safely and warn without losing results.' }
+		$irTest.InventoryMode = 'VersionOmitted'; $irTest.InventoryUrls.Clear()
+		Show-IntunerAppUpdateReport
+		if ($irTest.InventoryUrls.Count -ne 3 -or ($irTest.Warnings -join ' ') -notmatch 'less selective' -or
+			@($irTest.Rows | Where-Object { $_.Kind -eq 'Package' -and $_.Application -eq 'Example' -and $_.Version -eq '1.0' }).Count -ne 1) { throw 'Selected app inventories that omit version fields must reload the full app inventory.' }
+		$irTest.InventoryMode = 'Denied'; $irTest.InventoryUrls.Clear()
+		$rejected = $false
+		try { [void](Get-IntunerAppUpdateCollection -Uris @('first', 'second')) } catch { $rejected = $true }
+		if (-not $rejected -or $irTest.InventoryUrls.Count -ne 1) { throw 'Authorization failures must not retry a less selective query.' }
 	}
 }
 catch { $failures.Add(('Windows app update report regression: {0}' -f $_.Exception.Message)) }
 
 try {
 	& {
-		foreach ($irName in @('Get-GraphErrorDetail', 'Get-IntunerServiceHealthColor', 'Get-IntunerServiceHealthFingerprint', 'ConvertTo-IntunerServiceHealthIssueRows', 'Show-IntunerDesktopNotification', 'Update-IntunerServiceHealthNotificationState', 'Show-IntuneServiceHealthReport')) {
+		foreach ($irName in @('Get-GraphErrorDetail', 'Get-IntunerServiceHealthColor', 'Get-IntunerServiceHealthFingerprint', 'Get-IntunerServiceHealthData', 'ConvertTo-IntunerServiceHealthIssueRows', 'Show-IntunerDesktopNotification', 'Update-IntunerServiceHealthNotificationState', 'Show-IntuneServiceHealthReport')) {
 			$irDefinition = $functions | Where-Object { $_.Name -eq $irName }
 			Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
 		}
@@ -422,6 +521,21 @@ try {
 			}
 			return @()
 		}
+		$irState.BatchCalls = [collections.generic.list[object]]::new()
+		function Get-IntunerBatchCollections {
+			param($Collections, $ApiVersion)
+			$irState.BatchCalls.Add(@($Collections))
+			foreach ($request in $Collections) {
+				$errors = [collections.generic.list[string]]::new()
+				$items = [collections.generic.list[object]]::new()
+				try {
+					if ($irState.Mode -eq 'UnsupportedFilter' -and $request.Url -match '\?\$filter=') { throw 'HTTP 400: Unsupported filter' }
+					foreach ($item in @(Get-GraphCollection -Uri ($request.Url -replace '\?.*$', ''))) { $items.Add($item) }
+				}
+				catch { $errors.Add($_.Exception.Message) }
+				[pscustomobject]@{ Request = $request; Items = $items; Errors = $errors }
+			}
+		}
 		foreach ($irMode in @('DetailFailure', 'Empty', 'Found', 'OverviewFailure', 'History')) {
 			$irState.Mode = $irMode; $irState.Output.Clear(); $irState.Rows = @(); $irState.Property = @(); $irState.LinkColumn = ''; $irState.LinkUrls = @(); $irState.Colors.Clear()
 			Show-IntuneServiceHealthReport
@@ -434,6 +548,14 @@ try {
 				$irState.LinkColumn -ne 'ID' -or $irState.LinkUrls.Count -ne 1 -or $irState.LinkUrls[0] -notmatch '/IT123$' -or $irOutput -match 'No Intune issues')) {
 				throw 'Populated Intune health cases must use the shared clickable structured-table view.'
 			}
+			$irState.Mode = 'UnsupportedFilter'; $irState.BatchCalls.Clear()
+			$health = Get-IntunerServiceHealthData
+			if ($health.State -ne 'Healthy' -or $irState.BatchCalls.Count -ne 2 -or
+				$irState.BatchCalls[0].Count -ne 2 -or $irState.BatchCalls[0][1].Url -notmatch '\?\$filter=' -or
+				$irState.BatchCalls[1][0].Url -ne '/admin/serviceAnnouncement/issues') { throw 'Health queries must batch both sources and retry an unsupported filter without it.' }
+			$irState.Mode = 'DetailFailure'; $irState.BatchCalls.Clear()
+			$health = Get-IntunerServiceHealthData
+			if ($health.State -ne 'Unknown' -or -not $health.IssueError -or $irState.BatchCalls.Count -ne 1) { throw 'Incomplete issue results must remain unknown without a filter fallback for unrelated failures.' }
 			if ($irMode -eq 'OverviewFailure' -and ($irOutput -notmatch 'service health request failed' -or $irOutput -match 'reports Intune as operational')) { throw 'Failed overview was reported as operational.' }
 			if ($irMode -eq 'History') {
 				$irIds = @($irState.Rows | ForEach-Object { $_.ID })

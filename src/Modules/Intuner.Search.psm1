@@ -966,14 +966,14 @@ function Get-IntunerDeviceAssignments {
 	$unknownTargetCount = 0
 	foreach ($source in $inventorySnapshot.Sources) {
 		if ($source.Errors.Count) { $warnings.Add(('{0} assignments incomplete: {1}' -f $source.Request.Name, ($source.Errors -join '; '))); continue }
-		$matches = @(Resolve-IntunerAssignmentTargets -Assignments $source.Items.ToArray() -Contexts $contexts.ToArray() -RequireKnownTarget:($category -eq 'Apps'))
+		$assignmentMatches = @(Resolve-IntunerAssignmentTargets -Assignments $source.Items.ToArray() -Contexts $contexts.ToArray() -RequireKnownTarget:($category -eq 'Apps'))
 		if ($category -eq 'Apps') {
 			$platforms = @($source.Request.Platforms)
-			if ('Unknown' -in $platforms -and $matches.Count -gt 0) { $unknownPlatformCount++ }
+			if ('Unknown' -in $platforms -and $assignmentMatches.Count -gt 0) { $unknownPlatformCount++ }
 			if ($devicePlatform -notin @('Windows', 'iOS', 'Android', 'macOS', 'Linux') -or $devicePlatform -notin $platforms) { continue }
 			if (@($source.Items | Where-Object { ([string]$_.target.'@odata.type').TrimStart('#').Split('.')[-1] -notin @('allDevicesAssignmentTarget', 'allLicensedUsersAssignmentTarget', 'groupAssignmentTarget', 'exclusionGroupAssignmentTarget') }).Count -gt 0) { $unknownTargetCount++ }
 		}
-		foreach ($match in $matches) {
+		foreach ($match in $assignmentMatches) {
 			$rows.Add([pscustomobject]@{ Category = $source.Request.Category; Name = $source.Request.Name; Context = $match.Context; Intent = $match.Intent; Target = $match.Target; Evaluation = $match.Evaluation; Id = $source.Request.Id })
 		}
 	}

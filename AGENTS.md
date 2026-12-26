@@ -71,6 +71,7 @@ Use semantic visual roles in UI guidance and implementation. See [THEMES.md](ins
 
 ## CODING-STANDARDS
 For details on CODING STANDARDS please check `instructions\CODING_STANDARDS.md`
+- Protect interactive feature boundaries with meaningful error handling; report failure without exposing tokens or personal data, and preserve cleanup and navigation.
 
 ## TESTING & VALIDATION
 For details on TESTING VALIDATION please check `instructions\TESTING_VALIDATION.md`

@@ -681,6 +681,11 @@ function Show-WindowsBatteryReport {
 		Wait-IntunerReport -ReturnMenu 'Device Reports'
 		return
 	}
+	if (-not (Test-IntunerGraphFields -Records $reportData.Scores -Fields @('deviceName', 'batteryHealthScore'))) {
+		Write-Host 'Battery data unavailable: the analytics response omitted required fields.' -ForegroundColor Yellow
+		Wait-IntunerReport -ReturnMenu 'Device Reports'
+		return
+	}
 
 	$windowsDevices = @($reportData.Devices | Where-Object { $_.operatingSystem -ieq 'Windows' })
 	$total = $windowsDevices.Count
@@ -852,6 +857,18 @@ function Show-PrimaryUserNotEqualLastLoggedInReport {
 		Write-Host ('Primary-user mismatch report failed: {0}' -f $_.Exception.Message) -ForegroundColor Red
 		Wait-IntunerReport -ReturnMenu 'Device Reports'
 		return
+	}
+	if (-not (Test-IntunerGraphFields -Records $devices -Fields @('userId', 'usersLoggedOn'))) {
+		Write-Host 'Primary-user mismatch data unavailable: the device response omitted required fields.' -ForegroundColor Yellow
+		Wait-IntunerReport -ReturnMenu 'Device Reports'
+		return
+	}
+	foreach ($device in $devices) {
+		if ($null -ne $device.usersLoggedOn -and -not (Test-IntunerGraphFields -Records @($device.usersLoggedOn) -Fields @('userId', 'lastLogOnDateTime'))) {
+			Write-Host 'Primary-user mismatch data unavailable: logged-on user records omitted required fields.' -ForegroundColor Yellow
+			Wait-IntunerReport -ReturnMenu 'Device Reports'
+			return
+		}
 	}
 
 	$irMismatchRows = [System.Collections.Generic.List[object]]::new()

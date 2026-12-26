@@ -1,5 +1,14 @@
 # INTUNER - CHANGELOG.md
 
+## VERSION 0.4.20261226-232239
+- [#82](https://github.com/yafp/intuner/issues/82) - Recover from unexpected menu and report errors and record privacy-safe local diagnostics.
+- [#84](https://github.com/yafp/intuner/issues/84) - Report missing beta fields and unknown execution states as unavailable.
+- [#88](https://github.com/yafp/intuner/issues/88) - Request selected app inventory fields and try server-side filtering with safe fallback.
+- [#89](https://github.com/yafp/intuner/issues/89) - Batch service-health queries and try a server-side issue filter with safe fallback.
+- [#90](https://github.com/yafp/intuner/issues/90) - Read saved preferences once during startup.
+- [#91](https://github.com/yafp/intuner/issues/91) - Run offline checks on pushes and pull requests; branch protection still needs configuration.
+- [#92](https://github.com/yafp/intuner/issues/92) - Enable the full PSScriptAnalyzer rule set with a Windows PowerShell 7.6 compatibility profile and avoid assigning the automatic `$Matches` variable. Review findings after the workflow runs.
+
 ## VERSION 0.4.20261226-222235
 - [#94](https://github.com/yafp/intuner/issues/94) - Split long UI rendering functions into focused helpers.
 - [#93](https://github.com/yafp/intuner/issues/93) - Centralize identity-bound cache reads, writes, and expiry.

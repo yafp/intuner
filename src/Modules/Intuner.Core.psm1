@@ -212,6 +212,50 @@ function Write-IntunerMenuSpacer {
 	Write-Host
 }
 
+function Show-IntunerUnexpectedError {
+	<#
+	.SYNOPSIS
+	    Reports an unexpected action failure without recording tenant data.
+	.DESCRIPTION
+	    Logs only a fixed operation label and standard error classification, then waits before returning to the menu.
+	.PARAMETER errorRecord
+	    Error record used only to identify its standard category.
+	.PARAMETER operation
+	    Application-owned action boundary where the error occurred.
+	.EXAMPLE
+	    Show-IntunerUnexpectedError -ErrorRecord $Error[0] -Operation Report
+	.EXAMPLE
+	    Get-Help Show-IntunerUnexpectedError -Full
+	.NOTES
+	    No exception messages, stack traces, identifiers, or Graph requests are logged.
+	.LINK
+	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_try_catch_finally
+	#>
+	[System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'This interactive view renders an error directly.')]
+	param([Parameter(Mandatory)][System.Management.Automation.ErrorRecord]$errorRecord, [Parameter(Mandatory)][ValidateSet('MainMenu', 'Report')][string]$operation)
+
+	Show-IntunerHeader -View 'Unexpected error'
+	Write-Host 'The action failed unexpectedly. Return to the menu and try again.' -ForegroundColor Red
+	try {
+		if ([string]::IsNullOrWhiteSpace($script:irThemePreferencePath)) { throw 'Settings directory unavailable.' }
+		$directory = Split-Path -Parent $script:irThemePreferencePath
+		[void][System.IO.Directory]::CreateDirectory($directory)
+		$category = [System.Management.Automation.ErrorCategory]$errorRecord.CategoryInfo.Category
+		$kind = switch ($errorRecord.Exception) {
+			{ $_ -is [System.UnauthorizedAccessException] } { 'Access'; break }
+			{ $_ -is [System.IO.IOException] } { 'IO'; break }
+			{ $_ -is [System.TimeoutException] } { 'Timeout'; break }
+			{ $_ -is [System.Net.Http.HttpRequestException] } { 'Network'; break }
+			default { 'Other' }
+		}
+		$line = '{0} operation={1} category={2} kind={3}' -f [DateTimeOffset]::UtcNow.ToString('o'), $operation, $category, $kind
+		[System.IO.File]::AppendAllText((Join-Path $directory 'errors.log'), $line + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+		Write-Host 'A privacy-safe diagnostic was saved as errors.log in the INTUNER settings folder.' -ForegroundColor Yellow
+	}
+	catch { Write-Host 'The diagnostic could not be saved locally.' -ForegroundColor Yellow }
+	[void](Read-IntunerInput -Prompt 'Press ENTER to return: ' -SingleKey)
+}
+
 function Invoke-IntunerReport {
 	<#
 	.SYNOPSIS
@@ -250,6 +294,8 @@ function Invoke-IntunerReport {
 			& $action
 		} while ($script:reloadReport)
 	}
+	catch [System.OperationCanceledException] { $script:reloadReport = $false }
+	catch { Show-IntunerUnexpectedError -ErrorRecord $_ -Operation Report }
 	finally {
 		$script:reportSelections = $previousSelections
 		$script:reloadReport = $previousReload

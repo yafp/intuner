@@ -1,12 +1,3 @@
-# This workflow uses actions that are not certified by GitHub.
-# They are provided by a third-party and are governed by
-# separate terms of service, privacy policy, and support
-# documentation.
-#
-# https://github.com/microsoft/action-psscriptanalyzer
-# For more information on PSScriptAnalyzer in general, see
-# https://github.com/PowerShell/PSScriptAnalyzer
-
 name: PSScriptAnalyzer
 
 on:
@@ -27,19 +18,35 @@ jobs:
       security-events: write # for github/codeql-action/upload-sarif to upload SARIF results
       actions: read # only required for a private repository by github/codeql-action/upload-sarif to get the Action run status
     name: PSScriptAnalyzer
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
+      - name: Prepare Windows PowerShell compatibility profile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $WarningPreference = 'Stop'
+          if ($PSVersionTable.PSVersion.Major -ne 7 -or $PSVersionTable.PSVersion.Minor -ne 6) {
+            throw 'The analyzer compatibility profile requires PowerShell 7.6.'
+          }
+          Install-Module -Name PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Repository PSGallery -Force -ErrorAction Stop
+          Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -ErrorAction Stop
+          $modulePath = (Get-Module PSScriptAnalyzer).ModuleBase
+          Import-Module (Join-Path $modulePath 'PSv7\Microsoft.PowerShell.CrossCompatibility.dll') -ErrorAction Stop
+          $profilePath = Join-Path $modulePath 'compatibility_profiles\intuner-windows-ps76.json'
+          New-PSCompatibilityProfile -OutFile $profilePath -ErrorAction Stop | Out-Null
+          if (-not (Test-Path -LiteralPath $profilePath -PathType Leaf)) { throw 'The analyzer compatibility profile was not generated.' }
+          Install-Module -Name ConvertToSARIF -Scope CurrentUser -Repository PSGallery -Force -ErrorAction Stop
+
       - name: Run PSScriptAnalyzer
-        uses: microsoft/psscriptanalyzer-action@6b2948b1944407914a58661c49941824d149734f
-        with:
-          # Check https://github.com/microsoft/action-psscriptanalyzer for more info about the options.
-          # Run a focused set of security rules against the entire repository.
-          path: .\
-          recurse: true
-          includeRule: '"PSAvoidGlobalAliases", "PSAvoidUsingConvertToSecureStringWithPlainText", "PSAvoidUsingInvokeExpression", "PSAvoidUsingPlainTextForPassword", "PSAvoidUsingUsernameAndPasswordParams", "PSAvoidUsingEmptyCatchBlock"'
-          output: results.sarif
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -ErrorAction Stop
+          Import-Module ConvertToSARIF -ErrorAction Stop
+          Invoke-ScriptAnalyzer -Path .\ -Recurse -Settings .\.github\PSScriptAnalyzerSettings.psd1 -ErrorAction Stop |
+            ConvertTo-SARIF -FilePath results.sarif -ErrorAction Stop
 
       - name: Print PSScriptAnalyzer findings
         shell: bash
