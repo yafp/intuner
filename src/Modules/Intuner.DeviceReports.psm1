@@ -762,6 +762,7 @@ function Show-PrimaryUserNotEqualLastLoggedInReport {
 	.DESCRIPTION
 	    Compares each managed device's primary-user ID with the user ID from its latest
 	    timestamped logged-on-user record. Devices without both identities are excluded.
+	    Resolves user IDs to user principal names in batches, reporting unresolved users.
 	    Checks Graph access and offers reload, CSV export, or return to Device Reports.
 	.EXAMPLE
 	    Invoke-IntunerReport -Action { Show-PrimaryUserNotEqualLastLoggedInReport }
@@ -772,13 +773,13 @@ function Show-PrimaryUserNotEqualLastLoggedInReport {
 
 	    Displays the full help for this report.
 	.NOTES
-	    Uses the Intune managed-device beta endpoint and DeviceManagementManagedDevices.Read.All.
-	    The caller validates permissions; user IDs are compared without additional directory queries.
+	    Uses the Intune managed-device beta endpoint and the Graph v1.0 user endpoint.
+	    Requires DeviceManagementManagedDevices.Read.All and User.Read.All.
 	.LINK
 	    https://learn.microsoft.com/graph/api/resources/intune-devices-manageddevice?view=graph-rest-beta
 	#>
 	Show-IntunerHeader -View 'Reports -> Devices -> Primary user mismatch'
-	if (-not (Test-GraphAccess -RequiredScopes $script:deviceReportScopes)) {
+	if (-not (Test-GraphAccess -RequiredScopes @($script:deviceReportScopes + $script:userLookupScopes))) {
 		return
 	}
 
@@ -794,6 +795,7 @@ function Show-PrimaryUserNotEqualLastLoggedInReport {
 	}
 
 	$irMismatchRows = [System.Collections.Generic.List[object]]::new()
+	$userIds = @{}
 	foreach ($device in $devices) {
 		$primaryUserId = [string]$device.userId
 		if ([string]::IsNullOrWhiteSpace($primaryUserId)) { continue }
@@ -814,26 +816,71 @@ function Show-PrimaryUserNotEqualLastLoggedInReport {
 
 		if ($null -eq $latestLoggedOnUser -or $primaryUserId -ieq [string]$latestLoggedOnUser.userId) { continue }
 
-		$primaryUser = if (-not [string]::IsNullOrWhiteSpace([string]$device.userPrincipalName)) {
-			[string]$device.userPrincipalName
-		}
-		elseif (-not [string]::IsNullOrWhiteSpace([string]$device.userDisplayName)) {
-			[string]$device.userDisplayName
-		}
-		else {
-			$primaryUserId
-		}
+		$lastUserId = [string]$latestLoggedOnUser.userId
+		$userIds[$lastUserId] = $true
+		if ([string]::IsNullOrWhiteSpace([string]$device.userPrincipalName)) { $userIds[$primaryUserId] = $true }
 
 		$irMismatchRows.Add([pscustomobject]@{
 			Hostname = [string]$device.deviceName
 			Platform = [string]$device.operatingSystem
-			'Primary user' = $primaryUser
-			'Last logged in user ID' = [string]$latestLoggedOnUser.userId
+			'Primary user' = [string]$device.userPrincipalName
+			'Last logged in user' = ''
 			'Last logon' = [string]$latestLoggedOnUser.lastLogOnDateTime
+			PrimaryUserId = $primaryUserId
+			PrimaryUserDisplayName = [string]$device.userDisplayName
+			LastUserId = $lastUserId
 		})
 	}
+	$userNames = @{}
+	$userErrors = [System.Collections.Generic.List[string]]::new()
+	$requests = [System.Collections.Generic.List[object]]::new()
+	foreach ($userId in $userIds.Keys) {
+		$parsedId = [guid]::Empty
+		if (-not [guid]::TryParse($userId, [ref]$parsedId) -or $parsedId -eq [guid]::Empty) {
+			$userErrors.Add('Invalid user ID')
+			continue
+		}
+		$requests.Add(@{ UserId = $userId; Single = $true; Url = ('/users/{0}?$select=id,userPrincipalName,displayName' -f $parsedId) })
+	}
+	if ($requests.Count -gt 0) {
+		try {
+			$users = @(Invoke-WithSpinner -Action { Get-IntunerBatchCollections -Collections $requests.ToArray() -ApiVersion 'v1.0' })
+		}
+		catch {
+			Write-Host ('Primary-user mismatch user lookup failed: {0}' -f $_.Exception.Message) -ForegroundColor Red
+			Wait-IntunerReport -ReturnMenu 'Device Reports'
+			return
+		}
+		foreach ($result in $users) {
+			if ($result.Errors.Count -gt 0) {
+				$userErrors.Add(($result.Errors -join '; '))
+				continue
+			}
+			$user = @($result.Items | Select-Object -First 1)
+			$name = if ($user.Count -and -not [string]::IsNullOrWhiteSpace([string]$user[0].userPrincipalName)) {
+				[string]$user[0].userPrincipalName
+			}
+			elseif ($user.Count -and -not [string]::IsNullOrWhiteSpace([string]$user[0].displayName)) {
+				[string]$user[0].displayName
+			}
+			else { '' }
+			if ($name) { $userNames[[string]$result.Request.UserId] = $name }
+			else { $userErrors.Add('User has no principal or display name') }
+		}
+	}
+	foreach ($row in $irMismatchRows) {
+		if ([string]::IsNullOrWhiteSpace($row.'Primary user')) {
+			$row.'Primary user' = if ($userNames.ContainsKey($row.PrimaryUserId)) { $userNames[$row.PrimaryUserId] }
+				elseif (-not [string]::IsNullOrWhiteSpace($row.PrimaryUserDisplayName)) { $row.PrimaryUserDisplayName } else { 'Unavailable' }
+		}
+		$row.'Last logged in user' = if ($userNames.ContainsKey($row.LastUserId)) { $userNames[$row.LastUserId] } else { 'Unavailable' }
+	}
 	$irMismatchRows = @($irMismatchRows | Sort-Object Hostname)
-	Write-IntunerTable -Rows $irMismatchRows -Property @('Hostname', 'Platform', 'Primary user', 'Last logged in user ID', 'Last logon') -TabTitle 'Devices'
+	Write-IntunerTable -Rows $irMismatchRows -Property @('Hostname', 'Platform', 'Primary user', 'Last logged in user', 'Last logon') -TabTitle 'Devices'
+	if ($userErrors.Count -gt 0) {
+		$summary = @($userErrors | Group-Object | ForEach-Object { '{0} ({1})' -f $_.Name, $_.Count }) -join '; '
+		Write-Host ('Could not resolve {0} user(s): {1}' -f $userErrors.Count, $summary) -ForegroundColor Yellow
+	}
 	Write-Host 'Devices without a primary-user ID or timestamped sign-in are excluded.' -ForegroundColor White
 	Wait-IntunerReport -ReturnMenu 'Device Reports'
 }

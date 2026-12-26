@@ -720,7 +720,7 @@ catch { $failures.Add(('Device sync-age threshold core regression: {0}' -f $_.Ex
 
 try {
 	& {
-		foreach ($name in @('Show-DeviceReportsMenu', 'Show-PrimaryUserNotEqualLastLoggedInReport')) {
+		foreach ($name in @('Show-DeviceReportsMenu', 'Show-PrimaryUserNotEqualLastLoggedInReport', 'Get-IntunerMenuHelp')) {
 			$definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
 			Set-Item -LiteralPath ('Function:\' + $definition.Name) -Value ($definition.Body.GetScriptBlock())
 		}
@@ -733,41 +733,84 @@ try {
 			Properties = @()
 			TabTitle = ''
 			ReturnMenu = ''
+			DeviceCalls = 0
+			BatchCalls = 0
+			Requests = @()
+			ApiVersion = ''
+			ScopesAllowed = $true
+			BatchFailure = $false
+			Messages = [collections.generic.list[string]]::new()
 		}
+		$primaryId = '11111111-1111-1111-1111-111111111111'
+		$lastId = '22222222-2222-2222-2222-222222222222'
+		$missingId = '33333333-3333-3333-3333-333333333333'
+		$otherId = '44444444-4444-4444-4444-444444444444'
+		$displayOnlyId = '55555555-5555-5555-5555-555555555555'
 		$devices = @(
 			@{
-				deviceName = 'Matching device'; operatingSystem = 'Windows'; userId = 'same-id'
+				deviceName = 'Matching device'; operatingSystem = 'Windows'; userId = $primaryId
 				usersLoggedOn = @(
-					@{ userId = 'other-id'; lastLogOnDateTime = '2026-12-01T10:00:00Z' }
-					@{ userId = 'same-id'; lastLogOnDateTime = '2026-12-02T10:00:00Z' }
+					@{ userId = $otherId; lastLogOnDateTime = '2026-12-01T10:00:00Z' }
+					@{ userId = $primaryId; lastLogOnDateTime = '2026-12-02T10:00:00Z' }
 				)
 			}
 			@{
-				deviceName = 'Mismatch device'; operatingSystem = 'Android'; userId = 'primary-id'; userPrincipalName = 'primary@example.test'
+				deviceName = 'Mismatch device'; operatingSystem = 'Android'; userId = $primaryId; userPrincipalName = 'primary@example.test'
 				usersLoggedOn = @(
-					@{ userId = 'older-id'; lastLogOnDateTime = '2026-12-01T10:00:00Z' }
-					@{ userId = 'last-id'; lastLogOnDateTime = '2026-12-03T10:00:00Z' }
+					@{ userId = $otherId; lastLogOnDateTime = '2026-12-01T10:00:00Z' }
+					@{ userId = $lastId; lastLogOnDateTime = '2026-12-03T10:00:00Z' }
 				)
+			}
+			@{
+				deviceName = 'Missing primary name'; operatingSystem = 'Windows'; userId = $primaryId; userPrincipalName = '   '
+				usersLoggedOn = @(@{ userId = $lastId; lastLogOnDateTime = '2026-12-04T10:00:00Z' })
+			}
+			@{
+				deviceName = 'Missing directory user'; operatingSystem = 'Windows'; userId = $primaryId; userPrincipalName = 'primary@example.test'
+				usersLoggedOn = @(@{ userId = $missingId; lastLogOnDateTime = '2026-12-05T10:00:00Z' })
+			}
+			@{
+				deviceName = 'Invalid directory user'; operatingSystem = 'Windows'; userId = $primaryId; userPrincipalName = 'primary@example.test'
+				usersLoggedOn = @(@{ userId = 'bad/id'; lastLogOnDateTime = '2026-12-05T10:00:00Z' })
+			}
+			@{
+				deviceName = 'Display name only'; operatingSystem = 'Windows'; userId = $primaryId; userPrincipalName = 'primary@example.test'
+				usersLoggedOn = @(@{ userId = $displayOnlyId; lastLogOnDateTime = '2026-12-05T10:00:00Z' })
 			}
 			@{
 				deviceName = 'No primary user'; operatingSystem = 'iOS'; userId = ''
-				usersLoggedOn = @(@{ userId = 'signed-in-id'; lastLogOnDateTime = '2026-12-03T10:00:00Z' })
+				usersLoggedOn = @(@{ userId = $lastId; lastLogOnDateTime = '2026-12-03T10:00:00Z' })
 			}
 			@{
-				deviceName = 'No timestamp'; operatingSystem = 'Windows'; userId = 'primary-id'
-				usersLoggedOn = @(@{ userId = 'signed-in-id'; lastLogOnDateTime = 'invalid' })
+				deviceName = 'No timestamp'; operatingSystem = 'Windows'; userId = $primaryId
+				usersLoggedOn = @(@{ userId = $lastId; lastLogOnDateTime = 'invalid' })
 			}
 		)
 		$script:deviceReportScopes = @('DeviceManagementManagedDevices.Read.All')
+		$script:userLookupScopes = @('User.Read.All')
 		function Show-IntunerHeader { param($View) }
 		function Write-IntunerMenuOption { param($Key, $Text) $probe.Menu.Add("$Key|$Text") }
 		function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $probe.Answers.Dequeue() }
 		function Invoke-IntunerReport { param($Action) & $Action }
-		function Test-GraphAccess { param($RequiredScopes) $probe.Scopes = @($RequiredScopes); $true }
+		function Test-GraphAccess { param($RequiredScopes) $probe.Scopes = @($RequiredScopes); $probe.ScopesAllowed }
 		function Invoke-WithSpinner { param($Action) & $Action }
-		function Get-GraphCollection { param($Uri) $probe.Uri = $Uri; $devices }
+		function Get-GraphCollection { param($Uri) $probe.DeviceCalls++; $probe.Uri = $Uri; $devices }
+		function Get-IntunerBatchCollections {
+			param($Collections, $ApiVersion)
+			$probe.BatchCalls++; $probe.Requests = @($Collections); $probe.ApiVersion = $ApiVersion
+			if ($probe.BatchFailure) { throw 'Directory lookup failed' }
+			foreach ($request in $Collections) {
+				$errors = @(); $items = @()
+				if ($request.UserId -eq $missingId) { $errors = @('HTTP 404: User not found') }
+				elseif ($request.UserId -eq $lastId) { $items = @(@{ userPrincipalName = 'last@example.test' }) }
+				elseif ($request.UserId -eq $primaryId) { $items = @(@{ userPrincipalName = 'primary@example.test' }) }
+				elseif ($request.UserId -eq $displayOnlyId) { $items = @(@{ displayName = 'Example User' }) }
+				else { throw 'Unexpected user lookup' }
+				[pscustomobject]@{ Request = $request; Items = $items; Errors = $errors }
+			}
+		}
 		function Write-IntunerTable { param($Rows, $Property, $TabTitle) $probe.Rows = @($Rows); $probe.Properties = @($Property); $probe.TabTitle = $TabTitle }
-		function Write-Host { param($Object, $ForegroundColor) }
+		function Write-Host { param($Object, $ForegroundColor) $probe.Messages.Add([string]$Object) }
 		function Wait-IntunerReport { param($ReturnMenu) $probe.ReturnMenu = $ReturnMenu }
 
 		$probe.Answers.Enqueue('9')
@@ -776,17 +819,48 @@ try {
 
 		if ('9|Primary user - mismatches' -notin $probe.Menu -or
 			$probe.Uri -ne 'https://graph.microsoft.com/beta/deviceManagement/managedDevices?$select=id,deviceName,operatingSystem,userId,userPrincipalName,userDisplayName,usersLoggedOn' -or
-			($probe.Scopes -join ',') -ne 'DeviceManagementManagedDevices.Read.All') {
-			throw 'The new report must be routed from Device Reports and query the beta logged-on-user data with the existing managed-device scope.'
+			($probe.Scopes -join ',') -ne 'DeviceManagementManagedDevices.Read.All,User.Read.All') {
+			throw 'The report must require device and user permissions before querying the managed-device data.'
 		}
-		if ($probe.Rows.Count -ne 1 -or $probe.Rows[0].Hostname -ne 'Mismatch device' -or
-			$probe.Rows[0].'Primary user' -ne 'primary@example.test' -or
-			$probe.Rows[0].'Last logged in user ID' -ne 'last-id' -or
-			$probe.Rows[0].'Last logon' -ne '2026-12-03T10:00:00Z' -or
-			($probe.Properties -join ',') -ne 'Hostname,Platform,Primary user,Last logged in user ID,Last logon' -or
+		$mismatch = @($probe.Rows | Where-Object Hostname -eq 'Mismatch device')[0]
+		$missingPrimary = @($probe.Rows | Where-Object Hostname -eq 'Missing primary name')[0]
+		$missingUser = @($probe.Rows | Where-Object Hostname -eq 'Missing directory user')[0]
+		$invalidUser = @($probe.Rows | Where-Object Hostname -eq 'Invalid directory user')[0]
+		$displayUser = @($probe.Rows | Where-Object Hostname -eq 'Display name only')[0]
+		if ($probe.Rows.Count -ne 5 -or $mismatch.'Primary user' -ne 'primary@example.test' -or
+			$mismatch.'Last logged in user' -ne 'last@example.test' -or
+			$mismatch.'Last logon' -ne '2026-12-03T10:00:00Z' -or
+			$missingPrimary.'Primary user' -ne 'primary@example.test' -or
+			$missingPrimary.'Last logged in user' -ne 'last@example.test' -or
+			$missingUser.'Last logged in user' -ne 'Unavailable' -or $invalidUser.'Last logged in user' -ne 'Unavailable' -or
+			$displayUser.'Last logged in user' -ne 'Example User' -or
+			($probe.Properties -join ',') -ne 'Hostname,Platform,Primary user,Last logged in user,Last logon' -or
 			$probe.TabTitle -ne 'Devices' -or $probe.ReturnMenu -ne 'Device Reports') {
-			throw 'The report must show only confirmed mismatches, use the latest timestamped sign-in and return to Device Reports.'
+			throw 'The report must show resolved usernames, preserve mismatches and mark unresolved users.'
 		}
+		if ($probe.BatchCalls -ne 1 -or $probe.ApiVersion -ne 'v1.0' -or $probe.Requests.Count -ne 4 -or
+			@($probe.Requests | Where-Object { -not $_.Single -or $_.Url -notmatch '^/users/[0-9a-f-]+\?\$select=id,userPrincipalName,displayName$' }).Count -ne 0 -or
+			($probe.Messages -join ' ') -notmatch 'Could not resolve 2 user\(s\)' -or
+			($probe.Messages -join ' ') -notmatch 'HTTP 404' -or ($probe.Messages -join ' ') -notmatch 'Invalid user ID') {
+			throw 'User lookups must be deduplicated and report invalid or unavailable directory users.'
+		}
+		$helpText = Get-IntunerMenuHelp -View 'Reports -> Devices' -Option @{ Key = '9'; Text = 'Primary user - mismatches' }
+		if ($helpText -notmatch 'DeviceManagementManagedDevices.Read.All' -or $helpText -notmatch 'User.Read.All') {
+			throw 'Mismatch report help must show both required Graph permissions.'
+		}
+		$probe.ScopesAllowed = $false
+		$deviceCalls = $probe.DeviceCalls; $batchCalls = $probe.BatchCalls
+		Show-PrimaryUserNotEqualLastLoggedInReport
+		if ($probe.DeviceCalls -ne $deviceCalls -or $probe.BatchCalls -ne $batchCalls) { throw 'Missing user permissions must prevent Graph queries.' }
+		$probe.ScopesAllowed = $true
+		$probe.BatchFailure = $true; $probe.Messages.Clear()
+		Show-PrimaryUserNotEqualLastLoggedInReport
+		if (($probe.Messages -join ' ') -notmatch 'user lookup failed: Directory lookup failed') { throw 'Directory query failures must be reported.' }
+		$probe.BatchFailure = $false
+		$batchCalls = $probe.BatchCalls
+		$devices = @($devices | Where-Object deviceName -eq 'Matching device')
+		Show-PrimaryUserNotEqualLastLoggedInReport
+		if ($probe.Rows.Count -ne 0 -or $probe.BatchCalls -ne $batchCalls) { throw 'No mismatches must not trigger directory lookups.' }
 	}
 }
 catch { $failures.Add(('Primary-user mismatch report core regression: {0}' -f $_.Exception.Message)) }

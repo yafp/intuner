@@ -389,6 +389,7 @@ function Get-IntunerMenuHelp {
 			$description = $descriptions[$text]
 			$scopes = $script:deviceReportScopes
 			if ($text -eq 'Device Compliance') { $scopeNote = 'The policy drill-down also requires DeviceManagementConfiguration.Read.All.' }
+			elseif ($text -eq 'Primary user - mismatches') { $scopes = @($script:deviceReportScopes + $script:userLookupScopes) }
 		}
 		elseif ($view -eq 'Reports -> Policies') {
 			$description = 'Review compliance policies and their device status.'
