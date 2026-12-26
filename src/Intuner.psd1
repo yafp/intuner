@@ -1,7 +1,7 @@
 # Root module manifest and application metadata.
 @{
     RootModule = 'Intuner.psm1'
-    ModuleVersion = '0.4.20261226.165802'
+    ModuleVersion = '0.4.20261226.171503'
     GUID = '3f1592e9-17c8-4c14-8f02-947113c4f7d8'
     PowerShellVersion = '7.6'
     FunctionsToExport = @('Start-Intuner')

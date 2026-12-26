@@ -1,5 +1,9 @@
 # INTUNER - CHANGELOG.md
 
+## VERSION 0.4.20261226-171503
+- Removing 7 no longer needed packages
+
+
 ## VERSION 0.4.20261226-165802
 - [#80](https://github.com/yafp/intuner/issues/81) -  Upgrade Terminal.GUI from 1.19 to 2.60
 
