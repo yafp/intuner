@@ -10,7 +10,7 @@ with a strong focus on EUC/Service Desk usability, least-privilege Graph permiss
 and a consistent responsive console UI.
 
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4)
-![PowerShell](https://img.shields.io/badge/PowerShell-7.4%2B-5391FE)
+![PowerShell](https://img.shields.io/badge/PowerShell-7.6%2B-5391FE)
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![DevSkim](https://github.com/yafp/intuner/actions/workflows/devskim.yml/badge.svg)](https://github.com/yafp/intuner/actions/workflows/devskim.yml)
 
@@ -44,7 +44,7 @@ and a consistent responsive console UI.
 </details>
 
 ## VERSION
-0.4.20261225-230739
+0.4.20261226-121843
 
 ## WHY INTUNER
 - **Work faster:** Access Intune information directly from your terminal without navigating multiple portals.
@@ -54,9 +54,9 @@ and a consistent responsive console UI.
 ## FEATURES
 The following describes the Intuner functionality on a high-level. Only major functions are listed:
 - **Search**
-  - Search covers apps, policies, enrollment, Autopilot, scripts, remediations, and Windows updates. Selecting only Devices opens Device Lookup. Supports required words, quoted phrases, and * wildcards.
-  - **Device Lookup** provides device details, policies, assignments, and manual sync. Requires device-read, additional configuration-read for policies, and Directory.Read.All application permission for app-only assignment queries.
-  - **User Lookup** provides user details and optional related data. Users and Devices support `*` wildcards; the Users Reload action (`Ctrl+R`) clears its cached inventory for the next search.
+  - **Global Search** covers apps, policies, enrollment, Autopilot, scripts, remediations, and Windows updates. Supports required words, quoted phrases, and * wildcards.
+  - **Devices**: Device Lookup provides device details, policies, assignments, and manual sync. Requires device-read, additional configuration-read for policies, and Directory.Read.All application permission for app-only assignment queries. Selecting only Devices from Global Search opens Device Lookup.
+  - **Users**: User Lookup provides user details and optional related data. Users and Devices support `*` wildcards; the Users Reload action (`Ctrl+R`) clears its cached inventory for the next search.
 - **Settings Catalog**
   - Searches Microsoft's Settings Catalog definitions independently of tenant policy inventory.
 - **Reports**
@@ -78,7 +78,7 @@ The following describes the Intuner functionality on a high-level. Only major fu
 
 ## REQUIREMENTS
 - Windows
-- PowerShell 7.4 or newer; PowerShell 7.6 or newer is recommended because 7.4 has reached [end of support](https://learn.microsoft.com/powershell/scripting/install/powershell-support-lifecycle). Windows PowerShell 5.x is not supported.
+- PowerShell 7.6 or newer. Windows PowerShell 5.x is not supported.
 
 ### POWERSHELL MODULES
 You need at least the following PowerShell module installed
@@ -96,16 +96,13 @@ In case you are missing it - please execute:
 ### TERMINAL.GUI DEPENDENCIES
 The interactive UI also requires these pinned local NuGet packages:
 
-- `Terminal.Gui` 1.19.0
-- `NStack.Core` 1.1.1
-- `System.Management` 10.0.16
-- `System.CodeDom` 10.0.16
+- `Terminal.Gui` 2.6.0 and its pinned .NET 10 managed and native dependencies
 
 From the repository root, restore them with:
 
 `.\tests\Restore-IntunerTerminalGui.ps1`
 
-Terminal.Gui 1.19.0 remains pinned because its version 2 API requires a separate UI migration. Startup checks the Graph module, restored packages, and required runtime assemblies; it does not download dependencies automatically.
+Terminal.Gui 2.6.0 runs in an isolated assembly load context so its .NET 10 dependencies do not replace PowerShell's host assemblies. Startup verifies the pinned package and architecture-specific native asset hashes; it does not download dependencies automatically.
 
 
 

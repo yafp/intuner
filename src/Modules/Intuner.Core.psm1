@@ -1,4 +1,4 @@
-﻿#requires -Version 7.4
+﻿#requires -Version 7.6
 
 $script:deviceLookupScopes = @('DeviceManagementManagedDevices.Read.All')
 $script:optionalDeviceLookupScopes = @('DeviceManagementRBAC.Read.All')
@@ -34,7 +34,7 @@ function Show-IntunerHeader {
 	.EXAMPLE
 	    Get-Help Show-IntunerHeader -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -87,7 +87,7 @@ function Write-IntunerBold {
 	.EXAMPLE
 	    Get-Help Write-IntunerBold -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -114,7 +114,7 @@ function Write-IntunerPrompt {
 	.EXAMPLE
 	    Get-Help Write-IntunerPrompt -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -170,7 +170,7 @@ function Write-IntunerMenuOption {
 	.EXAMPLE
 	    Get-Help Write-IntunerMenuOption -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -225,7 +225,7 @@ function Invoke-IntunerReport {
 	.EXAMPLE
 	    Get-Help Invoke-IntunerReport -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -278,7 +278,7 @@ function Wait-IntunerReport {
 	.PARAMETER additionalActionText
 	    Description of the report-specific action for the navigation prompt.
 	.NOTES
-	    PowerShell 7.4 or newer. Offers a numbered action to export structured report tables and count summaries as CSV.
+	    PowerShell 7.6 or newer. Offers a numbered action to export structured report tables and count summaries as CSV.
 	.EXAMPLE
 	    Wait-IntunerReport -ReturnMenu 'Device Reports'
 
@@ -355,7 +355,7 @@ function Read-IntunerInput {
 	.EXAMPLE
 	    Get-Help Read-IntunerInput -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -564,7 +564,7 @@ function Invoke-WithSpinner {
 	.EXAMPLE
 	    Get-Help Invoke-WithSpinner -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -704,7 +704,7 @@ function Write-IntunerReportWarnings {
 	.EXAMPLE
 		Get-Help Write-IntunerReportWarnings -Full
 	.NOTES
-		PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+		PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 		https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -774,7 +774,7 @@ function Get-OsVersionLabel {
 	.EXAMPLE
 	    Get-Help Get-OsVersionLabel -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -847,7 +847,7 @@ function Format-DeviceCapacity {
 	.EXAMPLE
 	    Get-Help Format-DeviceCapacity -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -873,7 +873,7 @@ function Format-EndpointAnalyticsScore {
 	.EXAMPLE
 	    Get-Help Format-EndpointAnalyticsScore -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -905,7 +905,7 @@ function Read-IntunerPlatformSelection {
 	.EXAMPLE
 	    Get-Help Read-IntunerPlatformSelection -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -961,7 +961,7 @@ function Exit-Intuner {
 	.EXAMPLE
 	    Get-Help Exit-Intuner -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -1033,7 +1033,7 @@ function Show-AboutIntuner {
 	.EXAMPLE
 	    Get-Help Show-AboutIntuner -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal view in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal view in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>

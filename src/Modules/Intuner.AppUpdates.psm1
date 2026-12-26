@@ -1,4 +1,4 @@
-#requires -Version 7.4
+#requires -Version 7.6
 
 # BRWI: Windows app update reporting using explicit mappings and the public winget index.
 

@@ -77,22 +77,23 @@ The benchmark runs the offline checks first and reports aggregate counts, timing
 
 ## TERMINAL.GUI
 
-All interactive views use Terminal.Gui 1.19.0. Main Menu **2** opens Device
-Lookup. Restore the pinned NuGet
-packages once from the repository root:
+All interactive views use Terminal.Gui 2.6.0. Main Menu **1** opens Search;
+selecting only **Devices** opens Device Lookup. Terminal.Gui 2.6.0 requires
+PowerShell 7.6 or newer (.NET 10). Restore the pinned NuGet packages from the
+repository root:
 
 ```powershell
 .\tests\Restore-IntunerTerminalGui.ps1
 .\src\intuner.ps1
 ```
 
-Restore requires HTTPS access to NuGet. Packages and their license files remain
-under the git-ignored `src\lib\TerminalGui` directory. Startup never downloads
-packages and reports missing dependencies. PowerShell 7 uses the .NET 8
-assembly. No SDK, new PowerShell module,
-or machine-wide installation is required. The C# UI bridge compiles once per
-PowerShell process. Restart after changing that bridge or when another
-Terminal.Gui version is already loaded.
+Restore requires HTTPS access to NuGet. The pinned managed and architecture-
+specific native packages and their license files remain under the git-ignored
+`src\lib\TerminalGui` directory. Startup never downloads packages and validates
+the restored asset hashes. Terminal.Gui and its dependencies load in an
+isolated assembly load context so they do not replace PowerShell's host
+assemblies. The C# UI bridge compiles once per source/dependency identity in
+the process; changing bridge source or package pins loads a separate identity.
 
 ### Native controls
 

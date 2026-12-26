@@ -138,12 +138,13 @@ try {
 			throw 'An installed Graph dependency must pass without displaying a warning.'
 		}
 	}
-	$irTerminalGuiInitializer = $functionBodies['Initialize-IntunerTerminalGui']
+	$irTerminalGuiInitializer = $functionBodies['Initialize-IntunerTerminalGui'] + $functionBodies['Get-IntunerTerminalGuiBridge26']
 	if ($irTerminalGuiInitializer -notmatch 'TerminalGui\.Dependencies\.psd1' -or
 		$irTerminalGuiInitializer -notmatch '\.restored' -or
-		$irTerminalGuiInitializer -notmatch '\.Assembly' -or
-		$irTerminalGuiInitializer -notmatch '\$requiredPaths') {
-		throw 'Startup must validate all pinned Terminal.Gui packages and runtime assemblies.'
+		$irTerminalGuiInitializer -notmatch 'AssemblySha256' -or
+		$irTerminalGuiInitializer -notmatch 'NativeSha256' -or
+		$irTerminalGuiInitializer -notmatch 'Get-IntunerTerminalGuiBridge26') {
+		throw 'Startup must validate pinned Terminal.Gui managed/native assets and load the bridge in its isolated context.'
 	}
 	$irTerminalGuiDependencyManifest = Import-PowerShellDataFile -Path (Join-Path $irSourcePath 'TerminalGui.Dependencies.psd1')
 	$irTerminalGuiDependencyDocumentation = [regex]::Match(
@@ -152,10 +153,12 @@ try {
 	).Groups['body'].Value
 	foreach ($irPackage in $irTerminalGuiDependencyManifest.Packages) {
 		if ([string]::IsNullOrWhiteSpace($irPackage.Assembly)) { throw ('Missing runtime assembly for {0}.' -f $irPackage.Id) }
-		$irPackageLine = '- `{0}` {1}' -f $irPackage.Id, $irPackage.Version
-		if ($irTerminalGuiDependencyDocumentation -notmatch ('(?m)^' + [regex]::Escape($irPackageLine) + '\s*$')) {
-			throw ('README must document pinned dependency {0} {1}.' -f $irPackage.Id, $irPackage.Version)
-		}
+		if ($irPackage.AssemblySha256 -notmatch '^[A-Fa-f0-9]{64}$') { throw ('Missing asset hash for {0}.' -f $irPackage.Id) }
+	}
+	if ($irTerminalGuiDependencyDocumentation -notmatch 'Terminal\.Gui` 2\.6\.0' -or
+		$irTerminalGuiDependencyDocumentation -notmatch 'isolated assembly load context' -or
+		$irTerminalGuiDependencyDocumentation -notmatch 'architecture-specific native asset hashes') {
+		throw 'README must document the v2.6 dependency model and runtime integrity checks.'
 	}
 	$irHelpProbe = [scriptblock]::Create(@'
 foreach ($name in @('Start-Intuner', 'Get-IntunerAppUpdateMappings', 'Compare-IntunerAppVersion')) {

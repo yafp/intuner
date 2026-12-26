@@ -1,7 +1,28 @@
 ﻿try {
 	$manifest = Import-PowerShellDataFile -LiteralPath (Join-Path $irSourcePath 'Intuner.psd1')
-	if ([version]$manifest.PowerShellVersion -ne [version]'7.4') {
-		throw 'The module manifest must require PowerShell 7.4.'
+	if ([version]$manifest.PowerShellVersion -ne [version]'7.6') {
+		throw 'The module manifest must require PowerShell 7.6.'
+	}
+	$tokens = $null
+	$parseErrors = $null
+	$launcherAst = [System.Management.Automation.Language.Parser]::ParseFile($appPath, [ref]$tokens, [ref]$parseErrors)
+	$versionGuard = @($launcherAst.EndBlock.Statements | Where-Object {
+		$_ -is [System.Management.Automation.Language.IfStatementAst] -and
+		$_.Extent.Text.Contains('$PSVersionTable.PSVersion')
+	})
+	if ($versionGuard.Count -ne 1) { throw 'The launcher must contain one explicit PowerShell version guard.' }
+	$guard = [scriptblock]::Create($versionGuard[0].Extent.Text.Replace('$PSVersionTable', '$irRuntime'))
+	foreach ($version in @('7.4', '7.5', '7.6', '7.7')) {
+		$irRuntime = @{ PSEdition = 'Core'; PSVersion = [version]$version }
+		$rejected = $false
+		try { & $guard }
+		catch {
+			$rejected = $true
+			if ($_.Exception.Message -notmatch 'requires PowerShell 7\.6 or newer') { throw }
+		}
+		if ($rejected -ne ([version]$version -lt [version]'7.6')) {
+			throw "Unexpected launcher version decision for PowerShell $version."
+		}
 	}
 	$legacyShell = Get-Command powershell.exe -ErrorAction SilentlyContinue
 	if ($null -ne $legacyShell) {
@@ -15,7 +36,7 @@
 		try {
 			$output = $process.StandardOutput.ReadToEnd() + $process.StandardError.ReadToEnd()
 			$process.WaitForExit()
-			if ($process.ExitCode -eq 0 -or $output -notmatch 'requires PowerShell 7\.4 or newer' -or
+			if ($process.ExitCode -eq 0 -or $output -notmatch 'requires PowerShell 7\.6 or newer' -or
 				$output -notmatch 'Windows PowerShell 5\.x is not supported') {
 				throw 'Windows PowerShell must exit with a clear unsupported-version error before loading dependencies.'
 			}

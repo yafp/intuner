@@ -78,9 +78,25 @@ if ($aboutText -notmatch '\$script:userLookupScopes') {
 
 $globalSearchText = $functionBodies['Show-IntunerGlobalSearch']
 $searchCategoriesText = $functionBodies['Get-IntunerSearchCategories']
-foreach ($areaName in @('Devices', 'Apps', 'Configuration policies', 'Compliance policies', 'Scripts', 'Remediations')) {
-	if ($searchCategoriesText -notmatch ("Name\s*=\s*'{0}'" -f [regex]::Escape($areaName))) {
-		$failures.Add(('Global Search is missing the {0} area.' -f $areaName))
+foreach ($categoryName in @('Devices', 'Apps', 'Policies & Configurations', 'Scripts & Remediations')) {
+	if ($searchCategoriesText -notmatch ("Name\s*=\s*'{0}'" -f [regex]::Escape($categoryName))) {
+		$failures.Add(('Global Search is missing the {0} category.' -f $categoryName))
+	}
+}
+$searchEndpointPaths = @([regex]::Matches($searchCategoriesText, "Path\s*=\s*'(?<path>[^']+)'") | ForEach-Object { $_.Groups['path'].Value })
+foreach ($endpointPath in @(
+	'deviceManagement/managedDevices',
+	'deviceAppManagement/mobileApps',
+	'deviceManagement/deviceConfigurations',
+	'deviceManagement/configurationPolicies',
+	'deviceManagement/groupPolicyConfigurations',
+	'deviceManagement/deviceCompliancePolicies',
+	'deviceManagement/deviceManagementScripts',
+	'deviceManagement/deviceShellScripts',
+	'deviceManagement/deviceHealthScripts'
+)) {
+	if ($endpointPath -notin $searchEndpointPaths) {
+		$failures.Add(('Global Search is missing inventory endpoint {0}.' -f $endpointPath))
 	}
 }
 if ($globalSearchText -notmatch 'Test-GraphAccess' -or
@@ -113,7 +129,7 @@ if ($aboutText -notmatch "Press ENTER to return to Main Menu, M to request missi
 	$failures.Add('ABOUT must offer an isolated request for only missing Graph scopes.')
 }
 if (-not $aboutText.Contains("if (`$action -eq 'R')") -or
-	$aboutText -notmatch 'Update-IntunerGraphScopes -Scopes \$scopes' -or
+	$aboutText -notmatch 'Update-IntunerGraphScopes -Scopes \$reconnectScopes' -or
 	$aboutText -notmatch 'Missing session') {
 	$failures.Add('ABOUT must distinguish session scopes and offer an explicit reconnect after approval.')
 }
@@ -232,10 +248,10 @@ if ($readme -notmatch $irVersionPattern) {
 }
 
 $documentedFeatures = @(
-	'Global Search', 'Devices', 'Users', 'Reports', 'Audit Log'
+	'Search', 'Reports', 'Settings Catalog', 'Audit Log', 'Settings', 'Intune Service Health', 'Intune News'
 )
 foreach ($featureName in $documentedFeatures) {
-	if ($readme -notmatch ('(?m)^-\s+(?:\*\*)?' + [regex]::Escape($featureName) + '(?:\*\*)?\s*\r?$')) {
+	if ($readme -notmatch ('(?m)^-\s+\*\*' + [regex]::Escape($featureName) + '\*\*(?:\s|:|$)')) {
 		$failures.Add(('README feature list is missing {0}.' -f $featureName))
 	}
 }

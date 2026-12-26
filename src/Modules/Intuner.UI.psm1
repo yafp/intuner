@@ -1,4 +1,4 @@
-#requires -Version 7.4
+#requires -Version 7.6
 
 $script:irUiActive = $false
 $script:irUiLines = [System.Collections.Generic.List[object]]::new()

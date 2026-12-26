@@ -1,4 +1,4 @@
-﻿#requires -Version 7.4
+﻿#requires -Version 7.6
 
 # Global search and assignment inventory.
 if ($null -eq $script:irDeviceAssignmentCategorySnapshots) { $script:irDeviceAssignmentCategorySnapshots = @{} }
@@ -62,7 +62,7 @@ function ConvertFrom-IntunerSearchQuery {
 	.EXAMPLE
 	    Get-Help ConvertFrom-IntunerSearchQuery -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Unmatched quote characters are treated as part of a word and ignored for matching.
+	    PowerShell 7.6 or newer. Unmatched quote characters are treated as part of a word and ignored for matching.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_regular_expressions
 	#>
@@ -511,7 +511,7 @@ function Show-IntunerGlobalSearch {
 	.EXAMPLE
 	    Get-Help Show-IntunerGlobalSearch -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Global Search searches names and configured Settings Catalog policy settings; catalog lookup searches available setting-definition metadata.
+	    PowerShell 7.6 or newer. Global Search searches names and configured Settings Catalog policy settings; catalog lookup searches available setting-definition metadata.
 	.LINK
 	    https://learn.microsoft.com/graph/api/overview?view=graph-rest-beta
 	#>

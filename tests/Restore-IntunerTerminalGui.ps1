@@ -1,59 +1,144 @@
-#requires -Version 7.4
+#requires -Version 7.6
 <#
 .SYNOPSIS
-    Downloads the pinned Terminal.Gui dependencies required by Intuner.
+    Restores the integrity-pinned Terminal.Gui 2.6.0 runtime packages.
 .DESCRIPTION
-    Verifies each downloaded NuGet package against its pinned SHA-256 before extraction into src\lib\TerminalGui.
-    Run explicitly; INTUNER never downloads dependencies at startup.
+    Downloads each pinned NuGet archive over HTTPS, verifies its SHA-256,
+    extracts it to a staging directory, validates the selected managed/native
+    assets, then atomically publishes the package directory. Startup never
+    restores packages automatically.
+.PARAMETER Destination
+    Package installation directory. Defaults to src\lib\TerminalGui.
+.PARAMETER ManifestPath
+    Dependency manifest. Defaults to src\TerminalGui.Dependencies.psd1.
+.PARAMETER PackageSource
+    Optional local directory of package archives, primarily for offline testing.
 .EXAMPLE
     .\tests\Restore-IntunerTerminalGui.ps1
 
-    Restores the packages from NuGet over HTTPS.
+    Restores verified packages from NuGet.org.
 .EXAMPLE
-    Get-Help .\tests\Restore-IntunerTerminalGui.ps1 -Full
+    .\tests\Restore-IntunerTerminalGui.ps1 -Verbose
 
-    Displays setup help without downloading packages.
+    Restores packages and reports retry information.
 .NOTES
-    Requires internet access to api.nuget.org. Package licenses remain in the restored directories.
-    HTTPS uses the host's configured TLS policy.
+    Requires PowerShell 7.6 or newer and internet access unless PackageSource is supplied.
 .LINK
-    https://www.nuget.org/packages/Terminal.Gui/1.19.0
+    https://www.nuget.org/packages/Terminal.Gui/2.6.0
 #>
 [CmdletBinding()]
-param()
+param(
+    [string]$Destination = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\lib\TerminalGui'),
+    [string]$ManifestPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\TerminalGui.Dependencies.psd1'),
+    [string]$PackageSource
+)
 
 $ErrorActionPreference = 'Stop'
-$sourcePath = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
-$configuration = Import-PowerShellDataFile -LiteralPath (Join-Path $sourcePath 'TerminalGui.Dependencies.psd1')
-$destination = Join-Path $sourcePath 'lib\TerminalGui'
-[void][System.IO.Directory]::CreateDirectory($destination)
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-foreach ($package in $configuration.Packages) {
-    if ([string]$package.Sha256 -notmatch '^[0-9a-fA-F]{64}$') {
-        throw "Missing or invalid SHA-256 for package $($package.Id) $($package.Version)."
+$manifest = Import-PowerShellDataFile -LiteralPath $ManifestPath
+
+function Assert-RestoredPackage26 {
+    param([string]$Directory, [hashtable]$Package, [hashtable]$Manifest)
+    $marker = Join-Path $Directory '.restored'
+    if (-not (Test-Path -LiteralPath $marker -PathType Leaf) -or
+        [IO.File]::ReadAllText($marker).Trim() -ne $Package.Sha256) {
+        throw "Incomplete or unverified package directory: $Directory. Remove that directory and retry."
+    }
+    Assert-PackageAssets26 $Directory $Package $Manifest
+}
+
+function Assert-PackageAssets26 {
+    param([string]$Directory, [hashtable]$Package, [hashtable]$Manifest)
+    $assets = @(@{ Path = $Package.Assembly; Sha256 = $Package.AssemblySha256 })
+    if ($Package.Id -eq 'Onigwrap') {
+        foreach ($runtime in @('win-x64', 'win-x86', 'win-arm64')) {
+            $assets += @{ Path = $Manifest.Native[$runtime]; Sha256 = $Manifest.NativeSha256[$runtime] }
+        }
+    }
+    $root = [IO.Path]::GetFullPath($Directory).TrimEnd('\') + '\'
+    foreach ($asset in $assets) {
+        if ([string]::IsNullOrWhiteSpace($asset.Path) -or $asset.Sha256 -notmatch '^[A-Fa-f0-9]{64}$') {
+            throw "Missing or invalid asset metadata for $($Package.Id)."
+        }
+        $path = [IO.Path]::GetFullPath((Join-Path $Directory $asset.Path))
+        if (-not $path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Asset escapes package directory: $($asset.Path)"
+        }
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "Missing asset: $path. Remove the package directory and retry."
+        }
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $asset.Sha256) {
+            throw "Asset hash mismatch: $path. Remove the package directory and retry."
+        }
+    }
+}
+
+if (@($manifest.Packages).Count -eq 0) { throw 'The dependency manifest has no packages.' }
+[void][IO.Directory]::CreateDirectory($Destination)
+foreach ($package in $manifest.Packages) {
+    if ($package.Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or
+        $package.Version -notmatch '^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$' -or
+        $package.Sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+        $package.Assembly -notmatch '^[A-Za-z0-9._\\-]+\.dll$' -or
+        $package.AssemblySha256 -notmatch '^[A-Fa-f0-9]{64}$') {
+        throw "Invalid package metadata: $($package.Id) $($package.Version)"
     }
     $name = '{0}.{1}' -f $package.Id.ToLowerInvariant(), $package.Version
-    $target = Join-Path $destination $name
-    if (Test-Path -LiteralPath (Join-Path $target '.restored') -PathType Leaf) { continue }
-    if (Test-Path -LiteralPath $target) {
-        throw "Incomplete package directory exists: $target. Remove that directory and retry."
-    }
-    $archive = Join-Path $destination ($name + '.nupkg')
-    $staging = Join-Path $destination ($name + '.staging-' + [guid]::NewGuid().ToString('N'))
+    $target = Join-Path $Destination $name
+    $lockInput = [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($target).ToUpperInvariant())
+    $lockName = 'Local\IntunerTerminalGuiRestore-' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($lockInput))
+    $mutex = [Threading.Mutex]::new($false, $lockName)
+    $acquired = $false
     try {
-        $url = 'https://api.nuget.org/v3-flatcontainer/{0}/{1}/{0}.{1}.nupkg' -f $package.Id.ToLowerInvariant(), $package.Version
-        Invoke-WebRequest -Uri $url -OutFile $archive -ErrorAction Stop
-        $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256 -ErrorAction Stop).Hash
-        if ($actualHash -ne $package.Sha256) {
-            throw "SHA-256 mismatch for package $($package.Id) $($package.Version); extraction aborted."
+        try { $acquired = $mutex.WaitOne([TimeSpan]::FromMinutes(2)) }
+        catch [Threading.AbandonedMutexException] {
+            $acquired = $true
+            Write-Warning "A previous restore was interrupted while processing $name; validating its result."
         }
-        [IO.Compression.ZipFile]::ExtractToDirectory($archive, $staging)
-        [IO.File]::WriteAllText((Join-Path $staging '.restored'), $url)
-        Move-Item -LiteralPath $staging -Destination $target -ErrorAction Stop
-        Write-Output ('Restored {0} {1}' -f $package.Id, $package.Version)
+        if (-not $acquired) { throw "Timed out waiting for another restore of $name." }
+        if (Test-Path -LiteralPath $target) {
+            Assert-RestoredPackage26 $target $package $manifest
+            Write-Output "Verified $name"
+            continue
+        }
+        $id = [guid]::NewGuid().ToString('N')
+        $archive = Join-Path $Destination ($name + '.download-' + $id + '.nupkg')
+        $staging = Join-Path $Destination ($name + '.staging-' + $id)
+        try {
+            if ($PackageSource) {
+                Copy-Item -LiteralPath (Join-Path $PackageSource ($name + '.nupkg')) -Destination $archive
+            }
+            else {
+                $url = 'https://api.nuget.org/v3-flatcontainer/{0}/{1}/{0}.{1}.nupkg' -f $package.Id.ToLowerInvariant(), $package.Version
+                Invoke-WebRequest -Uri $url -OutFile $archive -ErrorAction Stop
+            }
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $package.Sha256) {
+                throw "Package hash mismatch: $name"
+            }
+            [IO.Compression.ZipFile]::ExtractToDirectory($archive, $staging)
+            Assert-PackageAssets26 $staging $package $manifest
+            [IO.File]::WriteAllText((Join-Path $staging '.restored'), $package.Sha256)
+            for ($attempt = 0; ; $attempt++) {
+                try {
+                    [IO.Directory]::Move($staging, $target)
+                    break
+                }
+                catch {
+                    $cause = $_.Exception.InnerException
+                    if ($attempt -ge 4 -or (Test-Path -LiteralPath $target) -or
+                        ($cause -isnot [IO.IOException] -and $cause -isnot [UnauthorizedAccessException])) { throw }
+                    Write-Verbose "Retrying package move for $name after: $($cause.Message)"
+                    Start-Sleep -Milliseconds (100 * [Math]::Pow(2, $attempt))
+                }
+            }
+            Write-Output "Restored $name"
+        }
+        finally {
+            if (Test-Path -LiteralPath $archive -PathType Leaf) { Remove-Item -LiteralPath $archive -Force }
+            if (Test-Path -LiteralPath $staging -PathType Container) { Remove-Item -LiteralPath $staging -Recurse -Force }
+        }
     }
     finally {
-        if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
-        if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+        if ($acquired) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
     }
 }

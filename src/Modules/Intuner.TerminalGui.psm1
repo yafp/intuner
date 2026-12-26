@@ -1,15 +1,214 @@
-#requires -Version 7.4
+#requires -Version 7.6
 
 # Native UI backend. Feature modules retain ownership of Graph calls and actions.
 $script:irTerminalGuiActive = $false
 $script:irTerminalGuiSession = $null
+
+function Get-IntunerTerminalGuiBridge26 {
+	<#
+	.SYNOPSIS
+		Loads the Terminal.Gui bridge and its isolated dependency set.
+	.DESCRIPTION
+		Verifies pinned assembly assets, compiles the bridge to a temporary file, and loads Terminal.Gui 2 dependencies in a dedicated assembly load context. No packages are installed or downloaded.
+	.PARAMETER bridgePath
+		Path to the bridge source.
+	.PARAMETER packages
+		Pinned packages and managed asset metadata.
+	.PARAMETER nativePath
+		Architecture-specific Onigwrap native library.
+	.PARAMETER nativeSha256
+		Pinned SHA-256 for the native library.
+	.EXAMPLE
+		Get-IntunerTerminalGuiBridge26 -BridgePath $bridgePath -Packages $packages -NativePath $nativePath -NativeSha256 $hash
+	.EXAMPLE
+		Get-Help Get-IntunerTerminalGuiBridge26 -Full
+	.NOTES
+		Private loader for the PowerShell 7.6+ Terminal.Gui 2.6 adapter.
+	.LINK
+		https://www.nuget.org/packages/Terminal.Gui/2.6.0
+	#>
+	param(
+		[Parameter(Mandatory)][string]$bridgePath,
+		[Parameter(Mandatory)][object[]]$packages,
+		[Parameter(Mandatory)][string]$nativePath,
+		[Parameter(Mandatory)][string]$nativeSha256
+	)
+	if (-not ('IntunerTerminalGuiBridgeLoader26' -as [type])) {
+		Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Security.Cryptography;
+using System.Threading;
+
+public sealed class IntunerTerminalGuiBridgeLoader26 : AssemblyLoadContext
+{
+    private readonly Dictionary<string, (string Path, string Hash, AssemblyName Identity)> assemblies = new(StringComparer.OrdinalIgnoreCase);
+    private readonly string nativePath;
+    private readonly string nativeHash;
+    private static readonly Dictionary<string, Assembly> loaded = new(StringComparer.Ordinal);
+    private static readonly object gate = new();
+    private static readonly SemaphoreSlim compilationGate = new(1, 1);
+
+    private IntunerTerminalGuiBridgeLoader26(string[] paths, string[] hashes, string nativePath, string nativeHash) : base(isCollectible: false)
+    {
+        if (paths.Length != hashes.Length) throw new ArgumentException("Dependency paths and hashes do not match.");
+        for (int i = 0; i < paths.Length; i++)
+        {
+            var identity = AssemblyName.GetAssemblyName(paths[i]);
+            if (!assemblies.TryAdd(identity.Name, (paths[i], hashes[i], identity)))
+                throw new InvalidOperationException("Duplicate dependency assembly: " + identity.Name);
+        }
+        this.nativePath = nativePath;
+        this.nativeHash = nativeHash;
+    }
+
+    protected override Assembly Load(AssemblyName name)
+    {
+        if (!assemblies.TryGetValue(name.Name, out var dependency)) return null;
+        if (name.Version != null && dependency.Identity.Version < name.Version)
+            throw new FileLoadException("Incompatible dependency version: " + name.FullName);
+        var token = name.GetPublicKeyToken();
+        if (token?.Length > 0)
+        {
+            var dependencyToken = dependency.Identity.GetPublicKeyToken();
+            if (dependencyToken == null || !token.AsSpan().SequenceEqual(dependencyToken))
+                throw new FileLoadException("Incompatible dependency identity: " + name.FullName);
+        }
+        if (!string.IsNullOrEmpty(name.CultureName) &&
+            !string.Equals(name.CultureName, dependency.Identity.CultureName, StringComparison.OrdinalIgnoreCase))
+            throw new FileLoadException("Incompatible dependency culture: " + name.FullName);
+        using var stream = new MemoryStream(ReadVerified(dependency.Path, dependency.Hash), writable: false);
+        return LoadFromStream(stream);
+    }
+
+    protected override IntPtr LoadUnmanagedDll(string name)
+    {
+        if (!name.Equals("libonigwrap", StringComparison.OrdinalIgnoreCase)) return IntPtr.Zero;
+        ReadVerified(nativePath, nativeHash);
+        return LoadUnmanagedDllFromPath(nativePath);
+    }
+
+    private static byte[] ReadVerified(string path, string expectedHash)
+    {
+        var bytes = File.ReadAllBytes(path);
+        var actualHash = Convert.ToHexString(SHA256.HashData(bytes));
+        if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+            throw new FileLoadException("Dependency asset hash mismatch: " + path);
+        return bytes;
+    }
+
+    public static void EnterCompilation() => compilationGate.Wait();
+    public static void ExitCompilation() => compilationGate.Release();
+
+    public static Assembly Find(string key)
+    {
+        lock (gate) return loaded.TryGetValue(key, out var result) ? result : null;
+    }
+
+    public static Assembly LoadBridge(string key, byte[] bridge, string[] paths, string[] hashes, string nativePath, string nativeHash)
+    {
+        lock (gate)
+        {
+            if (loaded.TryGetValue(key, out var result)) return result;
+            var context = new IntunerTerminalGuiBridgeLoader26(paths, hashes, nativePath, nativeHash);
+            using var stream = new MemoryStream(bridge, writable: false);
+            result = context.LoadFromStream(stream);
+            loaded.Add(key, result);
+            return result;
+        }
+    }
+}
+'@ -ErrorAction Stop
+	}
+	if ([Environment]::Version.Major -lt 10) {
+		throw 'Terminal.Gui 2.6 requires PowerShell 7.6 or newer (.NET 10 or newer).'
+	}
+	$resolvedBridge = (Resolve-Path -LiteralPath $bridgePath -ErrorAction Stop).Path
+	$resolvedNative = [IO.Path]::GetFullPath($nativePath)
+	$paths = @()
+	$hashes = @()
+	$seenNames = @{}
+	$identity = [System.Collections.Generic.List[string]]::new()
+	foreach ($package in $packages) {
+		$name = '{0}.{1}' -f $package.Id.ToLowerInvariant(), $package.Version
+		$packageDirectory = Join-Path (Join-Path $script:irTerminalGuiSourcePath 'lib\TerminalGui') $name
+		$assemblyPath = [IO.Path]::GetFullPath((Join-Path $packageDirectory $package.Assembly))
+		$marker = Join-Path $packageDirectory '.restored'
+		if (-not (Test-Path -LiteralPath $marker -PathType Leaf) -or
+			[IO.File]::ReadAllText($marker).Trim() -ne $package.Sha256) {
+			throw "Terminal.Gui dependency $name is not restored or its marker is invalid. Run .\tests\Restore-IntunerTerminalGui.ps1, then restart INTUNER."
+		}
+		if ($package.AssemblySha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+			-not (Test-Path -LiteralPath $assemblyPath -PathType Leaf) -or
+			(Get-FileHash -LiteralPath $assemblyPath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $package.AssemblySha256) {
+			throw "Terminal.Gui dependency asset is missing or changed: $assemblyPath. Restore packages again."
+		}
+		$assemblyName = [Reflection.AssemblyName]::GetAssemblyName($assemblyPath)
+		if ($seenNames.ContainsKey($assemblyName.Name)) { throw "Duplicate Terminal.Gui dependency assembly: $($assemblyName.Name)" }
+		$seenNames[$assemblyName.Name] = $true
+		$paths += $assemblyPath
+		$hashes += $package.AssemblySha256
+		$identity.Add("$($package.Id)|$($package.Version)|$assemblyPath|$($package.Sha256)|$($package.AssemblySha256)")
+	}
+	if ($nativeSha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+		-not (Test-Path -LiteralPath $resolvedNative -PathType Leaf) -or
+		(Get-FileHash -LiteralPath $resolvedNative -Algorithm SHA256 -ErrorAction Stop).Hash -ne $nativeSha256) {
+		throw "Terminal.Gui native dependency is missing or changed: $resolvedNative. Restore packages again."
+	}
+	$identity.Add("native|$resolvedNative|$nativeSha256")
+	$sourceHash = (Get-FileHash -LiteralPath $resolvedBridge -Algorithm SHA256 -ErrorAction Stop).Hash
+	$bridgeSource = [IO.File]::ReadAllText($resolvedBridge)
+	if ((Get-FileHash -LiteralPath $resolvedBridge -Algorithm SHA256 -ErrorAction Stop).Hash -ne $sourceHash) {
+		throw 'The Terminal.Gui bridge changed while loading. Start INTUNER again.'
+	}
+	if (-not $bridgeSource.Contains('namespace Intuner.TerminalGui')) { throw 'The Terminal.Gui bridge namespace is missing.' }
+	$identityBytes = [Text.Encoding]::UTF8.GetBytes(($identity.ToArray() | ConvertTo-Json -Compress))
+	$identityHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($identityBytes))
+	$key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$sourceHash|$identityHash")))
+	$bridgeNamespace = 'Intuner.TerminalGui.H{0}' -f $key
+	[IntunerTerminalGuiBridgeLoader26]::EnterCompilation()
+	try {
+		$assembly = [IntunerTerminalGuiBridgeLoader26]::Find($key)
+		if ($null -eq $assembly) {
+			$source = $bridgeSource.Replace('namespace Intuner.TerminalGui', "namespace $bridgeNamespace")
+			$dependencyNames = @{}
+			foreach ($path in $paths) { $dependencyNames[[IO.Path]::GetFileName($path)] = $true }
+			$references = @($paths) + @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' -File |
+				Where-Object { -not $dependencyNames.ContainsKey($_.Name) } | Select-Object -ExpandProperty FullName)
+			$tempRoot = [IO.Path]::GetTempPath()
+			$output = Join-Path $tempRoot ('intuner-bridge-' + [guid]::NewGuid().ToString('N') + '.dll')
+			try {
+				# The multiline record-details view still uses Terminal.Gui's obsolete TextView API.
+				Add-Type -TypeDefinition $source -ReferencedAssemblies $references -OutputAssembly $output -CompilerOptions '/nowarn:1701,0618' -ErrorAction Stop
+				$assemblyHashes = @($hashes)
+				$assembly = [IntunerTerminalGuiBridgeLoader26]::LoadBridge($key, [IO.File]::ReadAllBytes($output),
+					[string[]]$paths, [string[]]$assemblyHashes, $resolvedNative, $nativeSha256)
+			}
+			finally {
+				if (Test-Path -LiteralPath $output -PathType Leaf) { Remove-Item -LiteralPath $output -Force -ErrorAction Stop }
+			}
+		}
+	}
+	finally { [IntunerTerminalGuiBridgeLoader26]::ExitCompilation() }
+	return [pscustomobject]@{
+		Identity = $key
+		Session = $assembly.GetType("$bridgeNamespace.Session", $true)
+		Screen = $assembly.GetType("$bridgeNamespace.Screen", $true)
+		Grid = $assembly.GetType("$bridgeNamespace.Grid", $true)
+		StyledLine = $assembly.GetType("$bridgeNamespace.StyledLine", $true)
+		Shortcut = $assembly.GetType("$bridgeNamespace.Shortcut", $true)
+	}
+}
 
 function Initialize-IntunerTerminalGui {
 	<#
 	.SYNOPSIS
 		Loads the explicitly restored Terminal.Gui dependencies.
 	.DESCRIPTION
-		Loads the pinned runtime-specific assemblies and compiles each version of the native UI bridge once per process. Never installs or downloads software.
+		Loads the pinned Terminal.Gui 2.6 dependency closure into an isolated context and compiles each bridge/dependency identity once per process. Never installs or downloads software.
 	.EXAMPLE
 		Initialize-IntunerTerminalGui
 
@@ -19,72 +218,38 @@ function Initialize-IntunerTerminalGui {
 
 		Shows dependency-loading help.
 	.NOTES
-		Terminal.Gui and its runtime dependencies are pinned for PowerShell 7.4 and newer.
+		Terminal.Gui 2.6 and its runtime dependencies are pinned for PowerShell 7.6 and newer.
 	.LINK
-		https://www.nuget.org/packages/Terminal.Gui/1.19.0
+		https://www.nuget.org/packages/Terminal.Gui/2.6.0
 	#>
-	$bridgePath = Join-Path $script:irTerminalGuiSourcePath 'TerminalGui\IntunerTerminalGui.cs'
-	$sourceHash = (Get-FileHash -LiteralPath $bridgePath -Algorithm SHA256 -ErrorAction Stop).Hash
-	$bridgeNamespace = 'Intuner.TerminalGui.H{0}' -f $sourceHash
-	$bridgeType = ('{0}.Session' -f $bridgeNamespace) -as [type]
-	if ($null -ne $bridgeType) {
-		$script:irTerminalGuiSessionType = $bridgeType
-		$script:irTerminalGuiScreenType = $bridgeType.Assembly.GetType("$bridgeNamespace.Screen", $true)
-		$script:irTerminalGuiGridType = $bridgeType.Assembly.GetType("$bridgeNamespace.Grid", $true)
-		$script:irTerminalGuiStyledLineType = $bridgeType.Assembly.GetType("$bridgeNamespace.StyledLine", $true)
-		$script:irTerminalGuiShortcutType = $bridgeType.Assembly.GetType("$bridgeNamespace.Shortcut", $true)
-		return
-	}
-	if ([Environment]::Version.Major -lt 8) {
-		throw 'Terminal.Gui requires PowerShell 7.4 or newer (.NET 8 or newer).'
-	}
 	$basePath = Join-Path $script:irTerminalGuiSourcePath 'lib\TerminalGui'
 	$dependencyManifestPath = Join-Path $script:irTerminalGuiSourcePath 'TerminalGui.Dependencies.psd1'
 	if (-not (Test-Path -LiteralPath $dependencyManifestPath -PathType Leaf)) {
 		throw 'The Terminal.Gui dependency manifest is missing. Restore the project files, then restart INTUNER.'
 	}
-	$dependencyConfiguration = Import-PowerShellDataFile -Path $dependencyManifestPath -ErrorAction Stop
-	$missingPackages = @($dependencyConfiguration.Packages | Where-Object {
-		$packageDirectory = '{0}.{1}' -f $_.Id.ToLowerInvariant(), $_.Version
-		-not (Test-Path -LiteralPath (Join-Path (Join-Path $basePath $packageDirectory) '.restored') -PathType Leaf)
-	})
-	if ($missingPackages.Count -gt 0) {
-		$packageNames = @($missingPackages | ForEach-Object { '{0} {1}' -f $_.Id, $_.Version }) -join ', '
-		throw ('Required Terminal.Gui packages are missing or incomplete: {0}. Run .\tests\Restore-IntunerTerminalGui.ps1 from the project directory, then restart INTUNER.' -f $packageNames)
+	$configuration = Import-PowerShellDataFile -LiteralPath $dependencyManifestPath -ErrorAction Stop
+	$terminalPackages = @($configuration.Packages | Where-Object Id -eq 'Terminal.Gui')
+	$onigPackages = @($configuration.Packages | Where-Object Id -eq 'Onigwrap')
+	if ($terminalPackages.Count -ne 1 -or $terminalPackages[0].Version -ne '2.6.0' -or
+		$onigPackages.Count -ne 1 -or $configuration.Native.Count -eq 0) {
+		throw 'The Terminal.Gui dependency manifest must pin Terminal.Gui 2.6.0 and one Onigwrap package with native assets.'
 	}
-	$requiredPaths = @($dependencyConfiguration.Packages | ForEach-Object {
-		$packageDirectory = '{0}.{1}' -f $_.Id.ToLowerInvariant(), $_.Version
-		Join-Path (Join-Path $basePath $packageDirectory) $_.Assembly
-	})
-	$missingPaths = @($requiredPaths | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
-	if ($missingPaths.Count -gt 0) {
-		throw ('Required Terminal.Gui assemblies are missing: {0}. Run .\tests\Restore-IntunerTerminalGui.ps1 from the project directory, then restart INTUNER.' -f ($missingPaths -join ', '))
+	$architecture = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
+	$runtime = "win-$architecture"
+	if (-not $configuration.Native.ContainsKey($runtime) -or -not $configuration.NativeSha256.ContainsKey($runtime)) {
+		throw "Terminal.Gui has no native Onigwrap asset for $runtime."
 	}
-	$terminalPackage = @($dependencyConfiguration.Packages | Where-Object Id -eq 'Terminal.Gui')
-	if ($terminalPackage.Count -ne 1) { throw 'The dependency manifest must specify exactly one Terminal.Gui package.' }
-	$terminalPath = Join-Path (Join-Path $basePath ('terminal.gui.{0}' -f $terminalPackage[0].Version)) $terminalPackage[0].Assembly
-	$loaded = @([AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'Terminal.Gui' })
-	if ($loaded.Count -gt 0) {
-		$loadedVersion = @($loaded[0].GetCustomAttributes([Reflection.AssemblyInformationalVersionAttribute], $false))
-		$expectedIdentity = [Reflection.AssemblyName]::GetAssemblyName($terminalPath).FullName
-		if ($loaded.Count -ne 1 -or $loaded[0].FullName -ne $expectedIdentity -or $loadedVersion.Count -ne 1 -or
-			$loadedVersion[0].InformationalVersion -notmatch ('^{0}(?:\+|$)' -f [regex]::Escape($terminalPackage[0].Version))) {
-			throw 'A different Terminal.Gui version is already loaded. Start INTUNER in a fresh PowerShell process.'
-		}
-	}
-	foreach ($path in $requiredPaths) { Add-Type -Path $path -ErrorAction Stop }
-	$references = @($requiredPaths) + @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' -File | Select-Object -ExpandProperty FullName)
-	$compilerParameters = @{ CompilerOptions = @('/nowarn:1701') }
-	$bridgeSource = [IO.File]::ReadAllText($bridgePath)
-	if ((Get-FileHash -LiteralPath $bridgePath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $sourceHash) {
-		throw 'The Terminal.Gui bridge changed while loading. Start INTUNER again.'
-	}
-	if (-not $bridgeSource.Contains('namespace Intuner.TerminalGui')) {
-		throw 'The Terminal.Gui bridge namespace is missing.'
-	}
-	$bridgeSource = $bridgeSource.Replace('namespace Intuner.TerminalGui', "namespace $bridgeNamespace")
-	Add-Type -TypeDefinition $bridgeSource -ReferencedAssemblies $references @compilerParameters -ErrorAction Stop
-	Initialize-IntunerTerminalGui
+	$onigName = 'onigwrap.{0}' -f $onigPackages[0].Version
+	$nativePath = Join-Path (Join-Path $basePath $onigName) $configuration.Native[$runtime]
+	$bridgePath = Join-Path $script:irTerminalGuiSourcePath 'TerminalGui\IntunerTerminalGui.cs'
+	$bridge = Get-IntunerTerminalGuiBridge26 -BridgePath $bridgePath -Packages $configuration.Packages `
+		-NativePath $nativePath -NativeSha256 $configuration.NativeSha256[$runtime]
+	$script:irTerminalGuiSessionType = $bridge.Session
+	$script:irTerminalGuiScreenType = $bridge.Screen
+	$script:irTerminalGuiGridType = $bridge.Grid
+	$script:irTerminalGuiStyledLineType = $bridge.StyledLine
+	$script:irTerminalGuiShortcutType = $bridge.Shortcut
+	$script:irTerminalGuiBridgeIdentity = $bridge.Identity
 }
 
 function ConvertTo-IntunerTerminalGuiTable {
@@ -283,7 +448,7 @@ function Get-IntunerTerminalGuiScreen {
 	.NOTES
 		This adapter performs no Graph calls and never changes the loaded records.
 	.LINK
-		https://gui-cs.github.io/Terminal.GuiV1Docs/
+		https://tui-cs.github.io/Terminal.Gui/docs/
 	#>
 	param([string]$prompt = '', [switch]$singleKey, [int]$idleTimeoutSeconds = 0, [switch]$liveFilter, [string]$initialInputText = '')
 	$screen = $script:irTerminalGuiScreenType::new()
@@ -584,7 +749,7 @@ function Start-IntunerTerminalGui {
 	.NOTES
 		The caller must dispose the session on exit.
 	.LINK
-		https://gui-cs.github.io/Terminal.GuiV1Docs/
+		https://tui-cs.github.io/Terminal.Gui/docs/
 	#>
 	Initialize-IntunerTerminalGui
 	if ([Console]::IsInputRedirected) { throw 'Terminal.Gui requires an interactive terminal.' }
@@ -611,7 +776,7 @@ function Invoke-IntunerTerminalGuiConsoleAction {
 	.NOTES
 		When the native session is not active, executes the action directly.
 	.LINK
-		https://gui-cs.github.io/Terminal.GuiV1Docs/
+		https://tui-cs.github.io/Terminal.Gui/docs/
 	#>
 	param([Parameter(Mandatory)][scriptblock]$action)
 	if (-not $script:irTerminalGuiActive) { return (& $action) }

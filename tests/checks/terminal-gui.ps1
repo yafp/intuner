@@ -31,7 +31,10 @@ try {
 			[void][IO.Directory]::CreateDirectory($testSource)
 			[void][IO.Directory]::CreateDirectory($testScripts)
 			[void][IO.Directory]::CreateDirectory($payload)
-			[IO.File]::WriteAllText((Join-Path $payload 'fixture.txt'), 'fixture')
+			$fixtureAssembly = Join-Path $payload 'lib\net10.0\Fixture.dll'
+			[void][IO.Directory]::CreateDirectory((Split-Path -Parent $fixtureAssembly))
+			[IO.File]::WriteAllText($fixtureAssembly, 'fixture assembly')
+			$assemblyHash = (Get-FileHash -LiteralPath $fixtureAssembly -Algorithm SHA256).Hash
 			Add-Type -AssemblyName System.IO.Compression.FileSystem
 			[IO.Compression.ZipFile]::CreateFromDirectory($payload, $archiveFixture)
 			$hash = (Get-FileHash -LiteralPath $archiveFixture -Algorithm SHA256).Hash
@@ -42,20 +45,23 @@ try {
 				$probe.Downloads++
 				Copy-Item -LiteralPath $archiveFixture -Destination $OutFile
 			}
-			[IO.File]::WriteAllText($manifest, "@{ Packages = @(@{ Id = 'Fixture'; Version = '1.0'; Sha256 = '$hash' }, @{ Id = 'Tampered'; Version = '1.0'; Sha256 = '$('0' * 64)' }) }")
+			$assemblyPath = 'lib\net10.0\Fixture.dll'
+			$package = "@{ Id = 'Fixture'; Version = '1.0.0'; Sha256 = '$hash'; Assembly = '$assemblyPath'; AssemblySha256 = '$assemblyHash' }"
+			$tampered = "@{ Id = 'Tampered'; Version = '1.0.0'; Sha256 = '$('0' * 64)'; Assembly = '$assemblyPath'; AssemblySha256 = '$assemblyHash' }"
+			[IO.File]::WriteAllText($manifest, "@{ Packages = @($package, $tampered) }")
 			$failure = ''
 			try { & $restore | Out-Null } catch { $failure = $_.Exception.Message }
 			$destination = Join-Path $testSource 'lib\TerminalGui'
-			if ($failure -notmatch 'SHA-256 mismatch' -or
-				-not (Test-Path -LiteralPath (Join-Path $destination 'fixture.1.0\.restored')) -or
-				(Test-Path -LiteralPath (Join-Path $destination 'tampered.1.0')) -or
-				@(Get-ChildItem -LiteralPath $destination -Filter 'tampered.1.0*').Count) {
+			if ($failure -notmatch 'Package hash mismatch' -or
+				-not (Test-Path -LiteralPath (Join-Path $destination 'fixture.1.0.0\.restored')) -or
+				(Test-Path -LiteralPath (Join-Path $destination 'tampered.1.0.0')) -or
+				@(Get-ChildItem -LiteralPath $destination -Filter 'tampered.1.0.0*').Count) {
 				throw 'Restore must extract verified archives and reject and clean up mismatched downloads.'
 			}
-			[IO.File]::WriteAllText($manifest, "@{ Packages = @(@{ Id = 'Missing'; Version = '1.0' }) }")
+			[IO.File]::WriteAllText($manifest, "@{ Packages = @(@{ Id = 'Missing'; Version = '1.0.0'; Sha256 = 'invalid'; Assembly = '$assemblyPath'; AssemblySha256 = '$assemblyHash' }) }")
 			$failure = ''; $downloads = $probe.Downloads
 			try { & $restore | Out-Null } catch { $failure = $_.Exception.Message }
-			if ($failure -notmatch 'Missing or invalid SHA-256' -or $probe.Downloads -ne $downloads) {
+			if ($failure -notmatch 'Invalid package metadata' -or $probe.Downloads -ne $downloads) {
 				throw 'Restore must reject missing hashes before downloading.'
 			}
 		}
@@ -385,566 +391,32 @@ if ($TerminalGuiSmokeTest) {
 	try {
 		$irNativeModule = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
 		& $irNativeModule {
-			$script:irTheme = 'Dracula'
-			$originalThemePreferencePath = $script:irThemePreferencePath
-			$originalThemePreferenceWarning = $script:irThemePreferenceWarning
-			$themePreferenceRoot = Join-Path ([IO.Path]::GetTempPath()) ('intuner-theme-test-' + [guid]::NewGuid().ToString('N'))
-			try {
-				$script:irThemePreferencePath = Join-Path $themePreferenceRoot 'settings.json'
-				$script:irThemePreferenceWarning = ''
-				$script:irShowTimings = $false
-				if ((Get-IntunerThemePreference) -ne 'Dracula' -or $script:irThemePreferenceWarning) {
-					throw 'A user without a saved theme must receive Dracula as the default.'
-				}
-				Save-IntunerThemePreference -Theme 'Old-School'
-				if ((Get-IntunerThemePreference) -ne 'Old-School') { throw 'A selected theme must persist and restore.' }
-				if (Get-IntunerTimingPreference) { throw 'Operation timings must be off by default.' }
-				if (Get-IntunerDataStatusPreference) { throw 'Data freshness and progress must be off by default.' }
-				$script:irShowTimings = $true
-				$script:irShowDataStatus = $true
-				Save-IntunerThemePreference -Theme 'Old-School'
-				if (-not (Get-IntunerTimingPreference)) { throw 'The operation-timing preference must persist and restore.' }
-				if (-not (Get-IntunerDataStatusPreference)) { throw 'The data-status preference must persist and restore.' }
-				Save-IntunerThemePreference -Theme 'Dracula'
-				if ((Get-IntunerThemePreference) -ne 'Dracula') { throw 'Changing the saved theme must replace the prior preference.' }
-				if (-not (Get-IntunerTimingPreference)) { throw 'Changing themes must retain the timing preference.' }
-				if (-not (Get-IntunerDataStatusPreference)) { throw 'Changing themes must retain the data-status preference.' }
-				$script:irShowTimings = $false
-				$script:irShowDataStatus = $false
-				foreach ($theme in @('Monokai', 'Redmondish')) {
-					Save-IntunerThemePreference -Theme $theme
-					if ((Get-IntunerThemePreference) -ne $theme) { throw ('The {0} theme must persist and restore.' -f $theme) }
-				}
-				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"Theme":"Catppuccin"}')
-				if ((Get-IntunerThemePreference) -ne 'Redmondish' -or $script:irThemePreferenceWarning) {
-					throw 'The replaced Catppuccin preference must migrate to Redmondish without a warning.'
-				}
-				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"Theme":"Transylvania (Default)"}')
-				if ((Get-IntunerThemePreference) -ne 'Transylvania' -or $script:irThemePreferenceWarning) {
-					throw 'A saved Transylvania selection must survive its display-name update.'
-				}
-				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"Theme":"Solarized Light"}')
-				if ((Get-IntunerThemePreference) -ne 'Dracula' -or $script:irThemePreferenceWarning) {
-					throw 'The replaced Solarized Light preference must migrate to Dracula without a warning.'
-				}
-				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"Theme":"Missing theme"}')
-				if ((Get-IntunerThemePreference) -ne 'Dracula' -or -not $script:irThemePreferenceWarning) {
-					throw 'An unavailable saved theme must use the default and report a warning.'
-				}
-				$script:irThemePreferenceWarning = ''
-				[IO.File]::WriteAllText($script:irThemePreferencePath, '{"ShowDataStatus":"yes"}')
-				if ((Get-IntunerDataStatusPreference) -or $script:irThemePreferenceWarning -notmatch 'ShowDataStatus') {
-					throw 'An invalid data-status preference must remain disabled and report a warning.'
-				}
-				[IO.File]::WriteAllText($script:irThemePreferencePath, '{invalid')
-				if ((Get-IntunerThemePreference) -ne 'Dracula' -or -not $script:irThemePreferenceWarning) {
-					throw 'Malformed saved settings must use the default and report a warning.'
-				}
-			}
-			finally {
-				if (Test-Path -LiteralPath $themePreferenceRoot) { Remove-Item -LiteralPath $themePreferenceRoot -Recurse -Force }
-				$script:irThemePreferencePath = $originalThemePreferencePath
-				$script:irThemePreferenceWarning = $originalThemePreferenceWarning
-			}
-			if ((Get-Command Show-DeviceLookupMenu -ErrorAction SilentlyContinue) -or
-				(Get-Command Show-ReportCategoriesMenu -ErrorAction SilentlyContinue)) {
-				throw 'Feature modules must remain unloaded when the root module is imported.'
-			}
-			Import-IntunerFeatureModules -Group ServiceHealth
-			if (-not (Get-Command Get-IntunerServiceHealthColor -ErrorAction SilentlyContinue) -or
-				(Get-Command Get-IntunerGlobalSearch -ErrorAction SilentlyContinue)) {
-				throw 'The service-health group must load without activating unrelated feature modules.'
-			}
-			Import-IntunerFeatureModules -Group Shared
-			if (-not (Get-Command Show-DeviceLookupMenu -ErrorAction SilentlyContinue) -or
-				-not (Get-Command Show-ReportCategoriesMenu -ErrorAction SilentlyContinue) -or
-				-not $script:irDeviceLookupSelect -or
-				(Get-Command Show-UserLookupMenu -ErrorAction SilentlyContinue) -or
-				(Get-Command Show-IntunerAuditMenu -ErrorAction SilentlyContinue)) {
-				throw 'The shared feature group must load its dependencies without loading unrelated features.'
-			}
-			Import-IntunerFeatureModules -Group @('UserLookup', 'Audit', 'Hygiene', 'AppUpdates')
 			Initialize-IntunerTerminalGui
 			$originalBridge = $script:irTerminalGuiSessionType
-			$originalSourcePath = $script:irTerminalGuiSourcePath
-			$tempBridgeRoot = Join-Path ([IO.Path]::GetTempPath()) ('intuner-bridge-test-' + [guid]::NewGuid().ToString('N'))
-			try {
-				[void](New-Item -ItemType Directory -Path (Join-Path $tempBridgeRoot 'TerminalGui') -Force)
-				[void](New-Item -ItemType Directory -Path (Join-Path $tempBridgeRoot 'lib') -Force)
-				Copy-Item -LiteralPath (Join-Path $originalSourcePath 'TerminalGui\IntunerTerminalGui.cs') -Destination (Join-Path $tempBridgeRoot 'TerminalGui')
-				Copy-Item -LiteralPath (Join-Path $originalSourcePath 'TerminalGui.Dependencies.psd1') -Destination $tempBridgeRoot
-				Copy-Item -LiteralPath (Join-Path $originalSourcePath 'lib\TerminalGui') -Destination (Join-Path $tempBridgeRoot 'lib') -Recurse
-				$script:irTerminalGuiSourcePath = $tempBridgeRoot
-				Initialize-IntunerTerminalGui
-				if ($script:irTerminalGuiSessionType -ne $originalBridge) { throw 'Identical bridge source must reuse its loaded version.' }
-				Add-Content -LiteralPath (Join-Path $tempBridgeRoot 'TerminalGui\IntunerTerminalGui.cs') -Value "`n// Reload test"
-				Initialize-IntunerTerminalGui
-				if ($script:irTerminalGuiSessionType -eq $originalBridge) { throw 'A changed bridge must load a distinct version in the same process.' }
-				$updatedBridge = $script:irTerminalGuiSessionType
-				Show-IntunerHeader -View 'Bridge reload test'
-				Write-Host 'Updated bridge'
-				$updatedScreen = Get-IntunerTerminalGuiScreen
-				if ($updatedScreen.GetType().Assembly -ne $updatedBridge.Assembly -or $updatedScreen.Text -ne 'Updated bridge') {
-					throw 'The reloaded bridge must create compatible screen models.'
-				}
-				Initialize-IntunerTerminalGui
-				if ($script:irTerminalGuiSessionType -ne $updatedBridge) { throw 'An unchanged bridge must reuse its loaded version.' }
-			}
-			finally {
-				$script:irTerminalGuiSourcePath = $originalSourcePath
-				if (Test-Path -LiteralPath $tempBridgeRoot) { Remove-Item -LiteralPath $tempBridgeRoot -Recurse -Force }
-			}
 			Initialize-IntunerTerminalGui
-			if ($script:irTerminalGuiSessionType -ne $originalBridge) { throw 'Returning to an already loaded bridge version must reuse it.' }
-			$script:irTheme = 'Transylvania'
-			$script:irTenantDisplayName = 'Example Tenant'
-			Show-IntunerHeader -View 'Devices -> Native test'
-			$rows = @(1..200 | ForEach-Object {
-				$state = if ($_ -eq 1) { 'failed' } elseif ($_ -eq 2) { 'compliant' } elseif ($_ -eq 3) { 'pending' } else { 'compliant' }
-				[pscustomobject]@{ Number = $_; Name = "Test device $_"; State = $state }
-			})
-			Write-Host 'Coverage warning remains visible.' -ForegroundColor Yellow
-			Write-IntunerBold -Text 'DEVICE DETAILS' -ForegroundColor Cyan
-			Write-IntunerTable -Rows $rows -Property @('Number', 'Name', 'State')
-			$screen = Get-IntunerTerminalGuiScreen -Prompt 'Select a device number: '
-			if ($screen.Grids.Count -ne 1 -or $screen.Grids[0].Data.Rows.Count -ne 200 -or
-				-not $screen.Grids[0].ActivateNumber -or -not $screen.SeparateLiveFilter -or $screen.Text -notmatch 'Coverage warning' -or $screen.Notice -ne '1 warning/error line(s) - review Results' -or
-				'DEVICE DETAILS' -notin $screen.Headings) {
-				throw 'Native projection must keep full structured tables, warnings, and selection semantics.'
+			if (-not [object]::ReferenceEquals($originalBridge, $script:irTerminalGuiSessionType)) {
+				throw 'Repeated initialization must reuse the isolated bridge for identical source and pinned dependencies.'
 			}
-			$script:irUiActions.Add([pscustomobject]@{ Key = 'S'; Text = 'Sync' })
-			$script:irUiActions.Add([pscustomobject]@{ Key = 'C'; Text = 'Compliance policies' })
-			$actions = Get-IntunerTerminalGuiScreen -Prompt 'Action: ' -SingleKey
-			if ($actions.Shortcuts.Count -ne 2 -or $actions.Shortcuts[0].Key -ne '1' -or $actions.Shortcuts[0].Action -ne 'S' -or
-				$actions.Shortcuts[1].Key -ne '2' -or $actions.Shortcuts[1].Action -ne 'C') {
-				throw 'Native numeric shortcuts must preserve the existing action handler.'
+			$grid = $script:irTerminalGuiGridType::new()
+			$grid.Data = [System.Data.DataTable]::new()
+			$loadContext = [Runtime.Loader.AssemblyLoadContext]::GetLoadContext($script:irTerminalGuiSessionType.Assembly)
+			if ([object]::ReferenceEquals($loadContext, [Runtime.Loader.AssemblyLoadContext]::Default) -or
+				$null -eq $script:irTerminalGuiScreenType -or $null -eq $grid.Data) {
+				throw 'Production Terminal.Gui bridge failed its isolated-load smoke check.'
 			}
-			Show-IntunerHeader -View 'Users -> Native test'
-			Write-IntunerSearchMatch -Rows @([pscustomobject]@{ Number = 1; Name = 'User'; UPN = 'user@example.invalid'; State = 'enabled' }) -SearchTerm 'user'
-			$userScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select a user number: ' -SingleKey
-			if ($userScreen.Grids.Count -ne 1 -or -not $userScreen.Grids[0].ActivateNumber -or
-				$userScreen.Grids[0].Data.Rows[0].UPN -ne 'user@example.invalid' -or
-				($userScreen.Grids[0].SearchTerms -join ',') -ne 'user' -or -not $userScreen.Grids[0].SearchWildcard -or
-				($userScreen.Grids[0].SearchColumns -join ',') -ne 'Name,UPN') {
-				throw 'Native user selection must retain numbered structured search results.'
-			}
-			Show-IntunerHeader -View 'Global Search'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'Wi-Fi security' }) -Property @('Name') -SearchTerm 'wi*fi security' -SearchTerms @('wi*fi', 'security') -SearchWildcard
-			$searchScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER to return: ' -SingleKey
-			if (($searchScreen.Grids[0].SearchTerms -join ',') -ne 'wi*fi,security' -or -not $searchScreen.Grids[0].SearchWildcard) {
-				throw 'Native global search must retain each wildcard search term for highlighting.'
-			}
-			Show-IntunerHeader -View 'Reports -> Native test'
-			Write-IntunerBold -Text 'First counts' -ForegroundColor Cyan
-			Write-IntunerCountHeader -ItemName 'items'
-			Write-IntunerReportCount -Label 'First' -Count 1 -Total 2
-			Write-Host
-			Write-IntunerBold -Text 'Second counts' -ForegroundColor Cyan
-			Write-IntunerCountHeader -ItemName 'items'
-			Write-IntunerReportCount -Label 'Second' -Count 2 -Total 2
-			Write-IntunerCatalogSearchResults -Rows @([pscustomobject]@{ Rank = 1; Name = 'Setting'; Category = 'Network'; Type = 'Policy'; Description = 'Details'; Id = 'setting-id' }) -QueryTerms @([pscustomobject]@{ Text = 'Setting' })
-			$reportScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER to return: ' -SingleKey
-			if ($reportScreen.Grids.Count -ne 3 -or $reportScreen.Grids[0].Data.Rows[0].Result -ne 'First' -or
-				$reportScreen.Grids[1].Data.Rows[0].Result -ne 'Second' -or $reportScreen.Grids[2].Data.Rows[0].Id -ne 'setting-id' -or
-				($reportScreen.Grids[2].Data.Columns.ColumnName -join ',') -ne 'Rank,Name,Category,Id' -or
-				($reportScreen.Grids[2].SearchTerms -join ',') -ne 'Setting' -or -not $reportScreen.Grids[2].SearchWildcard -or
-				($reportScreen.Grids[2].DetailData.Columns.ColumnName -join ',') -ne 'Rank,Name,Category,Type,Description,Id' -or
-				$reportScreen.Grids[2].Data.Rows[0].Category -ne 'Network' -or $reportScreen.Grids[2].DetailData.Rows[0].Description -ne 'Details' -or
-				$reportScreen.Grids[2].DetailLinkUrls.Count -ne 1 -or
-				$reportScreen.Grids[2].DetailLinkUrls[0] -ne 'https://learn.microsoft.com/graph/api/resources/intune-deviceconfig-devicemanagementconfigurationsettingdefinition?view=graph-rest-beta') {
-				throw 'Native reports must retain distinct count groups and catalog setting details.'
-			}
-			Show-IntunerHeader -View 'Settings Catalog -> Available Catalog Settings -> network'
-			Write-IntunerBold -Text 'Available Catalog Settings: 2 detected' -ForegroundColor Cyan
-			Write-IntunerCatalogSearchResults -Rows @(
-				[pscustomobject]@{ Rank = 1; Name = 'Setting one'; Category = 'Network'; Type = 'Policy'; Description = 'Details'; Id = 'setting-one' }
-				[pscustomobject]@{ Rank = 2; Name = 'Setting two'; Category = 'Network'; Type = 'Policy'; Description = 'Details'; Id = 'setting-two' }
-			) -QueryTerms @([pscustomobject]@{ Text = 'network' })
-			$catalogScreen = Get-IntunerTerminalGuiScreen -SingleKey
-			if ($catalogScreen.Grids.Count -ne 1 -or $catalogScreen.Grids[0].Title -ne 'Available Catalog Settings (2)') {
-				throw 'Settings Catalog results tabs must use the category name and result count.'
-			}
-			Show-IntunerHeader -View 'Reports -> Applications -> App overview and assignment audit -> Windows, iOS'
-			Write-IntunerCountHeader -ItemName 'Windows'
-			Write-IntunerReportCount -Label '[1] Apps overall' -Count 3 -Total 3
-			Write-Host
-			Write-IntunerCountHeader -ItemName 'iOS'
-			Write-IntunerReportCount -Label '[1] Apps overall' -Count 2 -Total 2
-			$appOverviewScreen = Get-IntunerTerminalGuiScreen -SingleKey
-			if (($appOverviewScreen.Grids.Title -join '|') -ne 'Windows (3)|iOS (2)') {
-				throw 'App overview count tabs must identify their platform and app count.'
-			}
-			Show-IntunerHeader -View 'Reports -> Scripts -> Remediations -> Windows'
-			Write-IntunerCountHeader -ItemName 'remediations'
-			Write-IntunerReportCount -Label 'Remediations overall' -Count 10 -Total 10
-			Write-IntunerReportCount -Label 'Linked remediations' -Count 6 -Total 10
-			Write-IntunerReportCount -Label 'Unlinked remediations' -Count 3 -Total 10
-			Write-IntunerReportCount -Label 'Remediation assignments unavailable' -Count 1 -Total 10
-			$remediationScreen = Get-IntunerTerminalGuiScreen -SingleKey
-			if ($remediationScreen.Grids.Count -ne 1 -or $remediationScreen.Grids[0].Title -ne 'Remediations (4)') {
-				throw 'Remediation count tabs must omit the redundant Counts label and retain the row count.'
-			}
-			Show-IntunerHeader -View 'Reports -> Devices -> Example report -> Windows'
-			Write-IntunerReportCount -Label 'Matching' -Count 1 -Total 1
-			Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'Device' }) -Property @('Name')
-			Write-Host 'Report warning' -ForegroundColor Yellow
-			$namedReport = Get-IntunerTerminalGuiScreen -SingleKey
-			if (($namedReport.Grids.Title -join '|') -ne 'Example report - Counts (1)|Example report - Results (1)' -or
-				$namedReport.Grids.Title.Count -ne (@($namedReport.Grids.Title | Select-Object -Unique)).Count -or
-				$namedReport.Notice -notmatch 'review Example report' -or -not $namedReport.TextBelowTables) {
-				throw 'Report table and count tabs must identify the report and remain unique.'
-			}
-			$hygieneChecks = @(Get-IntunerHygieneChecks)
-			Show-IntunerHeader -View 'Reports -> Hygiene Scanner -> All'
-			foreach ($check in $hygieneChecks) {
-				Write-IntunerBold -Text ('#{0} - {1}' -f $check.Section, $check.Name) -ForegroundColor Cyan
-				Write-IntunerTable -Rows @([pscustomobject]@{ Object = 'First' }, [pscustomobject]@{ Object = 'Second' }) -Property @('Object') -TabTitle $check.TabTitle
-			}
-			$hygieneScreen = Get-IntunerTerminalGuiScreen -SingleKey
-			$expectedHygieneTitles = @($hygieneChecks | ForEach-Object { '{0} (2)' -f $_.TabTitle })
-			if (($hygieneScreen.Grids.Title -join '|') -ne ($expectedHygieneTitles -join '|') -or
-				@($hygieneScreen.Grids.Title | Select-Object -Unique).Count -ne 16) {
-				throw 'Hygiene result tabs must show their concise unique names and displayed row counts.'
-			}
-			Show-IntunerHeader -View 'Reports -> Devices -> OS Versions -> Windows'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Version = 'Windows 10'; Devices = 2 }) -Property @('Version', 'Devices') -TabTitle 'Windows (1)' -ActivateEnter
-			$versionScreen = Get-IntunerTerminalGuiScreen -SingleKey
-			if ($versionScreen.Grids.Count -ne 1 -or -not $versionScreen.Grids[0].ActivateEnter) {
-				throw 'OS version tables must activate the selected row with ENTER.'
-			}
-			$fixedCountScreens = [collections.generic.list[object]]::new()
-			foreach ($reportName in @('Device Compliance', 'Device Sync Age')) {
-				Show-IntunerHeader -View ('Reports -> Devices -> {0} -> Windows, iOS' -f $reportName)
-				Write-IntunerCountHeader -ItemName 'Windows devices'
-				Write-IntunerReportCount -Label 'Overall devices' -Count 35 -Total 35 -ActivateEnter:($reportName -eq 'Device Sync Age')
-				Write-IntunerReportCount -Label 'Other' -Count 4 -Total 35 -ActivateEnter:($reportName -eq 'Device Sync Age')
-				Write-Host
-				Write-IntunerCountHeader -ItemName 'iOS devices'
-				Write-IntunerReportCount -Label 'Overall devices' -Count 0 -Total 0 -ActivateEnter:($reportName -eq 'Device Sync Age')
-				$platformScreen = Get-IntunerTerminalGuiScreen -SingleKey
-				if (($platformScreen.Grids.Title -join '|') -ne 'Windows (35)|iOS (0)' -or
-					@($platformScreen.Grids | Where-Object { -not $_.PreserveTabTitleOnFilter }).Count -ne 0 -or
-					($reportName -eq 'Device Sync Age' -and -not $platformScreen.Grids[0].ActivateEnter)) {
-					throw "$reportName must use platform device totals as tab titles and preserve sync-age row activation."
-				}
-				$fixedCountScreens.Add($platformScreen)
-				Show-IntunerHeader -View ('Reports -> Devices -> {0} -> Windows' -f $reportName)
-				Write-IntunerCountHeader -ItemName 'Windows devices'
-				Write-IntunerReportCount -Label 'Overall devices' -Count 35 -Total 35
-				$singlePlatformScreen = Get-IntunerTerminalGuiScreen -SingleKey
-				if ($singlePlatformScreen.Grids.Count -ne 1 -or $singlePlatformScreen.Grids[0].Title -ne 'Windows (35)') {
-					throw "$reportName must use the platform total for a single selected platform."
-				}
-			}
-			Show-IntunerHeader -View 'Reports -> Devices -> Battery -> Windows'
-			Write-IntunerCountHeader -ItemName 'Windows devices'
-			Write-IntunerReportCount -Label 'Overall devices' -Count 35 -Total 35
-			Write-IntunerReportCount -Label 'Above threshold' -Count 4 -Total 35
-			$batteryScreen = Get-IntunerTerminalGuiScreen -SingleKey
-			if ($batteryScreen.Grids.Count -ne 1 -or $batteryScreen.Grids[0].Title -ne 'Battery Capacity') { throw 'Battery report must use the requested title without a row count.' }
-			Show-IntunerHeader -View 'Reports -> Policies -> Compliance Policies -> Windows, iOS'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Policy = 'Overall managed devices' }, [pscustomobject]@{ Policy = 'One' }, [pscustomobject]@{ Policy = 'Two' }) -Property @('Policy') -TabTitle 'Windows (2)'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Policy = 'Overall managed devices' }) -Property @('Policy') -TabTitle 'iOS (0)'
-			$policyScreen = Get-IntunerTerminalGuiScreen -SingleKey
-			if (($policyScreen.Grids.Title -join '|') -ne 'Windows (2)|iOS (0)' -or @($policyScreen.Grids | Where-Object { -not $_.PreserveTabTitleOnFilter }).Count -ne 0) {
-				throw 'Compliance policy tabs must preserve their policy totals rather than count baseline rows.'
-			}
-			$fixedCountScreens.Add($policyScreen)
-			Show-IntunerHeader -View 'Reports -> Devices -> Enrollment-Age -> Windows, iOS'
-			Write-IntunerCountHeader -ItemName 'Windows devices'
-			Write-IntunerReportCount -Label 'Overall devices' -Count 1825 -Total 1825
-			Write-IntunerReportCount -Label 'Under 1 year' -Count 400 -Total 1825
-			Write-Host
-			Write-IntunerCountHeader -ItemName 'iOS devices'
-			Write-IntunerReportCount -Label 'Overall devices' -Count 897 -Total 897
-			Write-IntunerReportCount -Label 'Under 1 year' -Count 200 -Total 897
-			$enrollmentScreen = Get-IntunerTerminalGuiScreen -SingleKey
-			if (($enrollmentScreen.Grids.Title -join ',') -ne 'Windows (1825),iOS (897)' -or
-				$enrollmentScreen.Grids[0].Data.Rows[0].Result -ne 'Overall devices' -or
-				$enrollmentScreen.Grids[1].Data.Rows[0].Count -ne '897') {
-				throw 'Enrollment-Age count tabs must identify each platform and its overall device total.'
-			}
-			Show-IntunerHeader -View 'Reports -> Devices -> Devices without primary user -> Windows'
-			Write-IntunerTable -Rows @() -Property @('Hostname', 'Last sync') -TabTitle 'Devices'
-			$emptyReport = Get-IntunerTerminalGuiScreen -SingleKey
-			if ($emptyReport.Grids.Count -ne 1 -or $emptyReport.Grids[0].Title -ne 'Devices (0)' -or $emptyReport.Grids[0].Data.Rows.Count -ne 0) {
-				throw 'An empty named report must retain its tab and columns.'
-			}
-			foreach ($reportName in @('No primary user -> Windows', 'Primary user mismatch')) {
-				Show-IntunerHeader -View ('Reports -> Devices -> {0}' -f $reportName)
-				Write-IntunerTable -Rows @([pscustomobject]@{ Hostname = 'One' }, [pscustomobject]@{ Hostname = 'Two' }) -Property @('Hostname') -TabTitle 'Devices'
-				$deviceScreen = Get-IntunerTerminalGuiScreen -SingleKey
-				if ($deviceScreen.Grids.Count -ne 1 -or $deviceScreen.Grids[0].Title -ne 'Devices (2)') {
-					throw "$reportName must display the device count in its tab title."
-				}
-			}
-			Show-IntunerHeader -View 'Reports -> Devices -> Devices without primary user -> Windows'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Hostname = 'Latest'; COMPLIANCE = 'noncompliant' }) -Property @('Hostname', 'COMPLIANCE') -ColorCompliance
-			$filterScreen = Get-IntunerTerminalGuiScreen -Prompt 'Filter loaded devices: ' -LiveFilter -InitialInputText 'Latest'
-			if (-not $filterScreen.LiveFilter -or $filterScreen.InitialInputText -ne 'Latest' -or
-				$filterScreen.Grids.Count -ne 1 -or $filterScreen.Grids[0].Data.Rows.Count -ne 1) {
-				throw 'Live-filter input must be projected with its initial text and complete table.'
-			}
-			foreach ($name in @('Remediations Overview', 'Remediations - Failures', 'Platform Scripts Overview', 'Compliance Policies')) {
-				Show-IntunerHeader -View ('Reports -> Scripts -> {0} -> Windows' -f $name)
-				Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'Record' }) -Property @('Name') -TabTitle $name
-				Write-Host 'Report details' -ForegroundColor Yellow
-				$projected = Get-IntunerTerminalGuiScreen -SingleKey
-				if ($projected.Grids.Count -ne 1 -or $projected.Grids[0].Title -ne "$name (1)" -or -not $projected.TextBelowTables) {
-					throw ("$name must have one count-labeled table with inline details.")
-				}
-			}
-			Show-IntunerHeader -View 'Settings'
-			$script:irTheme = 'Dracula'
-			Write-IntunerTable -Rows @(
-				[pscustomobject]@{ Number = 1; Theme = 'Dracula'; Active = 'Yes' }
-				[pscustomobject]@{ Number = 2; Theme = 'Gray-ish'; Active = '' }
-				[pscustomobject]@{ Number = 3; Theme = 'Monokai'; Active = '' }
-				[pscustomobject]@{ Number = 4; Theme = 'Old-School'; Active = '' }
-				[pscustomobject]@{ Number = 5; Theme = 'Redmondish'; Active = '' }
-				[pscustomobject]@{ Number = 6; Theme = 'Transylvania'; Active = '' }
-			) -Property @('Number', 'Theme', 'Active') -TabTitle 'Themes'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Number = 7; Preference = 'Show operation timings'; Value = 'Off' }) -Property @('Number', 'Preference', 'Value') -TabTitle 'Preferences'
-			Write-IntunerTable -Rows @(
-				[pscustomobject]@{ Number = 8; Preference = 'App notifications'; Value = 'On' }
-				[pscustomobject]@{ Number = 9; Preference = 'CSV export'; Value = 'Off' }
-				[pscustomobject]@{ Number = 10; Preference = 'Intune Service Health'; Value = 'On' }
-				[pscustomobject]@{ Number = 11; Preference = 'Update check'; Value = 'Unavailable' }
-			) -Property @('Number', 'Preference', 'Value') -TabTitle 'Notifications'
-			$settingsScreen = Get-IntunerTerminalGuiScreen -SingleKey
-				if ($settingsScreen.Theme -ne 'Dracula' -or $settingsScreen.Grids.Count -ne 3 -or $settingsScreen.Grids[0].Title -ne 'Themes' -or
-					$settingsScreen.Grids[0].Data.Rows[5].Theme -ne 'Transylvania' -or $settingsScreen.Grids[0].Data.Rows[0].Active -ne 'Yes') {
-					throw 'Settings must present Dracula as the active default theme and retain the Transylvania option.'
-			}
-			$script:irTheme = 'Default'
-			Show-IntunerHeader -View 'Reports -> Native test'
-			$script:irShowDataStatus = $true
-			$oldest = [datetime]::UtcNow.AddMinutes(-2)
-			Register-IntunerCachedData -LoadedAtUtc ([datetime]::UtcNow.AddMinutes(-1))
-			Register-IntunerCachedData -LoadedAtUtc $oldest
-			$statusScreen = Get-IntunerTerminalGuiScreen -SingleKey
-			if (-not $statusScreen.ShowDataStatus -or $statusScreen.Timing -notmatch [regex]::Escape($oldest.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss'))) {
-				throw 'Data status must show the oldest cache load time for the current view.'
-			}
-			$script:irShowDataStatus = $false
-			if ((Get-IntunerTerminalGuiScreen -SingleKey).Timing -match 'cached data') { throw 'Disabled data status must not display cache freshness.' }
-			$script:irShowDataStatus = $true
-			Show-IntunerHeader -View 'Reports -> Another view'
-			if ((Get-IntunerTerminalGuiScreen -SingleKey).Timing -match 'cached data') { throw 'Cache freshness must not leak into a different view.' }
-			$script:irShowDataStatus = $false
-			Show-IntunerHeader -View 'Reports -> Native test'
-			Write-IntunerReportCount -Label 'First' -Count 1 -Total 1
-			Write-IntunerPrompt -Prompt 'Press L to list unlinked, R to reload, or ENTER to return: '
-			$reportActions = Get-IntunerTerminalGuiScreen -Prompt 'Report actions' -SingleKey
-			if (@($reportActions.Shortcuts | Where-Object { $_.Key -eq '1' -and $_.Action -eq 'L' }).Count -ne 1 -or
-				@($reportActions.Shortcuts | Where-Object { $_.Key -eq 'R' -and $_.Action -eq 'R' }).Count -ne 1 -or
-				$reportActions.Prompt) {
-				throw 'Prompt actions must be projected with the existing numeric and shared shortcuts.'
-			}
-			Show-IntunerHeader -View 'Reports -> Devices -> Example'
-			Write-IntunerPrompt -Prompt 'Press 1 to filter devices, R to reload, or ENTER to return: '
-			$filterActions = Get-IntunerTerminalGuiScreen -Prompt 'Filter action' -SingleKey
-			if (@($filterActions.Shortcuts | Where-Object { $_.Key -eq '1' -and $_.Action -eq '1' }).Count -ne 1) {
-				throw 'Numeric report filter actions must appear as native shortcuts.'
-			}
-			Show-IntunerHeader -View 'Intune Service Health'
-			$script:irUiNotice = 'Intune status: serviceOperational'
-			Write-Host ' compliant ' -ForegroundColor White -BackgroundColor Green
-			Write-Host ' noncompliant ' -ForegroundColor White -BackgroundColor Red
-			Write-IntunerBold -Text 'Intune cases (including resolved)' -ForegroundColor Cyan
-			$longCaseTitle = 'Active case ' + ('x' * 70)
-			Write-IntunerTable -Rows @(
-				[pscustomobject]@{ ID = 'IT1'; Status = 'investigating'; Updated = '2026-12-01'; Resolved = $false; Title = $longCaseTitle }
-				[pscustomobject]@{ ID = 'IT2'; Status = 'serviceRestored'; Updated = '2026-11-30'; Resolved = $true; Title = 'Resolved case' }
-				[pscustomobject]@{ ID = 'IT3'; Status = 'unknownFutureValue'; Updated = '2026-11-29'; Resolved = $false; Title = 'Future status' }
-				[pscustomobject]@{ ID = 'IT4'; Status = 'newStatus'; Updated = '2026-11-28'; Resolved = $false; Title = 'Unrecognized status' }
-			) -Property @('ID', 'Status', 'Updated', 'Resolved', 'Title') -LinkColumn 'ID' -LinkUrls @(
-				'https://example.com/IT1'
-				'https://example.com/IT2'
-				'https://example.com/IT3'
-				'https://example.com/IT4'
-			)
-			$healthScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER to return to Main Menu: ' -SingleKey
-			if ($healthScreen.Grids.Count -ne 1 -or $healthScreen.Grids[0].Data.Rows.Count -ne 4 -or
-				$healthScreen.Grids[0].Title -ne 'Recent issues (4)' -or -not $healthScreen.LiveFilter -or
-				$healthScreen.Grids[0].Data.Rows[0].Title -ne $longCaseTitle -or
-				$healthScreen.Grids[0].LinkColumn -ne 'ID' -or $healthScreen.Grids[0].LinkUrls.Count -ne 4 -or
-				$healthScreen.Notice -ne 'Intune status: serviceOperational') {
-				throw 'Latest Intune cases must be projected as a native structured table.'
-			}
-			Write-Host 'Issue check incomplete' -ForegroundColor Yellow
-			$healthWarning = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER to return to Main Menu: ' -SingleKey
-			if ($healthWarning.Notice -notmatch 'review Overall Status') {
-				throw 'Health warnings must point to the Overall Status tab.'
-			}
-			Show-IntunerHeader -View 'About'
-			Write-Host 'INTUNER metadata'
-			Write-IntunerTable -Rows @(
-				[pscustomobject]@{ Scope = 'User.Read.All'; Status = 'In session'; URL = 'https://example.com/first' }
-				[pscustomobject]@{ Scope = 'Device.Read.All'; Status = 'In session'; URL = 'https://example.com/second' }
-			) -Property @('Scope', 'Status', 'URL') -LinkColumn 'URL' -LinkUrls @('https://example.com/first', 'https://example.com/second')
-			$script:irUiNotice = 'Select a URL cell and press ENTER, or left-click it to open the link.'
-			$aboutScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER to return: ' -SingleKey
-			if ($aboutScreen.Grids.Count -ne 1 -or $aboutScreen.Grids[0].Title -ne 'Overview' -or $aboutScreen.Grids[0].LinkColumn -ne 'URL' -or
-				$aboutScreen.Grids[0].LinkUrls[0] -ne 'https://example.com/first' -or
-				$aboutScreen.Notice -notmatch 'press ENTER, or left-click') {
-				throw 'About scope references must be projected as clickable Microsoft documentation links.'
-			}
-			Write-Host 'Scope warning' -ForegroundColor Yellow
-			$aboutWarning = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER to return: ' -SingleKey
-			if ($aboutWarning.Notice -notmatch 'review Overview') {
-				throw 'About warnings must point to the Overview tab.'
-			}
-			$aboutScreen.Grids[0].LinkUrls = @('https://example.com/first')
-			Show-IntunerHeader -View 'Users -> Native tabs'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Property = 'Name'; Value = 'Person' }) -Property @('Property', 'Value') -TabTitle 'Profile'
-			Write-IntunerTable -Rows @([pscustomobject]@{ Name = 'HOST-01' }) -Property @('Name') -TabTitle 'Devices'
-			Write-IntunerTable -Rows @([pscustomobject]@{ License = 'Microsoft 365' }) -Property @('License') -TabTitle 'Licenses'
-			$script:irUiSelectedTab = 'Licenses'
-			$userCleanScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER for another user: ' -SingleKey
-			Write-Host 'Example warning' -ForegroundColor Yellow
-			$script:irUiActions.Add([pscustomobject]@{ Key = 'D'; Text = 'Devices' })
-			$script:irUiActions.Add([pscustomobject]@{ Key = 'L'; Text = 'Licenses' })
-			$script:irUiSelectedTab = 'Licenses'
-			$userActionsScreen = Get-IntunerTerminalGuiScreen -Prompt 'Press ENTER for another user: ' -SingleKey
-			if (($userActionsScreen.Grids.Title -join ',') -ne 'Profile,Devices (1),Licenses (1)' -or -not $userActionsScreen.LiveFilter -or
-				$userActionsScreen.SelectedTab -ne 'Licenses' -or $script:irUiSelectedTab -or
-				$userActionsScreen.Notice -notmatch 'review Diagnostics') {
-				throw 'User actions must keep one stable tab per action and focus the latest action tab.'
-			}
-			$script:irTerminalGuiActive = $true
-			Show-IntunerHeader -View 'Main Menu'
-			Write-IntunerMenuOption -Key '1' -Text 'Search'
-			Write-IntunerMenuSpacer
-			Write-IntunerMenuOption -Key '2' -Text 'Reports'
-			Write-IntunerMenuOption -Key '3' -Text 'Settings Catalog'
-			Write-IntunerMenuOption -Key '4' -Text 'Audit Log'
-			$mainMenuScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey
-			$script:irTerminalGuiActive = $false
-			if ($mainMenuScreen.Grids.Count -ne 1 -or -not $mainMenuScreen.Grids[0].ActivateMenu -or
-				($mainMenuScreen.Grids[0].MenuKeys -join ',') -ne '1,,2,3,4' -or
-				$mainMenuScreen.Grids[0].Data.Rows.Count -ne 5 -or
-				$mainMenuScreen.Grids[0].Data.Rows[1].Key -ne '') {
-				throw 'Main Menu options must be projected as an interactive native table.'
-			}
-			$searchHelp = $mainMenuScreen.Grids[0].MenuHelp[0]
-			$userHelp = Get-IntunerMenuHelp -View 'Search' -Option @{ Key = '9'; Text = 'Users' }
-			$settingsHelp = Get-IntunerMenuHelp -View 'Main Menu' -Option @{ Key = 'S'; Text = 'Settings' }
-			$hygieneHelp = Get-IntunerMenuHelp -View 'Reports -> Hygiene Scanner' -Option @{ Key = '5'; Text = 'Empty groups targeted' }
-			$platformHelp = Get-IntunerMenuHelp -View 'Reports -> Policy Reports -> Compliance policies -> Platform selection' -Option @{ Key = '1'; Text = 'Windows' }
-			if ($searchHelp -notmatch 'live tenant' -or $searchHelp -notmatch 'selected workflow' -or
-				$userHelp -notmatch 'User.Read.All' -or
-				$settingsHelp -notmatch 'No authentication' -or $settingsHelp -match 'Graph scopes:' -or
-				$hygieneHelp -notmatch 'Group.Read.All' -or $platformHelp -notmatch 'DeviceManagementConfiguration.Read.All' -or
-				$platformHelp -notmatch 'DeviceManagementManagedDevices.Read.All' -or $mainMenuScreen.Grids[0].MenuHelp[1]) {
-				throw 'Menu help must provide local, option-specific requirements and omit scopes for local actions and spacers.'
-			}
-			$script:irTerminalGuiActive = $true
-			Show-IntunerHeader -View 'Main Menu'
-			$script:irTenantDisplayName = 'Contoso'
-			$script:irTenantHeaderId = 'tenant-a'
-			$script:irServiceHealthTenantId = 'tenant-a'
-			$script:irCurrentServiceHealthState = 'Issues'
-			Write-IntunerMenuOption -Key 'E' -Text 'Exit'
-			Write-IntunerMenuOption -Key 'H' -Text 'Intune Service Health' -Alert '(current issues reported)'
-			$healthAlertMenuScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey
-			$script:irTerminalGuiActive = $false
-			if (-not $healthAlertMenuScreen.TenantHasHealthIssues -or
-				$healthAlertMenuScreen.Grids[0].Data.Columns.ColumnName -contains 'Alert' -or
-				$healthAlertMenuScreen.Grids[0].Data.Rows[1].Option -ne 'Intune Service Health') {
-				throw 'The Main Menu must project health in the tenant header, not an alert column.'
-			}
-			$script:irServiceHealthTenantId = 'tenant-b'
-			if ((Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey).TenantHasHealthIssues) { throw 'Another tenant must not inherit the health indicator.' }
-			$script:irCurrentServiceHealthState = 'Healthy'
-			$script:irServiceHealthTenantId = 'tenant-a'
-			if ((Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey).TenantHasHealthIssues) { throw 'A healthy tenant must use its normal header color.' }
-			$script:irTerminalGuiActive = $true
-			$originalMenuSelection = (Get-Item -LiteralPath Function:\Read-IntunerMenuSelection).ScriptBlock
-			try {
-				Set-Item -LiteralPath Function:\Read-IntunerMenuSelection -Value { param($Prompt, $ChoiceCount) 'ESC' }
-				Show-IntunerGlobalSearch
-				$searchMenuScreen = Get-IntunerTerminalGuiScreen -SingleKey
-			}
-			finally {
-				Set-Item -LiteralPath Function:\Read-IntunerMenuSelection -Value $originalMenuSelection
-				$script:irTerminalGuiActive = $false
-			}
-			if ($searchMenuScreen.Grids.Count -ne 1) { throw 'Search must project a single compact menu grid.' }
-			$searchMenuGrid = $searchMenuScreen.Grids[0]
-			if ($searchMenuGrid.Data.Rows.Count -ne 12 -or
-				$searchMenuGrid.MenuKeys[8] -ne '9' -or $searchMenuGrid.MenuKeys[9] -ne '' -or
-				$searchMenuGrid.MenuKeys[10] -ne '0' -or $searchMenuGrid.MenuKeys[11] -ne 'M' -or
-				$searchMenuGrid.Data.Rows.Option -contains 'Device Lookup') {
-				throw 'Search must project the compact Users-first menu without a redundant Device Lookup option.'
-			}
-			$script:irTerminalGuiActive = $true
-			$navigationScreens = @(
-				$searchMenuScreen
-				foreach ($view in @('Global Search', 'Reports -> Report Categories', 'Reports -> Applications', 'Reports -> Devices',
-					'Reports -> Policies', 'Reports -> Scripts', 'Reports -> Devices -> OS Versions -> Platform selection',
-					'Reports -> Devices -> Device Sync Age -> Windows -> View selection', 'Audit Log', 'Intune News', 'Reports -> Hygiene Scanner')) {
-					Show-IntunerHeader -View $view
-					if ($view -eq 'Reports -> Hygiene Scanner') {
-						Write-IntunerBold -Text '# Unused objects' -ForegroundColor Cyan
-					}
-					$firstKey = if ($view -eq 'Audit Log') { '0' } elseif ($view -eq 'Intune News') { 'P' } else { '1' }
-					Write-IntunerMenuOption -Key $firstKey -Text 'First option'
-					if ($view -eq 'Reports -> Hygiene Scanner') {
-						Write-Host
-						Write-IntunerBold -Text '# Suspicious configuration' -ForegroundColor Cyan
-					}
-					$secondKey = if ($view -eq 'Reports -> Hygiene Scanner') { 'A' } elseif ($view -eq 'Intune News') { 'D' } else { '2' }
-					$secondLabel = if ($view -eq 'Reports -> Hygiene Scanner') { 'Second option ' + ('x' * 70) } else { 'Second option' }
-					Write-IntunerMenuOption -Key $secondKey -Text $secondLabel
-					Write-Host
-					$menuScreen = Get-IntunerTerminalGuiScreen -Prompt 'Select an option: ' -SingleKey
-					$actionKeys = @($menuScreen.Grids[0].MenuKeys | Where-Object { $_ })
-					if ($menuScreen.Grids.Count -ne 1 -or -not $menuScreen.Grids[0].ActivateMenu -or
-						-not $menuScreen.Grids[0].SkipMenuLabels -or ($actionKeys[0..1] -join ',') -ne "$firstKey,$secondKey" -or
-						-not [string]::IsNullOrWhiteSpace($menuScreen.Text)) {
-						throw ('Menu selection must project structured choices: {0}.' -f $view)
-					}
-					if ($view -eq 'Reports -> Hygiene Scanner' -and
-						(@($menuScreen.Grids[0].MenuTextColors | Where-Object { $_ -eq 'Cyan' }).Count -ne 2 -or
-						'M' -in $actionKeys)) { throw 'Hygiene sections must remain available without a multiple-query action.' }
-					$menuScreen
-				}
-			)
-			$script:irTerminalGuiActive = $false
-			$dependencyConfiguration = Import-PowerShellDataFile -Path (Join-Path $script:irTerminalGuiSourcePath 'TerminalGui.Dependencies.psd1')
-			$references = @($dependencyConfiguration.Packages | ForEach-Object {
-				$packageDirectory = '{0}.{1}' -f $_.Id.ToLowerInvariant(), $_.Version
-				Join-Path (Join-Path (Join-Path $script:irTerminalGuiSourcePath 'lib\TerminalGui') $packageDirectory) $_.Assembly
-			}) + @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' -File | Select-Object -ExpandProperty FullName)
-			$testCode = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $script:irTerminalGuiSourcePath) 'tests\checks\TerminalGuiSmoke.cs'))
-			$parameters = @{ CompilerOptions = @('/nowarn:1701') }
-			$references = @($references | Where-Object { $_ })
-			Add-Type -TypeDefinition $testCode -ReferencedAssemblies $references @parameters -ErrorAction Stop
-			Import-IntunerFeatureModules -Group @('ReportViews', 'Hygiene')
-			$menuLabels = {
-				param($name)
-				$ast = (Get-Command $name -CommandType Function).ScriptBlock.Ast
-				foreach ($command in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Write-IntunerMenuOption' }, $true)) {
-					for ($index = 0; $index -lt $command.CommandElements.Count - 1; $index++) {
-						if ($command.CommandElements[$index] -is [System.Management.Automation.Language.CommandParameterAst] -and $command.CommandElements[$index].ParameterName -eq 'Text') {
-							$label = $command.CommandElements[$index + 1]
-							if ($label -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { throw "Menu label in $name must be statically defined for navigation parity." }
-							$label.Value
-						}
-					}
-				}
-			}
-			$reportMenuNames = @(foreach ($name in @('Show-AppReportsMenu', 'Show-DeviceReportsMenu', 'Show-PolicyReportsMenu', 'Show-ScriptReportsMenu')) { @(& $menuLabels $name) -join "`n" })
-			$hygieneChecks = @(Get-IntunerHygieneChecks)
-			$reportMenuNames += @('Unused objects', 'Suspicious configurations' | ForEach-Object {
-				$section = $_
-				@($hygieneChecks | Where-Object { $_.Section -eq $section } | ForEach-Object { $_.Name }) -join "`n"
-			})
-			[Intuner.TerminalGui.Tests.NativeSmoke]::Run($script:irTerminalGuiSessionType, $screen, $actions, $mainMenuScreen, $healthAlertMenuScreen, $healthScreen, $userActionsScreen, $userCleanScreen, $aboutScreen, $navigationScreens, $settingsScreen, $namedReport, $reportScreen, $reportMenuNames, $fixedCountScreens.ToArray())
-			$script:irUiActive = $false
 		}
-		Write-Output 'Terminal.Gui native smoke checks passed: controls, editing, row selection, record details and browsing, themes, shortcuts, resize, activity, errors and teardown.'
+		$testRoot = Join-Path $PSScriptRoot 'terminal-gui-v2'
+		$tests = @('Compile-Bridge26.ps1', 'Test-Init26.ps1', 'Test-Interop26.ps1', 'Test-Session26.ps1',
+			'Test-Details26.ps1', 'Test-Keyboard26.ps1', 'Test-Lifecycle26.ps1', 'Test-Palette26.ps1', 'Test-Native26.ps1')
+		$pwsh = (Get-Process -Id $PID -ErrorAction Stop).Path
+		foreach ($name in $tests) {
+			$testPath = Join-Path $testRoot $name
+			if (-not (Test-Path -LiteralPath $testPath -PathType Leaf)) { throw "Terminal.Gui smoke test is missing: $testPath" }
+			$output = @(& $pwsh -NoLogo -NoProfile -NonInteractive -File $testPath 2>&1)
+			if ($LASTEXITCODE -ne 0) { throw ("{0} failed:`n{1}" -f $name, ($output -join [Environment]::NewLine)) }
+			$output | ForEach-Object { Write-Output ([string]$_) }
+		}
+		Write-Output 'Terminal.Gui 2.6.0 production loading and focused UI smoke checks passed.'
 	}
 	catch { $failures.Add(('Terminal.Gui native smoke regression: {0}' -f $_.Exception.GetBaseException().ToString())) }
 	finally { if ($null -ne $irNativeModule) { Remove-Module -ModuleInfo $irNativeModule -Force } }

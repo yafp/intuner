@@ -1,4 +1,4 @@
-#requires -Version 7.4
+#requires -Version 7.6
 
 # Validation and version comparison helpers for Windows app update reporting.
 

@@ -1,4 +1,4 @@
-﻿#requires -Version 7.4
+﻿#requires -Version 7.6
 
 # Configuration hygiene checks and scan views.
 

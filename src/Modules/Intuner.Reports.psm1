@@ -1,4 +1,4 @@
-﻿#requires -Version 7.4
+﻿#requires -Version 7.6
 
 # Report menus and shared report data helpers.
 
@@ -13,7 +13,7 @@ function Show-DeviceReportsMenu {
 	.EXAMPLE
 	    Get-Help Show-DeviceReportsMenu -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -67,7 +67,7 @@ function Show-PolicyReportsMenu {
 	.EXAMPLE
 	    Get-Help Show-PolicyReportsMenu -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -97,7 +97,7 @@ function Show-ScriptReportsMenu {
 	.EXAMPLE
 	    Get-Help Show-ScriptReportsMenu -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -128,7 +128,7 @@ function Show-ReportCategoriesMenu {
 	.EXAMPLE
 	    Get-Help Show-ReportCategoriesMenu -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -204,7 +204,7 @@ function Get-IntunerAssignedObjects {
 	.EXAMPLE
 	    Get-Help Get-IntunerAssignedObjects -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>

@@ -1,4 +1,4 @@
-﻿#requires -Version 7.4
+﻿#requires -Version 7.6
 
 # Device lookup and managed-device actions.
 
@@ -721,7 +721,7 @@ function Invoke-DeviceLookup {
 	.EXAMPLE
 	    Get-Help Invoke-DeviceLookup -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -911,7 +911,7 @@ function Invoke-ManagedDeviceSync {
 	.EXAMPLE
 	    Get-Help Invoke-ManagedDeviceSync -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>
@@ -1034,7 +1034,7 @@ function Show-DeviceLookupMenu {
 	.EXAMPLE
 	    Get-Help Show-DeviceLookupMenu -Full
 	.NOTES
-	    PowerShell 7.4 or newer. Internal helper in the INTUNER application.
+	    PowerShell 7.6 or newer. Internal helper in the INTUNER application.
 	.LINK
 	    https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
 	#>

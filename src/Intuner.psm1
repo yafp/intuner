@@ -1,4 +1,4 @@
-﻿#requires -Version 7.4
+﻿#requires -Version 7.6
 
 function Format-IntunerVersion {
 	<#
@@ -335,7 +335,7 @@ function Show-IntunerNewsMenu {
 	.EXAMPLE
 	    Get-Help Show-IntunerNewsMenu -Full
 	.NOTES
-	    Requires PowerShell 7.4 or newer and a configured browser.
+	    Requires PowerShell 7.6 or newer and a configured browser.
 	.LINK
 	    https://learn.microsoft.com/en-us/intune/whats-new/
 	#>
@@ -393,7 +393,7 @@ function Start-Intuner {
 
 	    Displays the full help for the exported command.
 	.NOTES
-	    Requires PowerShell 7.4 or newer, Microsoft.Graph.Authentication for Graph
+	    Requires PowerShell 7.6 or newer, Microsoft.Graph.Authentication for Graph
 	    features, and the explicitly restored Terminal.Gui dependencies.
 	    Graph queries require an active connection and appropriate permissions.
 	.LINK
