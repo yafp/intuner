@@ -35,8 +35,7 @@ jobs:
           $modulePath = (Get-Module PSScriptAnalyzer).ModuleBase
           Import-Module (Join-Path $modulePath 'PSv7\Microsoft.PowerShell.CrossCompatibility.dll') -ErrorAction Stop
           $profilePath = Join-Path $modulePath 'compatibility_profiles\intuner-windows-ps76.json'
-          New-PSCompatibilityProfile -OutFile $profilePath -ErrorAction Stop | Out-Null
-          if (-not (Test-Path -LiteralPath $profilePath -PathType Leaf)) { throw 'The analyzer compatibility profile was not generated.' }
+          & .\.github\New-IntunerCompatibilityProfile.ps1 -OutFile $profilePath
           Install-Module -Name ConvertToSARIF -Scope CurrentUser -Repository PSGallery -Force -ErrorAction Stop
 
       - name: Run PSScriptAnalyzer

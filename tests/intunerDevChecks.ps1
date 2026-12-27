@@ -142,7 +142,8 @@ foreach ($sourceFile in $sourceFiles) {
 	$functions += @($fileAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))
 }
 $additionalSyntaxFiles = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' -File -Recurse) +
-	@(Get-ChildItem -LiteralPath $irSourcePath -Filter '*.psd1' -File -Recurse | Where-Object { $_.FullName -notmatch '[\\/](?:\.old|lib)(?:[\\/]|$)' })
+	@(Get-ChildItem -LiteralPath $irSourcePath -Filter '*.psd1' -File -Recurse | Where-Object { $_.FullName -notmatch '[\\/](?:\.old|lib)(?:[\\/]|$)' }) +
+	@(Get-Item -LiteralPath (Join-Path $irProjectPath '.github\New-IntunerCompatibilityProfile.ps1'))
 foreach ($syntaxFile in $additionalSyntaxFiles) {
 	$tokens = $null
 	$parseErrors = $null
@@ -188,6 +189,7 @@ foreach ($irHelperName in @('Get-IntunerGraphRetryDelay', 'Get-IntunerGraphRetry
 . (Join-Path $PSScriptRoot 'checks\lookup-and-audit.ps1')
 . (Join-Path $PSScriptRoot 'checks\graph-search-and-reports.ps1')
 . (Join-Path $PSScriptRoot 'checks\terminal-gui.ps1')
+. (Join-Path $PSScriptRoot 'checks\analyzer-workflow.ps1')
 
 if ($LookupAuditPageBenchmark -and $failures.Count -eq 0) {
 	$irBenchmarkModule = $null
