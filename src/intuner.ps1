@@ -33,83 +33,83 @@
 param()
 
 if ($PSVersionTable.PSEdition -ne 'Core' -or $PSVersionTable.PSVersion -lt [version]'7.6') {
-	throw 'INTUNER requires PowerShell 7.6 or newer. Windows PowerShell 5.x is not supported. Install PowerShell 7.6 or newer and run this script with pwsh.'
+    throw 'INTUNER requires PowerShell 7.6 or newer. Windows PowerShell 5.x is not supported. Install PowerShell 7.6 or newer and run this script with pwsh.'
 }
 
 function Test-IntunerGraphAuthenticationDependency {
-	<#
-	.SYNOPSIS
-	    Checks whether the Microsoft Graph Authentication module is installed.
-	.DESCRIPTION
-	    Verifies that Microsoft.Graph.Authentication is available to this PowerShell
-	    installation and prints an installation command when it is missing.
-	.EXAMPLE
-	    Test-IntunerGraphAuthenticationDependency
+    <#
+    .SYNOPSIS
+        Checks whether the Microsoft Graph Authentication module is installed.
+    .DESCRIPTION
+        Verifies that Microsoft.Graph.Authentication is available to this PowerShell
+        installation and prints an installation command when it is missing.
+    .EXAMPLE
+        Test-IntunerGraphAuthenticationDependency
 
-	    Checks for the required Microsoft Graph PowerShell module.
-	.EXAMPLE
-	    Get-Help Test-IntunerGraphAuthenticationDependency -Full
+        Checks for the required Microsoft Graph PowerShell module.
+    .EXAMPLE
+        Get-Help Test-IntunerGraphAuthenticationDependency -Full
 
-	    Displays help for the dependency check.
-	.NOTES
-	    Does not install modules automatically.
-	.LINK
-	    https://learn.microsoft.com/powershell/module/powershellget/install-module
-	#>
-	$irGraphAuthenticationModule = Get-Module -ListAvailable -Name 'Microsoft.Graph.Authentication' | Select-Object -First 1
-	if ($null -ne $irGraphAuthenticationModule) {
-		return $true
-	}
+        Displays help for the dependency check.
+    .NOTES
+        Does not install modules automatically.
+    .LINK
+        https://learn.microsoft.com/powershell/module/powershellget/install-module
+    #>
+    $irGraphAuthenticationModule = Get-Module -ListAvailable -Name 'Microsoft.Graph.Authentication' | Select-Object -First 1
+    if ($null -ne $irGraphAuthenticationModule) {
+        return $true
+    }
 
-	Write-Host 'Microsoft.Graph.Authentication is not installed; Graph-backed features are unavailable.' -ForegroundColor Red
-	Write-Host 'Install it for your user, then start INTUNER again:' -ForegroundColor Yellow
-	Write-Host 'Install-Module -Name Microsoft.Graph.Authentication -Scope CurrentUser -Repository PSGallery' -ForegroundColor Cyan
-	return $false
+    Write-Host 'Microsoft.Graph.Authentication is not installed; Graph-backed features are unavailable.' -ForegroundColor Red
+    Write-Host 'Install it for your user, then start INTUNER again:' -ForegroundColor Yellow
+    Write-Host 'Install-Module -Name Microsoft.Graph.Authentication -Scope CurrentUser -Repository PSGallery' -ForegroundColor Cyan
+    return $false
 }
 
 if (-not (Test-IntunerGraphAuthenticationDependency)) {
-	return
+    return
 }
 
 $startup = $null
 $cancellation = $null
 $pending = $null
 try {
-	if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
-		$cancellation = [System.Threading.CancellationTokenSource]::new()
-		$startup = [PowerShell]::Create()
-		$animation = {
-			param([System.Threading.CancellationToken]$token)
-			$ErrorActionPreference = 'Stop'
-			$frames = '|/-\'
-			$frame = 0
-			while (-not $token.IsCancellationRequested) {
-				$width = if ([Console]::IsOutputRedirected) { 80 } else { [Math]::Max(1, [Console]::WindowWidth - 1) }
-				$message = 'Starting INTUNER {0}' -f $frames[$frame % $frames.Length]
-				if ($message.Length -gt $width) { $message = $message.Substring(0, $width) }
-				[Console]::Write("`r" + $message.PadRight($width))
-				$frame++
-				[void]$token.WaitHandle.WaitOne(120)
-			}
-		}
-		[void]$startup.AddScript($animation.ToString()).AddArgument($cancellation.Token)
-		$pending = $startup.BeginInvoke()
-	}
-	$module = Import-Module -Name (Join-Path $PSScriptRoot 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
-	& $module { Initialize-IntunerTerminalGui }
+    if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
+        $cancellation = [System.Threading.CancellationTokenSource]::new()
+        $startup = [PowerShell]::Create()
+        $animation = {
+            param([System.Threading.CancellationToken]$token)
+            $ErrorActionPreference = 'Stop'
+            $frames = '|/-\'
+            $frame = 0
+            while (-not $token.IsCancellationRequested) {
+                $width = if ([Console]::IsOutputRedirected) { 80 } else { [Math]::Max(1, [Console]::WindowWidth - 1) }
+                $message = 'Starting INTUNER {0}' -f $frames[$frame % $frames.Length]
+                if ($message.Length -gt $width) { $message = $message.Substring(0, $width) }
+                [Console]::Write("`r" + $message.PadRight($width))
+                $frame++
+                [void]$token.WaitHandle.WaitOne(120)
+            }
+        }
+        [void]$startup.AddScript($animation.ToString()).AddArgument($cancellation.Token)
+        $pending = $startup.BeginInvoke()
+    }
+    $module = Import-Module -Name (Join-Path $PSScriptRoot 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
+    & $module { Initialize-IntunerTerminalGui }
 }
 finally {
-	if ($null -ne $cancellation) {
-		$cancellation.Cancel()
-		try {
-			if ($null -ne $pending) { [void]$startup.EndInvoke($pending) }
-		}
-		finally {
-			if ($null -ne $startup) { $startup.Dispose() }
-			$cancellation.Dispose()
-			$width = [Math]::Max(1, [Console]::WindowWidth - 1)
-			[Console]::Write("`r" + (' ' * $width) + "`r")
-		}
-	}
+    if ($null -ne $cancellation) {
+        $cancellation.Cancel()
+        try {
+            if ($null -ne $pending) { [void]$startup.EndInvoke($pending) }
+        }
+        finally {
+            if ($null -ne $startup) { $startup.Dispose() }
+            $cancellation.Dispose()
+            $width = [Math]::Max(1, [Console]::WindowWidth - 1)
+            [Console]::Write("`r" + (' ' * $width) + "`r")
+        }
+    }
 }
 Start-Intuner

@@ -2,15 +2,15 @@
 
 [CmdletBinding()]
 param(
-	[switch]$FullTestSuite,
-	[switch]$TerminalGuiSmokeTest,
-	[switch]$SearchPageBenchmark,
-	[switch]$DeviceLookupPageBenchmark,
-	[switch]$LookupAuditPageBenchmark,
-	[string]$BenchmarkDeviceId,
-	[string]$BenchmarkAppId,
-	[string]$BenchmarkEntraDeviceId,
-	[string]$BenchmarkUserId
+    [switch]$FullTestSuite,
+    [switch]$TerminalGuiSmokeTest,
+    [switch]$SearchPageBenchmark,
+    [switch]$DeviceLookupPageBenchmark,
+    [switch]$LookupAuditPageBenchmark,
+    [string]$BenchmarkDeviceId,
+    [string]$BenchmarkAppId,
+    [string]$BenchmarkEntraDeviceId,
+    [string]$BenchmarkUserId
 )
 
 # INTUNER offline checks: validate syntax and recurring project conventions without running the app or connecting to Graph.
@@ -126,59 +126,59 @@ foreach ($source in $sources) {
 '@)
 
 if (-not (Test-Path -LiteralPath $appPath -PathType Leaf)) {
-	throw ('INTUNER script not found: {0}' -f $appPath)
+    throw ('INTUNER script not found: {0}' -f $appPath)
 }
 $moduleFiles = @(Get-ChildItem -LiteralPath $irSourcePath -Filter '*.psm1' -File -Recurse | Where-Object { $_.FullName -notmatch '[\\/]\.old(?:[\\/]|$)' })
 $sourceFiles = @((Get-Item -LiteralPath $appPath)) + $moduleFiles
 $source = ($sourceFiles | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join [Environment]::NewLine
 $functions = @()
 foreach ($sourceFile in $sourceFiles) {
-	$tokens = $null
-	$parseErrors = $null
-	$fileAst = [System.Management.Automation.Language.Parser]::ParseFile($sourceFile.FullName, [ref]$tokens, [ref]$parseErrors)
-	foreach ($parseError in $parseErrors) {
-		$failures.Add(('Syntax error in {0} at line {1}: {2}' -f $sourceFile.Name, $parseError.Extent.StartLineNumber, $parseError.Message))
-	}
-	$functions += @($fileAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))
+    $tokens = $null
+    $parseErrors = $null
+    $fileAst = [System.Management.Automation.Language.Parser]::ParseFile($sourceFile.FullName, [ref]$tokens, [ref]$parseErrors)
+    foreach ($parseError in $parseErrors) {
+        $failures.Add(('Syntax error in {0} at line {1}: {2}' -f $sourceFile.Name, $parseError.Extent.StartLineNumber, $parseError.Message))
+    }
+    $functions += @($fileAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))
 }
 $additionalSyntaxFiles = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' -File -Recurse) +
-	@(Get-ChildItem -LiteralPath $irSourcePath -Filter '*.psd1' -File -Recurse | Where-Object { $_.FullName -notmatch '[\\/](?:\.old|lib)(?:[\\/]|$)' }) +
-	@(Get-Item -LiteralPath (Join-Path $irProjectPath '.github\New-IntunerCompatibilityProfile.ps1'))
+    @(Get-ChildItem -LiteralPath $irSourcePath -Filter '*.psd1' -File -Recurse | Where-Object { $_.FullName -notmatch '[\\/](?:\.old|lib)(?:[\\/]|$)' }) +
+    @(Get-Item -LiteralPath (Join-Path $irProjectPath '.github\New-IntunerCompatibilityProfile.ps1'))
 foreach ($syntaxFile in $additionalSyntaxFiles) {
-	$tokens = $null
-	$parseErrors = $null
-	[void][System.Management.Automation.Language.Parser]::ParseFile($syntaxFile.FullName, [ref]$tokens, [ref]$parseErrors)
-	foreach ($parseError in $parseErrors) {
-		$failures.Add(('Syntax error in {0} at line {1}: {2}' -f $syntaxFile.FullName, $parseError.Extent.StartLineNumber, $parseError.Message))
-	}
+    $tokens = $null
+    $parseErrors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($syntaxFile.FullName, [ref]$tokens, [ref]$parseErrors)
+    foreach ($parseError in $parseErrors) {
+        $failures.Add(('Syntax error in {0} at line {1}: {2}' -f $syntaxFile.FullName, $parseError.Extent.StartLineNumber, $parseError.Message))
+    }
 }
 
 $functionBodies = @{}
 foreach ($function in $functions) {
-	$functionText = $function.Body.Extent.Text
-	$functionBodies[$function.Name] = $functionText
-	foreach ($tag in @('SYNOPSIS', 'DESCRIPTION', 'EXAMPLE', 'NOTES', 'LINK')) {
-		if ($functionText -notmatch ('(?im)^\s*\.' + $tag + '\b')) {
-			$failures.Add(('{0} is missing .{1} help.' -f $function.Name, $tag))
-		}
-	}
-	if ([regex]::Matches($functionText, '(?im)^\s*\.EXAMPLE\b').Count -lt 2) {
-		$failures.Add(('{0} must include two .EXAMPLE sections.' -f $function.Name))
-	}
-	$parameterNames = @()
-	if ($null -ne $function.Body.ParamBlock) {
-		$parameterNames = @($function.Body.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
-	}
-	foreach ($parameterName in $parameterNames) {
-		if ($functionText -notmatch ('(?im)^\s*\.PARAMETER\s+' + [regex]::Escape($parameterName) + '\s*$')) {
-			$failures.Add(('{0} is missing help for parameter {1}.' -f $function.Name, $parameterName))
-		}
-	}
+    $functionText = $function.Body.Extent.Text
+    $functionBodies[$function.Name] = $functionText
+    foreach ($tag in @('SYNOPSIS', 'DESCRIPTION', 'EXAMPLE', 'NOTES', 'LINK')) {
+        if ($functionText -notmatch ('(?im)^\s*\.' + $tag + '\b')) {
+            $failures.Add(('{0} is missing .{1} help.' -f $function.Name, $tag))
+        }
+    }
+    if ([regex]::Matches($functionText, '(?im)^\s*\.EXAMPLE\b').Count -lt 2) {
+        $failures.Add(('{0} must include two .EXAMPLE sections.' -f $function.Name))
+    }
+    $parameterNames = @()
+    if ($null -ne $function.Body.ParamBlock) {
+        $parameterNames = @($function.Body.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+    }
+    foreach ($parameterName in $parameterNames) {
+        if ($functionText -notmatch ('(?im)^\s*\.PARAMETER\s+' + [regex]::Escape($parameterName) + '\s*$')) {
+            $failures.Add(('{0} is missing help for parameter {1}.' -f $function.Name, $parameterName))
+        }
+    }
 }
 
 foreach ($irHelperName in @('Get-IntunerGraphRetryDelay', 'Get-IntunerGraphRetryAfter', 'Get-IntunerOperationCancellationToken', 'Assert-IntunerOperationActive', 'Wait-IntunerGraphRetry', 'Add-IntunerPageProgress', 'Register-IntunerCachedData', 'Invoke-IntunerCache', 'Set-IntunerGraphRequestContext', 'Test-IntunerGraphScope', 'ConvertTo-IntunerWrappedLines', 'Get-IntunerScreenPageLayout', 'Get-IntunerNumberedActions', 'Resolve-IntunerActionKey')) {
-	$irHelper = $functions | Where-Object Name -eq $irHelperName | Select-Object -First 1
-	Set-Item -LiteralPath ('Function:\' + $irHelperName) -Value ($irHelper.Body.GetScriptBlock())
+    $irHelper = $functions | Where-Object Name -eq $irHelperName | Select-Object -First 1
+    Set-Item -LiteralPath ('Function:\' + $irHelperName) -Value ($irHelper.Body.GetScriptBlock())
 }
 
 # Area checks share the parsed source and failure list; keep their execution order.
@@ -192,68 +192,68 @@ foreach ($irHelperName in @('Get-IntunerGraphRetryDelay', 'Get-IntunerGraphRetry
 . (Join-Path $PSScriptRoot 'checks\analyzer-workflow.ps1')
 
 if ($LookupAuditPageBenchmark -and $failures.Count -eq 0) {
-	$irBenchmarkModule = $null
-	try {
-		$irBenchmarkModule = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
-		& $irBenchmarkModule { Import-IntunerFeatureModules -Group @('Shared', 'Audit') }
-		foreach ($row in @(& $irBenchmarkModule.NewBoundScriptBlock($irLookupAuditBenchmark))) {
-			Write-Output ('{0} | top={1} | requests={2} pages={3} retries={4} throttles={5} items={6} elapsedMs={7}' -f $row.Endpoint, $row.PageSize, $row.Requests, $row.Pages, $row.Retries, $row.Throttles, $row.Items, $row.ElapsedMs)
-			if ($row.Error) {
-				Write-Output ('  ERROR: {0}' -f $row.Error)
-				$failures.Add(('Lookup/Audit page benchmark failed for {0}, top={1}.' -f $row.Endpoint, $row.PageSize))
-			}
-		}
-	}
-	catch { $failures.Add(('Lookup/Audit page benchmark: {0}' -f $_.Exception.Message)) }
-	finally { if ($null -ne $irBenchmarkModule) { Remove-Module -ModuleInfo $irBenchmarkModule -Force -ErrorAction SilentlyContinue } }
+    $irBenchmarkModule = $null
+    try {
+        $irBenchmarkModule = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
+        & $irBenchmarkModule { Import-IntunerFeatureModules -Group @('Shared', 'Audit') }
+        foreach ($row in @(& $irBenchmarkModule.NewBoundScriptBlock($irLookupAuditBenchmark))) {
+            Write-Output ('{0} | top={1} | requests={2} pages={3} retries={4} throttles={5} items={6} elapsedMs={7}' -f $row.Endpoint, $row.PageSize, $row.Requests, $row.Pages, $row.Retries, $row.Throttles, $row.Items, $row.ElapsedMs)
+            if ($row.Error) {
+                Write-Output ('  ERROR: {0}' -f $row.Error)
+                $failures.Add(('Lookup/Audit page benchmark failed for {0}, top={1}.' -f $row.Endpoint, $row.PageSize))
+            }
+        }
+    }
+    catch { $failures.Add(('Lookup/Audit page benchmark: {0}' -f $_.Exception.Message)) }
+    finally { if ($null -ne $irBenchmarkModule) { Remove-Module -ModuleInfo $irBenchmarkModule -Force -ErrorAction SilentlyContinue } }
 }
 
 if ($DeviceLookupPageBenchmark -and $failures.Count -eq 0) {
-	$irBenchmarkModule = $null
-	try {
-		$irBenchmarkModule = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
-		& $irBenchmarkModule { Import-IntunerFeatureModules -Group Shared }
-		foreach ($row in @(& $irBenchmarkModule.NewBoundScriptBlock($irDeviceLookupBenchmark) $BenchmarkDeviceId $BenchmarkAppId $BenchmarkEntraDeviceId $BenchmarkUserId)) {
-			Write-Output ('{0} | top={1} | requests={2} pages={3} retries={4} throttles={5} items={6} elapsedMs={7}' -f $row.Endpoint, $row.PageSize, $row.Requests, $row.Pages, $row.Retries, $row.Throttles, $row.Items, $row.ElapsedMs)
-			if ($row.Error) {
-				Write-Output ('  ERROR: {0}' -f $row.Error)
-				$failures.Add(('Devices page benchmark failed for {0}, top={1}.' -f $row.Endpoint, $row.PageSize))
-			}
-		}
-	}
-	catch { $failures.Add(('Devices page benchmark: {0}' -f $_.Exception.Message)) }
-	finally { if ($null -ne $irBenchmarkModule) { Remove-Module -ModuleInfo $irBenchmarkModule -Force -ErrorAction SilentlyContinue } }
+    $irBenchmarkModule = $null
+    try {
+        $irBenchmarkModule = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
+        & $irBenchmarkModule { Import-IntunerFeatureModules -Group Shared }
+        foreach ($row in @(& $irBenchmarkModule.NewBoundScriptBlock($irDeviceLookupBenchmark) $BenchmarkDeviceId $BenchmarkAppId $BenchmarkEntraDeviceId $BenchmarkUserId)) {
+            Write-Output ('{0} | top={1} | requests={2} pages={3} retries={4} throttles={5} items={6} elapsedMs={7}' -f $row.Endpoint, $row.PageSize, $row.Requests, $row.Pages, $row.Retries, $row.Throttles, $row.Items, $row.ElapsedMs)
+            if ($row.Error) {
+                Write-Output ('  ERROR: {0}' -f $row.Error)
+                $failures.Add(('Devices page benchmark failed for {0}, top={1}.' -f $row.Endpoint, $row.PageSize))
+            }
+        }
+    }
+    catch { $failures.Add(('Devices page benchmark: {0}' -f $_.Exception.Message)) }
+    finally { if ($null -ne $irBenchmarkModule) { Remove-Module -ModuleInfo $irBenchmarkModule -Force -ErrorAction SilentlyContinue } }
 }
 
 if ($SearchPageBenchmark -and $failures.Count -eq 0) {
-	$irBenchmarkModule = $null
-	try {
-		$irBenchmarkModule = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
-		& $irBenchmarkModule { Import-IntunerFeatureModules -Group Shared }
-		foreach ($row in @(& $irBenchmarkModule.NewBoundScriptBlock($irSearchBenchmark))) {
-			Write-Output ('{0} | {1} | top={2} | requests={3} pages={4} retries={5} throttles={6} items={7} elapsedMs={8}' -f $row.Category, $row.Endpoint, $row.PageSize, $row.Requests, $row.Pages, $row.Retries, $row.Throttles, $row.Items, $row.ElapsedMs)
-			if ($row.Error) {
-				Write-Output ('  ERROR: {0}' -f $row.Error)
-				$failures.Add(('Search page benchmark failed for {0}, top={1}.' -f $row.Endpoint, $row.PageSize))
-			}
-		}
-	}
-	catch { $failures.Add(('Search page benchmark: {0}' -f $_.Exception.Message)) }
-	finally { if ($null -ne $irBenchmarkModule) { Remove-Module -ModuleInfo $irBenchmarkModule -Force -ErrorAction SilentlyContinue } }
+    $irBenchmarkModule = $null
+    try {
+        $irBenchmarkModule = Import-Module -Name (Join-Path $irSourcePath 'Intuner.psd1') -Force -PassThru -ErrorAction Stop
+        & $irBenchmarkModule { Import-IntunerFeatureModules -Group Shared }
+        foreach ($row in @(& $irBenchmarkModule.NewBoundScriptBlock($irSearchBenchmark))) {
+            Write-Output ('{0} | {1} | top={2} | requests={3} pages={4} retries={5} throttles={6} items={7} elapsedMs={8}' -f $row.Category, $row.Endpoint, $row.PageSize, $row.Requests, $row.Pages, $row.Retries, $row.Throttles, $row.Items, $row.ElapsedMs)
+            if ($row.Error) {
+                Write-Output ('  ERROR: {0}' -f $row.Error)
+                $failures.Add(('Search page benchmark failed for {0}, top={1}.' -f $row.Endpoint, $row.PageSize))
+            }
+        }
+    }
+    catch { $failures.Add(('Search page benchmark: {0}' -f $_.Exception.Message)) }
+    finally { if ($null -ne $irBenchmarkModule) { Remove-Module -ModuleInfo $irBenchmarkModule -Force -ErrorAction SilentlyContinue } }
 }
 
 if (-not $FullTestSuite) {
-	if ($failures.Count -gt 0) {
-		$failures | ForEach-Object { Write-Output ('FAIL: {0}' -f $_) }
-		exit 1
-	}
-	Write-Output ('INTUNER core checks passed: syntax/help, search matching/highlighting, device selection/staged loading, report controls, metadata, scopes, and complete service health history ({0} functions).' -f $functions.Count)
-	return
+    if ($failures.Count -gt 0) {
+        $failures | ForEach-Object { Write-Output ('FAIL: {0}' -f $_) }
+        exit 1
+    }
+    Write-Output ('INTUNER core checks passed: syntax/help, search matching/highlighting, device selection/staged loading, report controls, metadata, scopes, and complete service health history ({0} functions).' -f $functions.Count)
+    return
 }
 
 . (Join-Path $PSScriptRoot 'checks\full-suite.ps1')
 if ($failures.Count -gt 0) {
-	$failures | ForEach-Object { Write-Output ('FAIL: {0}' -f $_) }
-	exit 1
+    $failures | ForEach-Object { Write-Output ('FAIL: {0}' -f $_) }
+    exit 1
 }
 Write-Output ('INTUNER development checks passed: {0} functions and {1} report views.' -f $functions.Count, $reportFunctions.Count)
