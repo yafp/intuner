@@ -24,39 +24,50 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Prepare PowerShell compatibility profile
+      - name: Install analyzer and pick compatibility profile
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
 
-          if ($PSVersionTable.PSVersion -lt [version]'7.6') {
-            throw "The analyzer compatibility profile requires PowerShell 7.6 or later, but found $($PSVersionTable.PSVersion)."
-          }
-
           Install-Module -Name PSScriptAnalyzer -RequiredVersion 1.25.0 `
             -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
 
-          Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Force -ErrorAction Stop
-
-          $modulePath = (Get-Module PSScriptAnalyzer).ModuleBase
-          $xcompat = Join-Path $modulePath 'PSv7\Microsoft.PowerShell.CrossCompatibility.dll'
-
-          try {
-            Import-Module $xcompat -Force -ErrorAction Stop
-          }
-          catch {
-            Add-Type -Path $xcompat -ErrorAction Stop
-            Import-Module $xcompat -Force -ErrorAction SilentlyContinue
-          }
-
-          if (-not (Get-Command New-PSCompatibilityProfile -ErrorAction SilentlyContinue)) {
-            throw "New-PSCompatibilityProfile is still unavailable. Assembly loaded from: $xcompat"
-          }
-
-          $profilePath = Join-Path $modulePath 'compatibility_profiles\intuner-windows-ps76.json'
-          & .\.github\New-IntunerCompatibilityProfile.ps1 -OutFile $profilePath
-
           Install-Module -Name ConvertToSARIF -Scope CurrentUser -Repository PSGallery -Force
+
+          # Locate the module without importing it, so no assembly loading happens yet.
+          $module = Get-Module -Name PSScriptAnalyzer -ListAvailable |
+            Where-Object { $_.Version -eq [version]'1.25.0' } |
+            Select-Object -First 1
+
+          if (-not $module) {
+            throw 'PSScriptAnalyzer 1.25.0 was not found after installation.'
+          }
+
+          $modulePath = $module.ModuleBase
+          $profileDir = Join-Path $modulePath 'compatibility_profiles'
+
+          # Prefer a profile we committed to the repo, then fall back to a shipped one.
+          $committed = Join-Path $PWD '.github\intuner-compatibility-profile.json'
+          if (Test-Path $committed) {
+            $source = Get-Item $committed
+            Write-Host "Using committed profile: $($source.FullName)"
+          }
+          else {
+            $source = Get-ChildItem $profileDir -Filter '*.json' |
+              Where-Object { $_.Name -notlike 'intuner-*' } |
+              Sort-Object Name -Descending |
+              Select-Object -First 1
+
+            if (-not $source) {
+              throw "No compatibility profile found in $profileDir and none committed at $committed."
+            }
+
+            Write-Host "Using shipped profile: $($source.Name)"
+          }
+
+          $profilePath = Join-Path $profileDir 'intuner-windows-ps76.json'
+          Copy-Item $source.FullName $profilePath -Force
+          Write-Host "Profile written to: $profilePath"
 
       - name: Run PSScriptAnalyzer
         shell: pwsh
@@ -66,13 +77,17 @@ jobs:
           Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Force -ErrorAction Stop
           Import-Module ConvertToSARIF -Force -ErrorAction Stop
 
-          $results = @(Invoke-ScriptAnalyzer -Path .\ -Recurse -Settings .\.github\PSScriptAnalyzerSettings.psd1)
+          $results = @(
+            Invoke-ScriptAnalyzer -Path .\ -Recurse `
+              -Settings .\.github\PSScriptAnalyzerSettings.psd1
+          )
+
+          Write-Host "Analyzer returned $($results.Count) finding(s)."
 
           if ($results.Count -gt 0) {
             $results | ConvertTo-SARIF -FilePath results.sarif
           }
           else {
-            # Emit a valid empty SARIF so the upload step always has a file to read.
             @{
               version   = '2.1.0'
               '$schema' = 'https://json.schemastore.org/sarif-2.1.0.json'
@@ -85,14 +100,14 @@ jobs:
             } | ConvertTo-Json -Depth 10 | Set-Content -Path results.sarif -Encoding utf8
           }
 
+          if (-not (Test-Path results.sarif)) {
+            throw 'results.sarif was not generated.'
+          }
+
       - name: Print PSScriptAnalyzer findings
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-
-          if (-not (Test-Path results.sarif)) {
-            throw 'results.sarif was not generated.'
-          }
 
           $sarif = Get-Content results.sarif -Raw | ConvertFrom-Json
 
