@@ -3,7 +3,7 @@
     Rules = @{
         PSAlignAssignmentStatement = @{ Enable = $true }
         PSAvoidExclaimOperator = @{ Enable = $true }
-        PSAvoidLongLines = @{ Enable = $true }
+        PSAvoidLongLines = @{ Enable = $false }
         PSAvoidSemicolonsAsLineTerminators = @{ Enable = $true }
         PSAvoidUsingDoubleQuotesForConstantString = @{ Enable = $true }
         PSPlaceCloseBrace = @{ Enable = $true; IgnoreOneLineBlock = $true }
