@@ -1,7 +1,7 @@
 @{
     IncludeRules = @('*')
     Rules = @{
-        PSAlignAssignmentStatement = @{ Enable = $true }
+        PSAlignAssignmentStatement = @{ Enable = $false }
         PSAvoidExclaimOperator = @{ Enable = $true }
         PSAvoidLongLines = @{ Enable = $false }
         PSAvoidSemicolonsAsLineTerminators = @{ Enable = $true }
