@@ -39,7 +39,19 @@ jobs:
           Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Force -ErrorAction Stop
 
           $modulePath = (Get-Module PSScriptAnalyzer).ModuleBase
-          Add-Type -Path (Join-Path $modulePath 'PSv7\Microsoft.PowerShell.CrossCompatibility.dll')
+          $xcompat = Join-Path $modulePath 'PSv7\Microsoft.PowerShell.CrossCompatibility.dll'
+
+          try {
+            Import-Module $xcompat -Force -ErrorAction Stop
+          }
+          catch {
+            Add-Type -Path $xcompat -ErrorAction Stop
+            Import-Module $xcompat -Force -ErrorAction SilentlyContinue
+          }
+
+          if (-not (Get-Command New-PSCompatibilityProfile -ErrorAction SilentlyContinue)) {
+            throw "New-PSCompatibilityProfile is still unavailable. Assembly loaded from: $xcompat"
+          }
 
           $profilePath = Join-Path $modulePath 'compatibility_profiles\intuner-windows-ps76.json'
           & .\.github\New-IntunerCompatibilityProfile.ps1 -OutFile $profilePath
@@ -62,11 +74,11 @@ jobs:
           else {
             # Emit a valid empty SARIF so the upload step always has a file to read.
             @{
-              version = '2.1.0'
+              version   = '2.1.0'
               '$schema' = 'https://json.schemastore.org/sarif-2.1.0.json'
-              runs = @(
+              runs      = @(
                 @{
-                  tool = @{ driver = @{ name = 'PSScriptAnalyzer'; version = '1.25.0' } }
+                  tool    = @{ driver = @{ name = 'PSScriptAnalyzer'; version = '1.25.0' } }
                   results = @()
                 }
               )
@@ -83,6 +95,7 @@ jobs:
           }
 
           $sarif = Get-Content results.sarif -Raw | ConvertFrom-Json
+
           $findings = @(
             foreach ($run in $sarif.runs) {
               foreach ($r in $run.results) { $r }
@@ -99,6 +112,7 @@ jobs:
           foreach ($f in $findings) {
             $file = '<unknown file>'
             $line = 0
+
             if ($f.locations -and $f.locations.Count -gt 0) {
               $loc = $f.locations[0].physicalLocation
               if ($loc.artifactLocation.uri) { $file = $loc.artifactLocation.uri }
