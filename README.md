@@ -54,18 +54,18 @@ and a consistent responsive console UI.
 ## FEATURES
 The following describes the Intuner functionality on a high-level. Only major functions are listed:
 - **Search**
-  - **Global Search** covers apps, policies, enrollment, Autopilot, scripts, remediations, and Windows updates. Supports required words, quoted phrases, and * wildcards.
-  - **Devices**: Device Lookup provides device details, policies, assignments, and manual sync. Requires device-read, additional configuration-read for policies, and Directory.Read.All application permission for app-only assignment queries. Selecting only Devices from Global Search opens Device Lookup.
-  - **Users**: User Lookup provides user details and optional related data. Users and Devices support `*` wildcards; the Users Reload action (`Ctrl+R`) clears its cached inventory for the next search.
+  - **Global Search** covers apps, policies, enrollment, Autopilot, scripts, remediations, and Windows updates. 
+  - **Devices**: Device Lookup provides device details, policies, assignments, and manual sync. 
+  - **Users**: User Lookup provides user details and optional related data. 
 - **Settings Catalog**
   - Searches Microsoft's Settings Catalog definitions independently of tenant policy inventory.
 - **Reports**
   - Offers a large number of pre-compiled reports
-    - **Applications**: Deployment Health, App overview and assignment audit, and Windows app updates. Select platforms for the overview; press **A** to load assignment audit details with the additional required permissions.
+    - **Applications**: Deployment Health, App overview and assignment audit, and Windows app updates. 
     - **Devices**: Device Compliance, OS Versions, Hardware Models, Device Sync Age, Enrollment-Age, Duplicated devices, Battery Capacity, No primary user, and Primary user mismatch.
     - **Policies**: Compliance policies.
     - **Scripts**: Windows remediation overview, remediation failures, and platform-script overview.
-    - **Hygiene Scanner**: Hygiene Scanner offers 16 review-only checks for unused objects and suspicious configuration. Findings never automatically change or delete objects. Partial coverage is not treated as a clean result.
+    - **Hygiene Scanner**: Hygiene Scanner offers multiple review-only checks for unused objects and suspicious configuration. Findings never automatically change or delete objects.
 - **Audit Log**
   - Audit Log uses Intune audit events, not Entra directory audit logs. Activity by date supports a configurable lookback and either all activity or likely changes, alongside failed operations, administrator/policy/app changes, deleted objects, filtered remote device actions, and audit search. Coverage depends on retention and RBAC.
 - **Intune News**
@@ -74,14 +74,6 @@ The following describes the Intuner functionality on a high-level. Only major fu
   - Gives insights about the current health state of the Intune service by Microsoft.
 - **Settings**
   - The selected terminal theme, optional operation timings, desktop-notification preferences and more are saved for the current user and restored on the next launch. 
-
-
-## QUICKSTART
-Currently Intuner does not yet support an install routine. Therefore you have to
-- Download / unpack the current source
-- Install dependencies by `.\tests\Restore-IntunerTerminalGui.ps1`
-- Start it by `.\src\intuner.ps1`
-
 
 
 ## REQUIREMENTS
@@ -95,6 +87,11 @@ Currently Intuner does not yet support an install routine. Therefore you have to
 Please check intuners [REQUIREMENTS](REQUIREMENTS.md) documentation for more details.
 
 
+## QUICKSTART
+Currently Intuner does not yet support an install routine. Therefore you have to
+- Download / unpack the current source
+- Install dependencies by `.\tests\Restore-IntunerTerminalGui.ps1`
+- Start it by `.\src\intuner.ps1`
 
 
 ## NAVIGATION
