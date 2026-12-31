@@ -1,4 +1,5 @@
 @{
+	IncludeDefaultRules = $true
     IncludeRules = @('*')
     Rules = @{
         PSAlignAssignmentStatement = @{ Enable = $false }
