@@ -82,6 +82,7 @@ The following describes the Intuner functionality on a high-level. Only major fu
   - Version: 7.6 or newer
   - Modules: Microsoft.Graph.Authentication
 - Terminal.GUI
+  - Version: 2.6.0
 - Multiple Microsoft Graph Read permissions (see below for details)
 
 Please check intuners [REQUIREMENTS](REQUIREMENTS.md) documentation for more details.
