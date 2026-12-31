@@ -65,7 +65,7 @@ The following describes the Intuner functionality on a high-level. Only major fu
     - **Devices**: Device Compliance, OS Versions, Hardware Models, Device Sync Age, Enrollment-Age, Duplicated devices, Battery Capacity, No primary user, and Primary user mismatch.
     - **Policies**: Compliance policies.
     - **Scripts**: Windows remediation overview, remediation failures, and platform-script overview.
-    - **Hygiene Scanner**: Hygiene Scanner offers multiple review-only checks for unused objects and suspicious configuration. Findings never automatically change or delete objects.
+    - **Hygiene Scanner**: Hygiene Scanner offers multiple (16) review-only checks for unused objects and suspicious configuration. Findings never automatically change or delete objects.
 - **Audit Log**
   - Audit Log uses Intune audit events, not Entra directory audit logs. Activity by date supports a configurable lookback and either all activity or likely changes, alongside failed operations, administrator/policy/app changes, deleted objects, filtered remote device actions, and audit search. Coverage depends on retention and RBAC.
 - **Intune News**
