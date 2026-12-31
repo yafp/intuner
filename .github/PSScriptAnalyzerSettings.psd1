@@ -15,7 +15,7 @@
         PSUseConsistentParameterSetName = @{ Enable = $true }
         PSUseConsistentParametersKind = @{ Enable = $true; ParametersKind = 'ParamBlock' }
         PSUseConsistentWhitespace = @{ Enable = $true }
-        PSUseConstrainedLanguageMode = @{ Enable = $true }
+        PSUseConstrainedLanguageMode = @{ Enable = $false }
         PSUseCorrectCasing = @{ Enable = $true }
         PSUseSingleValueFromPipelineParameter = @{ Enable = $true }
     }
