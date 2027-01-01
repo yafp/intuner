@@ -4,7 +4,7 @@ $names = @{}
 foreach ($path in $paths) { $names[[IO.Path]::GetFileName($path)] = $true }
 $refs = @($paths) + @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' |
     Where-Object { -not $names.ContainsKey($_.Name) } | Select-Object -ExpandProperty FullName)
-$bridge = [IO.File]::ReadAllText($bridgePath)
+$bridge = $bridgeSource
 $source = $bridge.Substring(0, $bridge.LastIndexOf('}', [StringComparison]::Ordinal))
 $source += @'
     public static class Session26Test

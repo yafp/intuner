@@ -757,3 +757,31 @@ try {
     }
 }
 catch { $failures.Add(('Interactive input error handling core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+    & {
+        $definition = $functions | Where-Object Name -eq 'Write-Host' | Select-Object -First 1
+        Set-Item Function:\Write-Host $definition.Body.GetScriptBlock()
+        $names = @('irUiActive', 'irUiCapturingPrompt', 'irUiRenderingTable', 'irUiCurrentLine', 'irUiLines', 'irUiLineItemIds', 'irUiItemCounter', 'irUiCurrentItemId')
+        $previous = @{}
+        foreach ($name in $names) { $previous[$name] = Get-Variable -Name $name -Scope Script -ValueOnly -ErrorAction SilentlyContinue }
+        try {
+            $script:irUiActive = $true; $script:irUiCapturingPrompt = $false; $script:irUiRenderingTable = $false
+            $script:irUiCurrentLine = [collections.generic.list[object]]::new()
+            $script:irUiLines = [collections.generic.list[object]]::new()
+            $script:irUiLineItemIds = [collections.generic.list[object]]::new()
+            $script:irUiItemCounter = 0; $script:irUiCurrentItemId = ''
+            Write-Host "a`rb`tcd`ne" -ForegroundColor Cyan -NoNewline
+            Write-Host 'f' -ForegroundColor Cyan -NoNewline
+            Write-Host 'g' -ForegroundColor Yellow
+            if ($script:irUiLines.Count -ne 2 -or $script:irUiLines[0].Count -ne 1 -or
+                $script:irUiLines[0][0].Text -ne 'ab    cd' -or
+                $script:irUiLines[1].Count -ne 2 -or $script:irUiLines[1][0].Text -ne 'ef' -or
+                $script:irUiLines[1][1].Text -ne 'g' -or $script:irUiLines[1][1].Color -ne 'Yellow') {
+                throw 'Capture must retain control characters, line boundaries and style changes.'
+            }
+        }
+        finally { foreach ($name in $names) { Set-Variable -Name $name -Scope Script -Value $previous[$name] } }
+    }
+}
+catch { $failures.Add(('Console capture runs core regression: {0}' -f $_.Exception.Message)) }

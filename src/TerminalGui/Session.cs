@@ -1,0 +1,73 @@
+namespace Intuner.TerminalGui
+{
+    public sealed partial class Session : IDisposable
+    {
+        private readonly TaskCompletionSource<bool> ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<bool> stopped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource<bool> answered;
+        private readonly Thread thread;
+        private readonly Func<IApplication> applicationFactory;
+        private readonly Action<string> diagnostic;
+        private readonly TimeSpan waitTimeout;
+        private int abandoned;
+        private int disposed;
+        private int diagnosticWriteFailed;
+        private IApplication app;
+        private volatile Exception failure;
+        private Window window;
+        private TabView tabs;
+        private TextField input;
+        private TextField filterInput;
+        private FrameView filterBorder;
+        private Label activity;
+        private ProgressBar activityProgress;
+        private Label cancelHint;
+        private CancellationTokenSource operationCancellation;
+        private bool cancellationEnabled;
+        private View actions;
+        private View body;
+        private View promptView;
+        private View footerView;
+        private View inputContainer;
+        private int fullFooterHeight;
+        private bool hasInputBorder;
+        private bool hasSeparateFilter;
+        private Label sizeWarning;
+        private Label notice;
+        private FrameView recordDetailsPopup;
+        private View recordDetailsBackdrop;
+        private StyledTableView recordDetailsTable;
+        private Grid recordDetailsGrid;
+        private TextView recordDetailsText;
+        private Label recordDetailsCopyHint;
+        private FrameView menuHelpPopup;
+        private View menuHelpBackdrop;
+        private TableView menuHelpTable;
+        private StyledMenuBar menuBar;
+        private FrameView confirmationPopup;
+        private View confirmationBackdrop;
+        private int menuPage;
+        private bool showActiveMenuPage;
+        private Screen screen;
+        private bool waiting;
+        private bool loading;
+        private bool busyView;
+        private DateTime lastInput;
+        private string answer;
+        private string timingText;
+        private int lastWidth = -1;
+        private int lastHeight = -1;
+        private object[][][] liveFilterRows;
+        private string[][] liveFilterLinks;
+        private string[][] liveFilterDetailLinks;
+        private int[][] liveFilterIndexes;
+        private string pendingFilter;
+        private long filterDueTicks;
+        private int progressPages;
+        private int progressRecords;
+        private readonly List<TabView.Tab> gridTabs = new List<TabView.Tab>();
+        private readonly List<Label> gridEmptyLabels = new List<Label>();
+        private readonly Dictionary<string, ViewPosition> positions = new Dictionary<string, ViewPosition>();
+        private readonly List<StyledTableView> tables = new List<StyledTableView>();
+    }
+}

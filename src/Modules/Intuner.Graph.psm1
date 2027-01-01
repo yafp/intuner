@@ -100,11 +100,13 @@ function Get-IntunerGraphRetryDelay {
         Determines the bounded delay for a transient Graph retry.
     .DESCRIPTION
         Uses Retry-After seconds or an HTTP date when supplied, otherwise exponential backoff.
-        Returns no delay after two retries or when the requested delay exceeds 60 seconds.
+        Returns no delay after two retries, or above 60 seconds unless longer waits are explicitly allowed.
     .PARAMETER attempt
         Zero-based number of retries already attempted.
     .PARAMETER retryAfter
         Optional Retry-After header value.
+    .PARAMETER allowLongDelay
+        Allow server-directed waits longer than 60 seconds.
     .EXAMPLE
         Get-IntunerGraphRetryDelay -Attempt 0 -RetryAfter '3'
 
@@ -118,7 +120,7 @@ function Get-IntunerGraphRetryDelay {
     .LINK
         https://learn.microsoft.com/graph/throttling
     #>
-    param([int]$attempt, [string]$retryAfter)
+    param([int]$attempt, [string]$retryAfter, [switch]$allowLongDelay)
 
     if ($attempt -ge 2) { return }
     $delay = 5 * [math]::Pow(2, $attempt)
@@ -128,7 +130,7 @@ function Get-IntunerGraphRetryDelay {
         $retryDate = [datetimeoffset]::MinValue
         if ([datetimeoffset]::TryParse($retryAfter, [ref]$retryDate)) { $delay = [math]::Max(1, [math]::Ceiling(($retryDate - [datetimeoffset]::UtcNow).TotalSeconds)) }
     }
-    if ($delay -le 60) { return $delay }
+    if ($allowLongDelay -or $delay -le 60) { return $delay }
 }
 
 function Get-IntunerGraphRetryAfter {
@@ -220,9 +222,13 @@ function Wait-IntunerGraphRetry {
         https://learn.microsoft.com/graph/throttling
     #>
     param([double]$seconds, [System.Threading.CancellationToken]$token)
-    Assert-IntunerOperationActive -Token $token
-    if ($token.CanBeCanceled) { [void]$token.WaitHandle.WaitOne([timespan]::FromSeconds($seconds)) }
-    else { Start-Sleep -Seconds $seconds }
+    do {
+        Assert-IntunerOperationActive -Token $token
+        $interval = [math]::Min(60.0, $seconds)
+        if ($token.CanBeCanceled) { [void]$token.WaitHandle.WaitOne([timespan]::FromSeconds($interval)) }
+        else { Start-Sleep -Seconds $interval }
+        $seconds -= $interval
+    } while ($seconds -gt 0)
     Assert-IntunerOperationActive -Token $token
 }
 
@@ -235,7 +241,7 @@ function Get-GraphCollection {
     .PARAMETER uri
         Graph collection endpoint; all @odata.nextLink pages are followed.
     .PARAMETER retryThrottle
-        Retry throttled or unavailable pages twice by default; pass false to disable retries.
+        Retry transient GET failures twice by default; pass false to disable retries.
     .PARAMETER onPage
         Optional callback receiving each validated page; the caller must discard staged output if retrieval fails.
     .EXAMPLE
@@ -266,12 +272,23 @@ function Get-GraphCollection {
             catch {
                 $errorText = '{0} {1}' -f $_.Exception.Message, $_.ErrorDetails.Message
                 $status = $_.Exception.Response.StatusCode
-                $transient = if ($null -ne $status) { $status -in @(429, 502, 503, 504) } else { $errorText -match '(?i)\b(?:429|502|503|504)\b|TooManyRequests|Too Many Requests|BadGateway|Bad Gateway|ServiceUnavailable|Service Unavailable|GatewayTimeout|Gateway Timeout' }
+                $exception = $_.Exception
+                $timedOut = $false
+                while ($null -ne $exception) {
+                    if ($exception -is [TimeoutException] -or $exception -is [System.Threading.Tasks.TaskCanceledException]) { $timedOut = $true; break }
+                    $exception = $exception.InnerException
+                }
+                $transient = if ($null -ne $status) { $status -in @(408, 429, 500, 502, 503, 504) } else { $timedOut -or $errorText -match '(?i)\b(?:408|429|500|502|503|504)\b|TooManyRequests|Too Many Requests|RequestTimeout|Request Timeout|InternalServerError|Internal Server Error|BadGateway|Bad Gateway|ServiceUnavailable|Service Unavailable|GatewayTimeout|Gateway Timeout|timed?\s*out' }
                 if (-not $retryThrottle -or -not $transient) { throw }
                 $retryAfter = Get-IntunerGraphRetryAfter -Headers $_.Exception.Response.Headers -ErrorText $errorText
-                $delay = Get-IntunerGraphRetryDelay -Attempt $attempt -RetryAfter $retryAfter
+                $delay = Get-IntunerGraphRetryDelay -Attempt $attempt -RetryAfter $retryAfter -AllowLongDelay
                 if ($null -eq $delay) { throw }
-                Wait-IntunerGraphRetry -Seconds $delay -Token $cancelToken
+                $delay += [Random]::Shared.NextDouble()
+                Assert-IntunerOperationActive -Token $cancelToken
+                $showWait = $delay -gt 60 -and $script:irTerminalGuiActive -and $null -ne $script:irTerminalGuiSession
+                if ($showWait) { $script:irTerminalGuiSession.UpdateRetryWait([int][math]::Ceiling($delay)) }
+                try { Wait-IntunerGraphRetry -Seconds $delay -Token $cancelToken }
+                finally { if ($showWait) { $script:irTerminalGuiSession.UpdateRetryWait(0) } }
                 $attempt++
             }
         }
@@ -763,6 +780,7 @@ function Connect-IntunerGraph {
         else { Connect-MgGraph @irConnectParameters | Out-Null }
     }
     catch {
+        if ($_.Exception.GetBaseException().Data.Contains('IntunerTerminalGuiFailure')) { throw }
         Write-Host ('Could not connect to Microsoft Graph: {0}' -f $_.Exception.Message) -ForegroundColor Red
         return $false
     }
@@ -909,6 +927,7 @@ function Update-IntunerGraphScopes {
         return $true
     }
     catch {
+        if ($_.Exception.GetBaseException().Data.Contains('IntunerTerminalGuiFailure')) { throw }
         Write-Host ('Could not reconnect to Microsoft Graph: {0}' -f $_.Exception.Message) -ForegroundColor Red
         return $false
     }

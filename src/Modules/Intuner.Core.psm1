@@ -295,7 +295,10 @@ function Invoke-IntunerReport {
         } while ($script:reloadReport)
     }
     catch [System.OperationCanceledException] { $script:reloadReport = $false }
-    catch { Show-IntunerUnexpectedError -ErrorRecord $_ -Operation Report }
+    catch {
+        if ($_.Exception.GetBaseException().Data.Contains('IntunerTerminalGuiFailure')) { throw }
+        Show-IntunerUnexpectedError -ErrorRecord $_ -Operation Report
+    }
     finally {
         $script:reportSelections = $previousSelections
         $script:reloadReport = $previousReload

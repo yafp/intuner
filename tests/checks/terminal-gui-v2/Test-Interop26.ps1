@@ -6,7 +6,7 @@ $refs = @($paths) + @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filt
     Where-Object { -not $names.ContainsKey($_.Name) } | Select-Object -ExpandProperty FullName)
 $output = Join-Path ([IO.Path]::GetTempPath()) ('intuner-interop-' + [guid]::NewGuid().ToString('N') + '.dll')
 try {
-    Add-Type -TypeDefinition ([IO.File]::ReadAllText($bridgePath)) -ReferencedAssemblies $refs `
+    Add-Type -TypeDefinition $bridgeSource -ReferencedAssemblies $refs `
         -OutputAssembly $output -CompilerOptions '/nowarn:1701,0618'
     $bridge = Import-TerminalGuiTestAssembly -Path $output
 }

@@ -776,9 +776,10 @@ function Write-Host {
             if ($text.Length -gt 0) { $script:irUiPromptSegments.Add([pscustomobject]@{ Text = $text; Color = [string]$foregroundColor; Bold = $bold; Background = $background }) }
             return
         }
-        foreach ($character in $text.ToCharArray()) {
-            if ($character -eq "`r") { continue }
-            if ($character -eq "`n") {
+        foreach ($run in [regex]::Matches($text, '[^\r\n\t]+|[\r\n\t]')) {
+            $value = $run.Value
+            if ($value -eq "`r") { continue }
+            if ($value -eq "`n") {
                 $script:irUiLines.Add($script:irUiCurrentLine.ToArray())
                 $itemId = $script:irUiCurrentItemId
                 if (-not $itemId) { $script:irUiItemCounter++; $itemId = 'line:{0}' -f $script:irUiItemCounter }
@@ -786,7 +787,7 @@ function Write-Host {
                 $script:irUiCurrentLine.Clear()
                 continue
             }
-            $value = if ($character -eq "`t") { '    ' } else { [string]$character }
+            if ($value -eq "`t") { $value = '    ' }
             if ($script:irUiCurrentLine.Count -gt 0 -and $script:irUiCurrentLine[$script:irUiCurrentLine.Count - 1].Color -eq [string]$foregroundColor -and $script:irUiCurrentLine[$script:irUiCurrentLine.Count - 1].Bold -eq $bold -and $script:irUiCurrentLine[$script:irUiCurrentLine.Count - 1].Background -eq $background) {
                 $script:irUiCurrentLine[$script:irUiCurrentLine.Count - 1].Text += $value
             }

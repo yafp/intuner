@@ -71,6 +71,28 @@ try {
             $refreshedResult.Count -ne 1 -or $refreshedResult[0].id -ne 'fresh') {
             throw 'Beta report snapshots must be reused by API version and refreshed when forced.'
         }
+        $script:irReportForceDeviceRefresh = $false
+        $script:irReportDeviceCache = @{}
+        $probe.Requests = 0
+        function Get-GraphCollection {
+            param($Uri)
+            $probe.Requests++
+            $devices = @(@{ id = 'win'; operatingSystem = 'Windows' }, @{ id = 'mac'; operatingSystem = 'macOS' })
+            if ($Uri -match '\$filter=') {
+                $decoded = [uri]::UnescapeDataString($Uri)
+                return @($devices | Where-Object { $decoded.Contains("'$($_.operatingSystem)'") })
+            }
+            return $devices
+        }
+        $windows = @(Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem')
+        $mac = @(Get-IntunerReportDevices -Platforms @('macOS') -Select 'id,operatingSystem')
+        $all = @(Get-IntunerReportDevices -Platforms @() -Select 'id,operatingSystem')
+        $windowsAgain = @(Get-IntunerReportDevices -Platforms @('Windows') -Select 'id,operatingSystem')
+        if ($windows.Count -ne 1 -or $windows[0].id -ne 'win' -or
+            $mac.Count -ne 1 -or $mac[0].id -ne 'mac' -or
+            $all.Count -ne 2 -or $windowsAgain.Count -ne 1 -or $windowsAgain[0].id -ne 'win' -or $probe.Requests -ne 3) {
+            throw 'Filtered device snapshots must not satisfy other platforms or unfiltered requests.'
+        }
     }
 }
 catch { $failures.Add(('Managed-device API version core regression: {0}' -f $_.Exception.Message)) }
@@ -146,6 +168,82 @@ try {
     }
 }
 catch { $failures.Add(('Graph retry policy core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+    & {
+        $waits = [collections.generic.list[double]]::new()
+        function Start-Sleep {
+            param($Seconds)
+            if ($waits.Count -ge 3) { throw 'Retry wait failed to make progress.' }
+            $waits.Add([double]$Seconds)
+        }
+        Wait-IntunerGraphRetry -Seconds 61.25 -Token ([Threading.CancellationToken]::None)
+        if ($waits.Count -ne 2 -or $waits[0] -ne 60 -or $waits[1] -ne 1.25) {
+            throw 'Long fractional waits must preserve their full duration in bounded intervals.'
+        }
+    }
+}
+catch { $failures.Add(('Graph retry wait core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+    & {
+        foreach ($name in @('Test-IntunerGraphCollectionResponse', 'Get-GraphCollection')) {
+            $definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+            Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
+        }
+        $oldActive = $script:irTerminalGuiActive; $oldSession = $script:irTerminalGuiSession
+        $source = [Threading.CancellationTokenSource]::new()
+        $session = [pscustomobject]@{ Token = $source.Token; Messages = [collections.generic.list[int]]::new() }
+        $session | Add-Member ScriptMethod EnableCancellation { $this.Token }
+        $session | Add-Member ScriptMethod UpdateRetryWait { param($seconds) $this.Messages.Add($seconds) }
+        $script:irTerminalGuiActive = $true; $script:irTerminalGuiSession = $session
+        $probe = @{ Calls = 0; Failure = ''; Delay = 0; Cancel = $false }
+        function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) $Uri }
+        function Wait-IntunerGraphRetry {
+            param($Seconds, $Token)
+            $probe.Delay = $Seconds
+            if ($probe.Cancel) { $source.Cancel() }
+            Assert-IntunerOperationActive -Token $Token
+        }
+        function Invoke-MgGraphRequest {
+            param($Method, $Uri, $ErrorAction)
+            $probe.Calls++
+            if ($Uri -like '*first') { return @{ value = @('first'); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/next' } }
+            if ($probe.Calls -eq 2) {
+                if ($probe.Failure -eq 'timeout') { throw [TimeoutException]::new('Request timed out') }
+                if ($probe.Failure -eq 'task') { throw [Threading.Tasks.TaskCanceledException]::new('Request timed out') }
+                $response = [Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode][int]$probe.Failure)
+                $response.Headers.TryAddWithoutValidation('Retry-After', '120') | Out-Null
+                $exception = [Exception]::new('Mock Graph failure')
+                $exception | Add-Member NoteProperty Response $response
+                throw $exception
+            }
+            return @{ value = @('second') }
+        }
+        try {
+            foreach ($case in @('408', '429', '500', '502', '503', '504', 'timeout', 'task')) {
+                $probe.Calls = 0; $probe.Failure = $case; $probe.Delay = 0; $session.Messages.Clear()
+                $rows = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/first')
+                if (($rows -join ',') -ne 'first,second' -or $probe.Calls -ne 3) { throw "GET retry failed for $case." }
+                $base = if ($case -in @('timeout', 'task')) { 5 } else { 120 }
+                if ($probe.Delay -lt $base -or $probe.Delay -ge ($base + 1)) { throw "Incorrect retry delay for $case." }
+                if ($base -eq 120 -and ($session.Messages.Count -ne 2 -or $session.Messages[0] -notin @(120, 121) -or $session.Messages[1] -ne 0)) { throw 'Long retry waits must be visible and then cleared.' }
+            }
+            $probe.Calls = 0; $probe.Failure = '403'; $failed = $false
+            try { [void](Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/first') } catch { $failed = $true }
+            if (-not $failed -or $probe.Calls -ne 2) { throw 'Permanent failures must not be retried.' }
+            $probe.Calls = 0; $probe.Failure = '429'; $probe.Cancel = $true; $rows = @(); $cancelled = $false
+            try { $rows = @(Get-GraphCollection -Uri 'https://graph.microsoft.com/v1.0/first') }
+            catch [OperationCanceledException] { $cancelled = $true }
+            if (-not $cancelled -or $rows.Count -or $probe.Calls -ne 2) { throw 'Cancelling a long retry must discard earlier pages.' }
+        }
+        finally {
+            $source.Dispose()
+            $script:irTerminalGuiActive = $oldActive; $script:irTerminalGuiSession = $oldSession
+        }
+    }
+}
+catch { $failures.Add(('Graph collection transient retry core regression: {0}' -f $_.Exception.Message)) }
 
 try {
     & {
@@ -428,7 +526,7 @@ try {
         }
         $probe = @{ Mode = 'Throttle'; Calls = 0; Delays = [collections.generic.list[int]]::new() }
         function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) $Uri }
-        function Start-Sleep { param($Seconds) $probe.Delays.Add([int]$Seconds) }
+        function Start-Sleep { param($Seconds) $probe.Delays.Add([int][math]::Floor([double]$Seconds)) }
         function Invoke-MgGraphRequest {
             param($Method, $Uri, $ErrorAction)
             $probe.Calls++

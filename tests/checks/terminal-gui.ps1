@@ -19,6 +19,72 @@ try {
 catch { $failures.Add(('Terminal.Gui restoration core regression: {0}' -f $_.Exception.Message)) }
 
 try {
+    Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp -ErrorAction Stop
+    $bridgeFiles = @(Get-ChildItem -LiteralPath (Join-Path $irSourcePath 'TerminalGui') -Filter '*.cs' -File)
+    if ($bridgeFiles.Count -lt 2) { throw 'The bridge must remain split into focused source files.' }
+    foreach ($bridgeFile in $bridgeFiles) {
+        $text = [IO.File]::ReadAllText($bridgeFile.FullName)
+        if ([regex]::Split($text, '\r?\n').Count -gt 501) { throw "$($bridgeFile.Name) exceeds 500 lines." }
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
+        foreach ($node in $tree.GetRoot().DescendantNodes()) {
+            if ($node -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax] -and
+                $node -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax]) { continue }
+            $span = $node.GetLocation().GetLineSpan()
+            $length = $span.EndLinePosition.Line - $span.StartLinePosition.Line + 1
+            if ($length -gt 100) { throw ('{0}:{1} exceeds 100 lines.' -f $bridgeFile.Name, ($span.StartLinePosition.Line + 1)) }
+        }
+    }
+}
+catch { $failures.Add(('Terminal.Gui source size core regression: {0}' -f $_.Exception.Message)) }
+
+try {
+    & {
+        if (-not ('IntunerRestartProbe' -as [type])) {
+            Add-Type 'public sealed class IntunerRestartProbe { public static bool Fail; public IntunerRestartProbe() { if (Fail) throw new System.InvalidOperationException("test"); } }'
+        }
+        $definition = $functions | Where-Object Name -eq 'Invoke-IntunerTerminalGuiConsoleAction' | Select-Object -First 1
+        Set-Item Function:\Invoke-IntunerTerminalGuiConsoleAction $definition.Body.GetScriptBlock()
+        $oldActive = $script:irTerminalGuiActive; $oldSession = $script:irTerminalGuiSession; $oldType = $script:irTerminalGuiSessionType
+        $session = [pscustomobject]@{ Disposed = $false }
+        $session | Add-Member ScriptMethod Dispose { $this.Disposed = $true }
+        try {
+            $script:irTerminalGuiActive = $true; $script:irTerminalGuiSession = $session
+            $script:irTerminalGuiSessionType = [IntunerRestartProbe]
+            $result = Invoke-IntunerTerminalGuiConsoleAction -Action {
+                if ($script:irTerminalGuiActive -or $null -ne $script:irTerminalGuiSession) { throw 'GUI still active' }
+                'done'
+            }
+            if ($result -ne 'done' -or -not $session.Disposed -or -not $script:irTerminalGuiActive -or
+                $script:irTerminalGuiSession -isnot [IntunerRestartProbe]) {
+                throw 'Successful handover must restore the GUI and preserve the action result.'
+            }
+            $script:irTerminalGuiSession = $session
+            $actionFailed = $false
+            try { Invoke-IntunerTerminalGuiConsoleAction -Action { throw 'Console action failed.' } }
+            catch { $actionFailed = $_.Exception.Message -eq 'Console action failed.' }
+            if (-not $actionFailed -or -not $script:irTerminalGuiActive -or
+                $script:irTerminalGuiSession -isnot [IntunerRestartProbe]) {
+                throw 'A console action failure must be preserved while the GUI is restarted.'
+            }
+            $script:irTerminalGuiSession = $session
+            [IntunerRestartProbe]::Fail = $true
+            $message = ''; $fatal = $false
+            try { Invoke-IntunerTerminalGuiConsoleAction -Action { if ($script:irTerminalGuiActive) { throw 'GUI still active' } } }
+            catch { $message = $_.Exception.Message; $fatal = $_.Exception.GetBaseException().Data.Contains('IntunerTerminalGuiFailure') }
+            if (-not $session.Disposed -or $script:irTerminalGuiActive -or $null -ne $script:irTerminalGuiSession -or
+                -not $fatal -or $message -notmatch 'Terminal.Gui could not restart') {
+                throw 'Failed restart must report one error and leave the GUI inactive with no session.'
+            }
+        }
+        finally {
+            [IntunerRestartProbe]::Fail = $false
+            $script:irTerminalGuiActive = $oldActive; $script:irTerminalGuiSession = $oldSession; $script:irTerminalGuiSessionType = $oldType
+        }
+    }
+}
+catch { $failures.Add(('Terminal.Gui console handover core regression: {0}' -f $_.Exception.Message)) }
+
+try {
     & {
         $root = Join-Path ([IO.Path]::GetTempPath()) ('intuner-restore-test-' + [guid]::NewGuid().ToString('N'))
         $testSource = Join-Path $root 'src'
@@ -380,6 +446,18 @@ try {
             $state.Fail = $true
             if ((Update-IntunerGraphScopes -Scopes @('User.Read.All')) -or $state.Suspensions -ne 3 -or
                 ($state.Messages -join ' ') -notmatch 'Mock authentication failure') { throw 'Authentication failure must remain visible after terminal handoff.' }
+            function Invoke-IntunerTerminalGuiConsoleAction {
+                param($Action)
+                $error = [InvalidOperationException]::new('Terminal.Gui could not restart.')
+                $error.Data['IntunerTerminalGuiFailure'] = $true
+                throw $error
+            }
+            $state.Fail = $false; $state.Messages.Clear(); $fatal = $false
+            try { [void](Update-IntunerGraphScopes -Scopes @('User.Read.All')) }
+            catch { $fatal = $_.Exception.GetBaseException().Data.Contains('IntunerTerminalGuiFailure') }
+            if (-not $fatal -or ($state.Messages -join ' ') -match 'Could not reconnect') {
+                throw 'A GUI restart failure must escape Graph error handling without a duplicate reconnect error.'
+            }
         }
         finally { $script:irTerminalGuiActive = $previousActive }
     }
@@ -404,6 +482,24 @@ if ($TerminalGuiSmokeTest) {
                 $null -eq $script:irTerminalGuiScreenType -or $null -eq $grid.Data) {
                 throw 'Production Terminal.Gui bridge failed its isolated-load smoke check.'
             }
+            $sourceDirectory = Join-Path $script:irTerminalGuiSourcePath 'TerminalGui'
+            $sourceCopy = Join-Path ([IO.Path]::GetTempPath()) ('intuner-bridge-sources-' + [guid]::NewGuid().ToString('N'))
+            try {
+                [void][IO.Directory]::CreateDirectory($sourceCopy)
+                Get-ChildItem -LiteralPath $sourceDirectory -Filter '*.cs' -File | Copy-Item -Destination $sourceCopy
+                $configuration = Import-PowerShellDataFile -LiteralPath (Join-Path $script:irTerminalGuiSourcePath 'TerminalGui.Dependencies.psd1')
+                $runtime = 'win-' + [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
+                $onig = @($configuration.Packages | Where-Object Id -eq 'Onigwrap')[0]
+                $nativePath = Join-Path (Join-Path (Join-Path $script:irTerminalGuiSourcePath 'lib\TerminalGui') ('onigwrap.' + $onig.Version)) $configuration.Native[$runtime]
+                $copiedBridge = Join-Path $sourceCopy 'IntunerTerminalGui.cs'
+                $first = Get-IntunerTerminalGuiBridge26 -BridgePath $copiedBridge -Packages $configuration.Packages -NativePath $nativePath -NativeSha256 $configuration.NativeSha256[$runtime]
+                Add-Content -LiteralPath (Join-Path $sourceCopy 'Session.Layout.cs') -Value ''
+                $changed = Get-IntunerTerminalGuiBridge26 -BridgePath $copiedBridge -Packages $configuration.Packages -NativePath $nativePath -NativeSha256 $configuration.NativeSha256[$runtime]
+                if ($first.Identity -ne $script:irTerminalGuiBridgeIdentity -or $changed.Identity -eq $first.Identity) {
+                    throw 'Every bridge source file must contribute to the cached assembly identity.'
+                }
+            }
+            finally { if (Test-Path -LiteralPath $sourceCopy) { Remove-Item -LiteralPath $sourceCopy -Recurse -Force } }
         }
         $testRoot = Join-Path $PSScriptRoot 'terminal-gui-v2'
         $tests = @('Compile-Bridge26.ps1', 'Test-Init26.ps1', 'Test-Interop26.ps1', 'Test-Session26.ps1',

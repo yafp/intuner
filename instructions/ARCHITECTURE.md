@@ -19,6 +19,9 @@ interactive Graph authentication and restore the session afterwards. Preserve
 existing Graph and feature workflows when extending the native adapter. Shared
 table interactions, including selected-record details and record browsing, belong
 in the adapter rather than individual feature modules.
+The C# bridge is compiled from the source files in `src\TerminalGui`; session
+layout, input, projection, and lifecycle are separate partial-class units. The
+bridge identity includes every source file and the pinned dependency assets.
 
 ### SEPARATION OF RESPONSIBILITIES
 

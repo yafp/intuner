@@ -9,9 +9,9 @@ function Get-IntunerTerminalGuiBridge26 {
     .SYNOPSIS
         Loads the Terminal.Gui bridge and its isolated dependency set.
     .DESCRIPTION
-        Verifies pinned assembly assets, compiles the bridge to a temporary file, and loads Terminal.Gui 2 dependencies in a dedicated assembly load context. No packages are installed or downloaded.
+        Verifies pinned assembly assets and bridge source files, compiles the bridge to a temporary file, and loads Terminal.Gui 2 dependencies in a dedicated assembly load context. No packages are installed or downloaded.
     .PARAMETER bridgePath
-        Path to the bridge source.
+        Path to the bridge's shared-using source file; other C# files in the same directory are compiled with it.
     .PARAMETER packages
         Pinned packages and managed asset metadata.
     .PARAMETER nativePath
@@ -159,15 +159,26 @@ public sealed class IntunerTerminalGuiBridgeLoader26 : AssemblyLoadContext
         throw "Terminal.Gui native dependency is missing or changed: $resolvedNative. Restore packages again."
     }
     $identity.Add("native|$resolvedNative|$nativeSha256")
-    $sourceHash = (Get-FileHash -LiteralPath $resolvedBridge -Algorithm SHA256 -ErrorAction Stop).Hash
-    $bridgeSource = [IO.File]::ReadAllText($resolvedBridge)
-    if ((Get-FileHash -LiteralPath $resolvedBridge -Algorithm SHA256 -ErrorAction Stop).Hash -ne $sourceHash) {
-        throw 'The Terminal.Gui bridge changed while loading. Start INTUNER again.'
+    $bridgeDirectory = Split-Path -Parent $resolvedBridge
+    $sourcePaths = @($resolvedBridge) + @(Get-ChildItem -LiteralPath $bridgeDirectory -Filter '*.cs' -File |
+        Where-Object { $_.FullName -ne $resolvedBridge } | Sort-Object Name | Select-Object -ExpandProperty FullName)
+    if ($sourcePaths.Count -lt 2) { throw 'The Terminal.Gui bridge source files are missing. Restore the project files.' }
+    $sourceParts = [System.Collections.Generic.List[string]]::new()
+    foreach ($sourcePath in $sourcePaths) {
+        $sourceHash = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256 -ErrorAction Stop).Hash
+        $sourceParts.Add([IO.File]::ReadAllText($sourcePath))
+        if ((Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $sourceHash) {
+            throw 'The Terminal.Gui bridge changed while loading. Start INTUNER again.'
+        }
+        $identity.Add("source|$([IO.Path]::GetFileName($sourcePath))|$sourceHash")
     }
+    $currentSources = @(Get-ChildItem -LiteralPath $bridgeDirectory -Filter '*.cs' -File | Sort-Object Name | Select-Object -ExpandProperty FullName)
+    if ((@($sourcePaths | Sort-Object) -join "`n") -cne ($currentSources -join "`n")) { throw 'The Terminal.Gui bridge changed while loading. Start INTUNER again.' }
+    $bridgeSource = $sourceParts -join [Environment]::NewLine
     if (-not $bridgeSource.Contains('namespace Intuner.TerminalGui')) { throw 'The Terminal.Gui bridge namespace is missing.' }
     $identityBytes = [Text.Encoding]::UTF8.GetBytes(($identity.ToArray() | ConvertTo-Json -Compress))
     $identityHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($identityBytes))
-    $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$sourceHash|$identityHash")))
+    $key = $identityHash
     $bridgeNamespace = 'Intuner.TerminalGui.H{0}' -f $key
     [IntunerTerminalGuiBridgeLoader26]::EnterCompilation()
     try {
@@ -805,7 +816,7 @@ function Invoke-IntunerTerminalGuiConsoleAction {
     .SYNOPSIS
         Temporarily releases the terminal for an interactive console operation.
     .DESCRIPTION
-        Stops the native session while the action runs, then starts a new session even if the action fails. Buffered application state is retained.
+        Stops the native session while the action runs, then starts a new session even if the action fails. A failed restart disables the GUI and reports an error.
     .PARAMETER action
         Console operation to execute on the calling PowerShell runspace.
     .EXAMPLE
@@ -825,9 +836,20 @@ function Invoke-IntunerTerminalGuiConsoleAction {
     if (-not $script:irTerminalGuiActive) { return (& $action) }
     $session = $script:irTerminalGuiSession
     $script:irTerminalGuiSession = $null
+    $script:irTerminalGuiActive = $false
     $session.Dispose()
     try { return (& $action) }
     finally {
-        $script:irTerminalGuiSession = $script:irTerminalGuiSessionType::new()
+        try {
+            $script:irTerminalGuiSession = $script:irTerminalGuiSessionType::new()
+            $script:irTerminalGuiActive = $true
+        }
+        catch {
+            $cause = $_.Exception.GetBaseException()
+            $cause.Data['IntunerTerminalGuiFailure'] = $true
+            $failure = [InvalidOperationException]::new('Terminal.Gui could not restart after the console operation. Restart INTUNER.', $cause)
+            $failure.Data['IntunerTerminalGuiFailure'] = $true
+            throw $failure
+        }
     }
 }

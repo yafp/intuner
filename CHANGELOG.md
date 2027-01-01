@@ -1,5 +1,15 @@
 # INTUNER - CHANGELOG.md
 
+
+## VERSION 0.4.20270101-190312
+- [#117](https://github.com/yafp/intuner/issues/117) - Very large files and functions
+- [#115](https://github.com/yafp/intuner/issues/115) - Session disposal and hand-over are fragile
+- [#113](https://github.com/yafp/intuner/issues/113) - UI thread waits have no timeout
+- [#101](https://github.com/yafp/intuner/issues/101) - Retry policy is too narrow
+- [#98](https://github.com/yafp/intuner/issues/98) - Console capture appends text one character at a time
+- [#95](https://github.com/yafp/intuner/issues/95) - Device report cache ignores the platform filter
+
+
 ## VERSION 0.4.20261226-232239
 - [#82](https://github.com/yafp/intuner/issues/82) - Recover from unexpected menu and report errors and record privacy-safe local diagnostics.
 - [#84](https://github.com/yafp/intuner/issues/84) - Report missing beta fields and unknown execution states as unavailable.

@@ -4,64 +4,24 @@ $names = @{}
 foreach ($path in $paths) { $names[[IO.Path]::GetFileName($path)] = $true }
 $refs = @($paths) + @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' |
     Where-Object { -not $names.ContainsKey($_.Name) } | Select-Object -ExpandProperty FullName)
-$bridge = [IO.File]::ReadAllText($bridgePath)
-function Get-Part([string]$Start, [string]$End) {
-    $startIndex = $bridge.IndexOf($Start, [StringComparison]::Ordinal)
-    if ($startIndex -lt 0) { throw "Cannot find source region: $Start" }
-    $endIndex = $bridge.IndexOf($End, $startIndex, [StringComparison]::Ordinal)
-    if ($endIndex -lt 0) { throw "Cannot find source region end: $End" }
-    return $bridge.Substring($startIndex, $endIndex - $startIndex)
-}
-$source = $bridge.Substring(0, $bridge.IndexOf('    public sealed class Grid', [StringComparison]::Ordinal))
-$source += Get-Part '    internal sealed class StyledWindow' '    internal sealed class DetailsView'
+$bridge = $bridgeSource
+$source = $bridge.Substring(0, $bridge.LastIndexOf('}', [StringComparison]::Ordinal))
 $source += @'
-    internal sealed class SessionLifecycleProbe : IDisposable
-    {
-        private readonly ManualResetEvent ready = new ManualResetEvent(false);
-        private readonly ManualResetEvent stopped = new ManualResetEvent(false);
-        private readonly AutoResetEvent answered = new AutoResetEvent(false);
-        private readonly Thread thread;
-        private readonly Func<IApplication> applicationFactory;
-        private IApplication app;
-        private Exception failure;
-        private Window window;
-        private bool loading = false;
-        private bool waiting = false;
-        private ProgressBar activityProgress = null;
-        private string pendingFilter = null;
-        private long filterDueTicks = 0;
-        private object menuHelpPopup = null;
-        private object confirmationPopup = null;
-        private FakeMenu menuBar = null;
-        private readonly ProbeScreen screen = new ProbeScreen();
-        private DateTime lastInput;
-        private CancellationTokenSource operationCancellation = null;
-        private sealed class FakeMenu { public bool IsOpen() { return false; } }
-        private sealed class ProbeScreen { public int IdleTimeoutSeconds { get { return 0; } } }
-        private static Scheme GrayColors() { return new Scheme(); }
-        private void HandleKey(object sender, Key key) { }
-        private void FlushPendingFilter() { }
-        private void Resize() { }
-        private void Complete(string answer) { }
-'@
-$constructors = Get-Part '        public Session() : this(' '        private void Run()'
-$constructors = $constructors.Replace('public Session()', 'public SessionLifecycleProbe()')
-$constructors = $constructors.Replace('internal Session(', 'internal SessionLifecycleProbe(')
-$source += $constructors
-$source += Get-Part '        private void Run()' '        public string Read('
-$source += @'
-        public void Call(Action action) { Dispatch(action); }
-'@
-$dispose = $bridge.Substring($bridge.LastIndexOf('        public void Dispose()', [StringComparison]::Ordinal))
-$source += $dispose.Substring(0, $dispose.LastIndexOf('    }', [StringComparison]::Ordinal))
-$source += @'
-    }
-
     public static class Lifecycle26Test
     {
         private static void Check(bool condition, string message)
         {
             if (!condition) throw new Exception(message);
+        }
+
+        private static void Call(Session session, Action action)
+        {
+            try
+            {
+                typeof(Session).GetMethod("Dispatch", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(session, new object[] { action });
+            }
+            catch (TargetInvocationException ex) { throw ex.InnerException; }
         }
 
         private static IApplication CreateApplication(CancellationTokenSource cts, out IApplication[] reference)
@@ -94,15 +54,15 @@ $source += @'
                 using (var cts = new CancellationTokenSource())
                 {
                     IApplication[] reference = null;
-                    using (var session = new SessionLifecycleProbe(() => CreateApplication(cts, out reference)))
+                    using (var session = new Session(() => CreateApplication(cts, out reference)))
                     {
                         int owner = Thread.CurrentThread.ManagedThreadId;
                         int uiThread = 0;
-                        session.Call(() => uiThread = Thread.CurrentThread.ManagedThreadId);
+                        Call(session, () => uiThread = Thread.CurrentThread.ManagedThreadId);
                         Check(uiThread != 0 && uiThread != owner, "updates run on the UI thread");
                         try
                         {
-                            session.Call(() => throw new ArgumentException("expected test failure"));
+                            Call(session, () => throw new ArgumentException("expected test failure"));
                             throw new Exception("dispatch failure was not propagated");
                         }
                         catch (InvalidOperationException ex)
@@ -110,7 +70,7 @@ $source += @'
                             Check(ex.InnerException is ArgumentException, "dispatch failure preserved");
                         }
                         bool continued = false;
-                        session.Call(() => continued = true);
+                        Call(session, () => continued = true);
                         Check(continued, "dispatch remains available after action failure");
                         cts.Cancel();
                     }
@@ -119,12 +79,106 @@ $source += @'
             }
             try
             {
-                new SessionLifecycleProbe(() => throw new ArgumentException("startup failure"));
+                new Session(() => throw new ArgumentException("startup failure"));
                 throw new Exception("startup failure was not propagated");
             }
             catch (InvalidOperationException ex)
             {
                 Check(ex.InnerException is ArgumentException, "startup failure preserved");
+            }
+
+            using (var gate = new ManualResetEventSlim())
+            using (var finished = new ManualResetEventSlim())
+            {
+                try
+                {
+                    new Session(() => { gate.Wait(); finished.Set(); throw new InvalidOperationException(); },
+                        TimeSpan.FromMilliseconds(250));
+                    throw new Exception("startup timeout was not reported");
+                }
+                catch (TimeoutException ex) { Check(ex.Data.Contains("IntunerTerminalGuiFailure"), "startup timeout is fatal"); }
+                finally { gate.Set(); }
+                Check(finished.Wait(TimeSpan.FromSeconds(5)), "timed-out startup thread can finish");
+            }
+
+            using (var cts = new CancellationTokenSource())
+            using (var gate = new ManualResetEventSlim())
+            using (var entered = new ManualResetEventSlim())
+            {
+                IApplication[] reference = null;
+                var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                var session = new Session(() => CreateApplication(cts, out reference), TimeSpan.FromSeconds(2),
+                    kind => diagnostics.Enqueue(kind));
+                try
+                {
+                    try
+                    {
+                        Call(session, () => { entered.Set(); gate.Wait(); });
+                        throw new Exception("dispatch timeout was not reported");
+                    }
+                    catch (TimeoutException ex)
+                    {
+                        Check(entered.IsSet && ex.Data.Contains("IntunerTerminalGuiFailure"), "stalled action reports a fatal timeout");
+                        session.EndBusy();
+                    }
+                }
+                finally { gate.Set(); session.Dispose(); }
+                Check(!reference[0].Initialized, "timed-out session eventually releases the application");
+            }
+
+            using (var cts = new CancellationTokenSource())
+            using (var gate = new ManualResetEventSlim())
+            using (var entered = new ManualResetEventSlim())
+            {
+                IApplication[] reference = null;
+                var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                var session = new Session(() => CreateApplication(cts, out reference), TimeSpan.FromSeconds(2),
+                    kind => diagnostics.Enqueue(kind));
+                var blocked = Task.Run(() =>
+                {
+                    try { Call(session, () => { entered.Set(); gate.Wait(); }); }
+                    catch (TimeoutException) { }
+                });
+                try
+                {
+                    Check(entered.Wait(TimeSpan.FromSeconds(5)), "shutdown test action started");
+                    var timer = Stopwatch.StartNew();
+                    session.Dispose();
+                    Check(timer.Elapsed < TimeSpan.FromSeconds(6), "shutdown does not wait indefinitely");
+                }
+                finally { gate.Set(); }
+                Check(blocked.Wait(TimeSpan.FromSeconds(5)), "stalled action completes after release");
+                Check(SpinWait.SpinUntil(() => !reference[0].Initialized, TimeSpan.FromSeconds(5)), "shutdown releases the application after the stall");
+                Check(diagnostics.Contains("Shutdown"), "shutdown failure is logged");
+            }
+
+            using (var cts = new CancellationTokenSource())
+            {
+                IApplication[] reference = null;
+                var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                var session = new Session(() => CreateApplication(cts, out reference), TimeSpan.FromSeconds(2),
+                    kind => diagnostics.Enqueue(kind));
+                Call(session, () => reference[0].RequestStop());
+                var stopped = (TaskCompletionSource<bool>)typeof(Session).GetField("stopped", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(session);
+                Check(stopped.Task.Wait(TimeSpan.FromSeconds(5)), "session stopped before shutdown error test");
+                typeof(Session).GetField("failure", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(session, new InvalidOperationException("test shutdown failure"));
+                var original = new ArgumentException("original failure");
+                var previousError = Console.Error;
+                var warning = new System.IO.StringWriter();
+                try
+                {
+                    Console.SetError(warning);
+                    try
+                    {
+                        try { throw original; }
+                        finally { session.Dispose(); }
+                    }
+                    catch (ArgumentException ex) { Check(ReferenceEquals(ex, original), "shutdown does not hide the original error"); }
+                }
+                finally { Console.SetError(previousError); }
+                Check(diagnostics.Contains("Shutdown"), "shutdown error is logged after releasing resources");
+                Check(warning.ToString().Trim() == "Terminal.Gui shutdown failed; restart INTUNER.", "shutdown produces one clear warning");
             }
         }
     }

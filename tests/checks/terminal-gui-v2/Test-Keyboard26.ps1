@@ -4,7 +4,7 @@ $names = @{}
 foreach ($path in $paths) { $names[[IO.Path]::GetFileName($path)] = $true }
 $refs = @($paths) + @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' |
     Where-Object { -not $names.ContainsKey($_.Name) } | Select-Object -ExpandProperty FullName)
-$bridge = [IO.File]::ReadAllText($bridgePath)
+$bridge = $bridgeSource
 $start = $bridge.IndexOf('        private void HandleKey(', [StringComparison]::Ordinal)
 $end = $bridge.IndexOf('        private MenuBarItem NavigationItem(', $start, [StringComparison]::Ordinal)
 if ($start -lt 0 -or $end -lt 0) { throw 'Cannot find the staged keyboard handler.' }

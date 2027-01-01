@@ -4,7 +4,7 @@ $names = @{}
 foreach ($path in $paths) { $names[[IO.Path]::GetFileName($path)] = $true }
 $refs = @($paths) + @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' |
     Where-Object { -not $names.ContainsKey($_.Name) } | Select-Object -ExpandProperty FullName)
-$bridge = [IO.File]::ReadAllText($bridgePath)
+$bridge = $bridgeSource
 function Get-Part([string]$Start, [string]$End) {
     $startIndex = $bridge.IndexOf($Start, [StringComparison]::Ordinal)
     if ($startIndex -lt 0) { throw "Cannot find source region: $Start" }
@@ -13,8 +13,8 @@ function Get-Part([string]$Start, [string]$End) {
     return $bridge.Substring($startIndex, $endIndex - $startIndex)
 }
 $source = $bridge.Substring(0, $bridge.IndexOf('    public sealed class Grid', [StringComparison]::Ordinal))
-$source += Get-Part '    public sealed class StyledLine' '    internal sealed class StyledMenuBar'
-$source += Get-Part '    internal sealed class StyledMenuBar' '    internal sealed class PreferenceCheckBox'
+$source += Get-Part '    public sealed class StyledLine' '    internal sealed partial class StyledMenuBar'
+$source += Get-Part '    internal sealed partial class StyledMenuBar' '    internal sealed class PreferenceCheckBox'
 $source += Get-Part '    internal sealed class PreferenceCheckBox' '    internal sealed class StyledWindow'
 $source += Get-Part '    internal sealed class StyledWindow' '    internal sealed class DetailsView'
 $source += Get-Part '    internal sealed class DetailsView' '    internal sealed class ActionLabel'

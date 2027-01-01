@@ -574,7 +574,10 @@ function Start-Intuner {
         }
         }
         catch [System.OperationCanceledException] { $script:irMenuNavigation = '' }
-        catch { Show-IntunerUnexpectedError -ErrorRecord $_ -Operation MainMenu }
+        catch {
+            if ($_.Exception.GetBaseException().Data.Contains('IntunerTerminalGuiFailure')) { throw }
+            Show-IntunerUnexpectedError -ErrorRecord $_ -Operation MainMenu
+        }
     }
     if (-not $script:irMenuNavigation) { break }
     }

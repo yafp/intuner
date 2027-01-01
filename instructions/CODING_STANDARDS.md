@@ -21,6 +21,7 @@
 - Follow PowerShell `Verb-Noun` naming conventions.
 - Keep functions focused and reusable.
 - Avoid duplicate implementations.
+- For new or refactored Terminal.Gui bridge code, limit files to 500 lines and methods or constructors to 100 lines. Document any necessary exceptions.
 - Add comment-based help to every user-facing or non-trivial function.
 - Use the following sections where applicable:
   - `.SYNOPSIS`

@@ -10,6 +10,33 @@ else {
     $manifestPath = Join-Path $projectRoot 'src\TerminalGui.Dependencies.psd1'
     $bridgePath = Join-Path $projectRoot 'src\TerminalGui\IntunerTerminalGui.cs'
 }
+$bridgeSource = [IO.File]::ReadAllText($bridgePath)
+if ($bridgePath -like '*IntunerTerminalGui.cs') {
+    $bridgeDirectory = Split-Path -Parent $bridgePath
+    $orderedSources = @(
+        'ThemePalette.cs', 'ThemePalette.ThemeDefinition.cs', 'Grid.cs', 'Shortcut.cs', 'StyledLine.cs',
+        'ViewStyling.cs', 'StyledMenuBar.cs', 'StyledMenuBar.MenuActionItem.cs', 'PreferenceCheckBox.cs',
+        'StyledWindow.cs', 'DetailsView.cs', 'ActionLabel.cs', 'ActionList.cs', 'TabView.cs', 'TabView.Tab.cs',
+        'StyledTabView.cs', 'StyledTableView.cs', 'GridBottomLine.cs', 'DimmedBackdrop.cs', 'Screen.cs',
+        'Session.cs', 'Session.ViewPosition.cs', 'Session.Lifecycle.cs', 'Session.Interaction.cs',
+        'Session.Input.cs', 'Session.Overlays.cs', 'Session.Projection.cs', 'Session.Projection.Grid.cs',
+        'Session.Projection.Input.cs', 'Session.Layout.cs'
+    )
+    $actualSources = @(Get-ChildItem -LiteralPath $bridgeDirectory -Filter '*.cs' -File |
+        Where-Object Name -ne 'IntunerTerminalGui.cs' | Sort-Object Name | Select-Object -ExpandProperty Name)
+    if ((@($orderedSources | Sort-Object) -join "`n") -cne ($actualSources -join "`n")) {
+        throw 'The bridge test source list must match the production source set.'
+    }
+    $bridgeSource += "`nnamespace Intuner.TerminalGui`n{`n"
+    foreach ($name in $orderedSources) {
+        $part = [IO.File]::ReadAllText((Join-Path $bridgeDirectory $name))
+        if ($part -notmatch '(?s)^namespace Intuner\.TerminalGui\r?\n\{\r?\n(.*)\r?\n\}\s*$') {
+            throw "Unexpected bridge source format: $name"
+        }
+        $bridgeSource += $Matches[1] + "`n"
+    }
+    $bridgeSource += "}`n"
+}
 $manifest = Import-PowerShellDataFile -LiteralPath $manifestPath
 $paths = foreach ($package in $manifest.Packages) {
     $name = '{0}.{1}' -f $package.Id.ToLowerInvariant(), $package.Version

@@ -286,7 +286,7 @@ try {
         foreach ($name in @('Get-IntunerReportDevices', 'Invoke-IntunerReport')) { $irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
         $script:irGraphCacheIdentity = 'identity'
         $script:irReportForceDeviceRefresh = $false
-        $script:irReportDeviceCache = @{ 'devices:v1.0:id,model,operatingSystem' = @{ Identity = 'identity'; LoadedAtUtc = [datetime]::UtcNow; Fields = @('id', 'operatingSystem', 'model'); Items = @(@{ id = 'win'; operatingSystem = 'Windows'; model = 'M' }, @{ id = 'ios'; operatingSystem = 'iOS'; model = 'I' }) } }
+        $script:irReportDeviceCache = @{ 'devices:v1.0:id,model,operatingSystem:platform:' = @{ Identity = 'identity'; LoadedAtUtc = [datetime]::UtcNow; Fields = @('id', 'operatingSystem', 'model'); PlatformScope = ''; Items = @(@{ id = 'win'; operatingSystem = 'Windows'; model = 'M' }, @{ id = 'ios'; operatingSystem = 'iOS'; model = 'I' }) } }
         $probe = @{ Reads = 0; Iterations = 0; Seen = [collections.generic.list[string]]::new() }
         function New-ManagedDeviceCollectionUri { param($Platforms, $Select) 'devices' }
         function Get-GraphCollection { param($Uri) $probe.Reads++; @{ id = 'fresh'; operatingSystem = 'Windows'; model = 'M' } }
@@ -529,7 +529,7 @@ try {
         }
         $irProbe = @{ Calls = 0; Delays = [collections.generic.list[int]]::new(); Colors = [collections.generic.list[object]]::new() }
         function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) return $Uri }
-        function Start-Sleep { param($Seconds) $irProbe.Delays.Add([int]$Seconds) }
+        function Start-Sleep { param($Seconds) $irProbe.Delays.Add([int][math]::Floor([double]$Seconds)) }
         function Invoke-MgGraphRequest {
             param($Method, $Uri, $ErrorAction)
             $irProbe.Calls++
@@ -552,11 +552,12 @@ try {
         function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) $irProbe.Calls++; if ($irProbe.Calls -eq 1) { throw 'HTTP 503' }; return @{ value = @('recovered') } }
         $irProbe.Calls = 0; $irProbe.Delays.Clear()
         if ((@(Get-GraphCollection -Uri 'page1') -join ',') -ne 'recovered' -or $irProbe.Calls -ne 2 -or ($irProbe.Delays -join ',') -ne '5') { throw 'Collection requests must retry transient 503 errors by default.' }
-        function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) $irProbe.Calls++; throw "HTTP 429`nRetry-After: 61" }
+        function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) $irProbe.Calls++; if ($irProbe.Calls -eq 1) { throw "HTTP 429`nRetry-After: 61" }; return @{ value = @('recovered') } }
         $irProbe.Calls = 0; $irProbe.Delays.Clear()
-        try { Get-GraphCollection -Uri 'page1'; throw 'Expected long retry delay failure.' }
-        catch { if ($_.Exception.Message -notmatch '429') { throw } }
-        if ($irProbe.Calls -ne 1 -or $irProbe.Delays.Count) { throw 'Collection retries must not wait beyond the 60-second limit.' }
+        if ((@(Get-GraphCollection -Uri 'page1') -join ',') -ne 'recovered' -or
+            $irProbe.Calls -ne 2 -or ($irProbe.Delays -join ',') -ne '60,1') {
+            throw 'Collection retries must honor longer Retry-After delays.'
+        }
         function Invoke-MgGraphRequest { param($Method, $Uri, $ErrorAction) $irProbe.Calls++; throw 'HTTP 429' }
         $irProbe.Calls = 0; $irProbe.Delays.Clear()
         try { Get-GraphCollection -Uri 'page1' -RetryThrottle:$false; throw 'Expected throttling failure.' }

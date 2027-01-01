@@ -161,7 +161,7 @@ function Get-IntunerReportDevices {
     .SYNOPSIS
         Retrieves selected managed-device fields for a report.
     .DESCRIPTION
-        Reuses a complete, compatible identity-bound report snapshot when fresh; snapshots remain separate by API version and report reloads bypass them.
+        Reuses a fresh, identity-bound snapshot only when its API version, fields and platform scope cover the request; report reloads bypass snapshots.
     .PARAMETER platforms
         Operating systems selected for the report; an empty list selects all platforms.
     .PARAMETER select
@@ -181,12 +181,15 @@ function Get-IntunerReportDevices {
     $fields = @($select -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     if ($null -eq $script:irReportDeviceCache) { $script:irReportDeviceCache = @{} }
     $cachePrefix = 'devices:{0}:' -f $apiVersion
-    $cacheKey = $cachePrefix + (@($fields | Sort-Object -Unique) -join ',')
+    $scope = if ($platforms.Count -eq 1) { [string]$platforms[0] } else { '' }
+    $cacheKey = $cachePrefix + (@($fields | Sort-Object -Unique) -join ',') + ':platform:' + $scope
     $identity = [string]$script:irGraphCacheIdentity
     $cached = $null
     foreach ($candidateKey in @($script:irReportDeviceCache.Keys | Where-Object { $_ -like "$cachePrefix*" })) {
         $candidate = Invoke-IntunerCache -Action Get -Cache $script:irReportDeviceCache -Key $candidateKey -Identity $identity
-        if ($null -ne $candidate -and 'operatingSystem' -in $candidate.Fields -and @($fields | Where-Object { $_ -notin $candidate.Fields }).Count -eq 0) {
+        if ($candidate -is [System.Collections.IDictionary] -and $candidate.Contains('PlatformScope') -and
+            (-not $candidate.PlatformScope -or ($platforms.Count -eq 1 -and $candidate.PlatformScope -eq $platforms[0])) -and
+            'operatingSystem' -in $candidate.Fields -and @($fields | Where-Object { $_ -notin $candidate.Fields }).Count -eq 0) {
             $cached = $candidate
             break
         }
@@ -199,7 +202,7 @@ function Get-IntunerReportDevices {
     }
     $items = @(Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $platforms -Select $select -ApiVersion $apiVersion))
     if ($identity) {
-        [void](Invoke-IntunerCache -Action Set -Cache $script:irReportDeviceCache -Key $cacheKey -Identity $identity -Entry @{ LoadedAtUtc = [datetime]::UtcNow; Fields = $fields; Items = $items })
+        [void](Invoke-IntunerCache -Action Set -Cache $script:irReportDeviceCache -Key $cacheKey -Identity $identity -Entry @{ LoadedAtUtc = [datetime]::UtcNow; Fields = $fields; PlatformScope = $scope; Items = $items })
     }
     return $items
 }
