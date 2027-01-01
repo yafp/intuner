@@ -1,6 +1,16 @@
 # INTUNER - CHANGELOG.md
 
 
+## VERSION 0.4.20270101-212048
+- [#119](https://github.com/yafp/intuner/issues/119) - CI dependencies are not pinned
+- [#116](https://github.com/yafp/intuner/issues/116) - Custom module loader rewrites source at runtime
+- [#112](https://github.com/yafp/intuner/issues/112) - Behaviour is keyed on prompt and view texts
+- [#111](https://github.com/yafp/intuner/issues/111) - Navigation uses a cross-module labelled break
+- [#109](https://github.com/yafp/intuner/issues/109) - Graph layer renders UI and asks for input
+- [#105](https://github.com/yafp/intuner/issues/105) - Report paging keeps a JSON copy of every page
+- [#104](https://github.com/yafp/intuner/issues/104) - Batch scheduler rescans its queue and over-waits
+
+
 ## VERSION 0.4.20270101-190312
 - [#117](https://github.com/yafp/intuner/issues/117) - Very large files and functions
 - [#115](https://github.com/yafp/intuner/issues/115) - Session disposal and hand-over are fragile
@@ -19,12 +29,14 @@
 - [#91](https://github.com/yafp/intuner/issues/91) - Run offline checks on pushes and pull requests; branch protection still needs configuration.
 - [#92](https://github.com/yafp/intuner/issues/92) - Enable the full PSScriptAnalyzer rule set with a Windows PowerShell 7.6 compatibility profile and avoid assigning the automatic `$Matches` variable. Review findings after the workflow runs.
 
+
 ## VERSION 0.4.20261226-222235
 - [#94](https://github.com/yafp/intuner/issues/94) - Split long UI rendering functions into focused helpers.
 - [#93](https://github.com/yafp/intuner/issues/93) - Centralize identity-bound cache reads, writes, and expiry.
 - [#87](https://github.com/yafp/intuner/issues/87) - Reuse compatible device report snapshots in the primary-user mismatch report.
 - [#86](https://github.com/yafp/intuner/issues/86) - Load logged-on users only for selected OS-version drill-down devices.
 - [#83](https://github.com/yafp/intuner/issues/83) - Bound Graph request timeouts and disable SDK retries to avoid multiplying application retries.
+
 
 ## VERSION 0.4.20261226-171503
 - Removing 7 no longer needed packages

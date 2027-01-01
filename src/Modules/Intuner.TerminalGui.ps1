@@ -809,6 +809,14 @@ function Start-IntunerTerminalGui {
     if ([Console]::IsInputRedirected) { throw 'Terminal.Gui requires an interactive terminal.' }
     $script:irTerminalGuiSession = $script:irTerminalGuiSessionType::new()
     $script:irTerminalGuiActive = $true
+    $script:irGraphOperationCallbacks = @{
+        CancellationToken = {
+            if ($script:irTerminalGuiActive -and $null -ne $script:irTerminalGuiSession) { return $script:irTerminalGuiSession.EnableCancellation() }
+            return [System.Threading.CancellationToken]::None
+        }
+        RetryWait = { param($seconds) if ($script:irTerminalGuiActive -and $null -ne $script:irTerminalGuiSession) { $script:irTerminalGuiSession.UpdateRetryWait($seconds) } }
+        PageProgress = { param($count) Add-IntunerPageProgress -RecordCount $count }
+    }
 }
 
 function Invoke-IntunerTerminalGuiConsoleAction {

@@ -38,7 +38,7 @@ function Show-DeviceReportsMenu {
         Write-IntunerMenuOption -Key '9' -Text 'Primary user - mismatches'
 
         Write-Host
-        $choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
+        $choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey -ViewId 'reports.2'
 
         switch ($choice) {
             '1' { Invoke-IntunerReport -Action { Show-DeviceComplianceReport } }
@@ -76,7 +76,7 @@ function Show-PolicyReportsMenu {
         Write-IntunerMenuOption -Key '1' -Text 'Compliance policies'
 
         Write-Host
-        $choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
+        $choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey -ViewId 'reports.3'
 
         switch ($choice) {
             '1' { Invoke-IntunerReport -Action { Show-CompliancePoliciesReport } }
@@ -107,7 +107,7 @@ function Show-ScriptReportsMenu {
         Write-IntunerMenuOption -Key '1' -Text 'Remediations'
         Write-IntunerMenuOption -Key '2' -Text 'Remediation failures'
         Write-IntunerMenuOption -Key '3' -Text 'Platform scripts'
-        $choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
+        $choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey -ViewId 'reports.4'
         switch ($choice) {
             '1' { Invoke-IntunerReport -Action { Show-RemediationsOverviewReport } }
             '2' { Invoke-IntunerReport -Action { Show-RemediationFailuresReport } }
@@ -141,14 +141,13 @@ function Show-ReportCategoriesMenu {
         Write-IntunerMenuOption -Key '5' -Text 'Hygiene Scanner'
         Write-Host
         Write-Host
-        $choice = Read-IntunerInput -Prompt 'Select a category: ' -SingleKey
+        $choice = Read-IntunerInput -Prompt 'Select a category: ' -SingleKey -ViewId 'reports.categories'
         switch ($choice) {
             '1' { Show-AppReportsMenu }
             '2' { Show-DeviceReportsMenu }
             '3' { Show-PolicyReportsMenu }
             '4' { Show-ScriptReportsMenu }
             '5' {
-                [void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Hygiene })
                 Show-IntunerHygieneMenu
             }
             { $_ -in @('', 'ESC') } { return }
@@ -400,7 +399,8 @@ function Get-IntunerReportRows {
         if (($skip + $pageValues.Count) -gt $total) { throw ('Report {0} returned more rows than TotalRowCount.' -f $name) }
         if ($pageValues.Count -eq 0 -and $skip -lt $total) { throw ('Report {0} stopped before all rows were returned.' -f $name) }
         if ($pageValues.Count) {
-            $fingerprint = ConvertTo-Json -InputObject $pageValues -Depth 10 -Compress
+            $pageJson = ConvertTo-Json -InputObject $pageValues -Depth 10 -Compress
+            $fingerprint = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($pageJson)))
             if ($seenPages.ContainsKey($fingerprint)) { throw ('Report {0} repeated a page.' -f $name) }
             $seenPages[$fingerprint] = $true
         }

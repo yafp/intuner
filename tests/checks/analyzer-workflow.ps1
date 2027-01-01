@@ -3,6 +3,26 @@ $nativeDll = Join-Path $PSHOME 'clretwrc.dll'
 $managedDll = [System.Management.Automation.PSObject].Assembly.Location
 $coreDll = [object].Assembly.Location
 
+$workflowDirectory = Join-Path $irProjectPath '.github\workflows'
+foreach ($workflow in Get-ChildItem -LiteralPath $workflowDirectory -Filter '*.yml' -File) {
+    $workflowLines = Get-Content -LiteralPath $workflow.FullName
+    foreach ($line in $workflowLines) {
+        if ($line -match '^\s*-?\s*uses:\s*(\S+)' -and $Matches[1] -notmatch '^(?:\./|[^@]+@[0-9a-f]{40}$)') {
+            $failures.Add(('Workflow {0} contains an unpinned external action: {1}' -f $workflow.Name, $Matches[1]))
+        }
+    }
+    $joinedLines = ($workflowLines -join "`n") -replace '`\s*\n\s*', ' '
+    foreach ($install in [regex]::Matches($joinedLines, '(?m)^\s*Install-Module\b[^\n]*')) {
+        if ($install.Value -notmatch '-RequiredVersion\s+\S+') {
+            $failures.Add(('Workflow {0} contains an unpinned PowerShell module installation.' -f $workflow.Name))
+        }
+    }
+}
+$dependabot = Get-Content -LiteralPath (Join-Path $irProjectPath '.github\dependabot.yml') -Raw
+if ($dependabot -notmatch 'package-ecosystem:\s*["'']?github-actions') {
+    $failures.Add('Dependabot must monitor GitHub Actions.')
+}
+
 if ($IsWindows -and (Test-Path -LiteralPath $nativeDll -PathType Leaf)) {
     $warningPrefix = 'Microsoft.PowerShell.CrossCompatibility.CompatibilityAnalysisException: Unable to load PSHOME DLL at path '
     $warningSuffix = "`n ---> System.BadImageFormatException: Bad IL format."

@@ -172,9 +172,9 @@ try {
                 throw 'Native activity must stop on success/failure, preserve errors, and bypass console rendering.'
             }
             $script:reportSelections = @{}
-            if ((Read-IntunerInput -Prompt 'Enter search term: ') -ne 'C' -or
-                $script:reportSelections['Enter search term: '] -ne 'C' -or
-                (Read-IntunerInput -Prompt 'Enter search term: ') -ne 'C' -or
+            if ((Read-IntunerInput -Prompt 'Enter search term: ' -CacheKey 'search.term') -ne 'C' -or
+                $script:reportSelections['search.term'] -ne 'C' -or
+                (Read-IntunerInput -Prompt 'Enter search term: ' -CacheKey 'search.term') -ne 'C' -or
                 @($events | Where-Object { $_ -eq 'Read:Enter search term: /False' }).Count -ne 1) {
                 throw 'Native text input must preserve cached report selections on reload.'
             }
@@ -201,7 +201,6 @@ try {
             $script:irTerminalGuiSession = [pscustomobject]@{}
             $script:irTerminalGuiSession | Add-Member ScriptMethod Dispose { $events.Add('Disposed') }
         }
-        function Import-IntunerFeatureModules { param($Group) }
         function Invoke-WithSpinner { param($Action) & $Action }
         function Connect-IntunerGraph { return $true }
         function Set-IntunerTenantHeader { }
@@ -301,12 +300,12 @@ try {
         $menu.Clear(); $events.Clear()
         function Connect-IntunerGraph { return $true }
         function Show-ReportCategoriesMenu {
-            if ($script:irMenuSelections['Reports -> Report Categories'] -eq '2') {
-                if ($script:irMenuSelections['Reports -> Devices'] -ne '3') { throw 'Report navigation route was not passed to its existing menu.' }
+            if ($script:irMenuSelections['reports.categories'] -eq '2') {
+                if ($script:irMenuSelections['reports.2'] -ne '3') { throw 'Report navigation route was not passed to its existing menu.' }
                 $events.Add('Routed to hardware models')
                 return
             }
-            try { $script:irMenuNavigation = '2/2/3'; break intunerWorkflow }
+            try { throw [Intuner.NavigationException]::new('2/2/3') }
             finally { $events.Add('Lookup cleanup') }
         }
         $answers.Enqueue('2'); $answers.Enqueue('E')
@@ -316,11 +315,11 @@ try {
         }
         $menu.Clear(); $events.Clear()
         function Show-ReportCategoriesMenu {
-            if ($script:irMenuSelections['Reports -> Report Categories'] -eq '5') {
+            if ($script:irMenuSelections['reports.categories'] -eq '5') {
                 $events.Add('Routed to hygiene')
                 return
             }
-            try { $script:irMenuNavigation = '2/5'; break intunerWorkflow }
+            try { throw [Intuner.NavigationException]::new('2/5') }
             finally { $events.Add('Lookup cleanup') }
         }
         $answers.Enqueue('2'); $answers.Enqueue('E')
@@ -330,13 +329,12 @@ try {
         }
         $menu.Clear(); $events.Clear()
         function Show-ReportCategoriesMenu {
-            if ($script:irMenuSelections['Reports -> Report Categories'] -eq '5') {
-                if ($script:irMenuSelections['Reports -> Hygiene Scanner'] -ne '10') { throw 'Hygiene check navigation must select the category and check.' }
+            if ($script:irMenuSelections['reports.categories'] -eq '5') {
+                if ($script:irMenuSelections['reports.5'] -ne '10') { throw 'Hygiene check navigation must select the category and check.' }
                 $events.Add('Routed to hygiene check')
                 return
             }
-            $script:irMenuNavigation = '2/5/10'
-            break intunerWorkflow
+            throw [Intuner.NavigationException]::new('2/5/10')
         }
         $answers.Enqueue('2'); $answers.Enqueue('E')
         Start-Intuner
@@ -345,7 +343,7 @@ try {
         }
         $menu.Clear(); $events.Clear()
         function Show-ReportCategoriesMenu {
-            try { $script:irMenuNavigation = 'MAIN'; break intunerWorkflow }
+            try { throw [Intuner.NavigationException]::new('MAIN') }
             finally { $events.Add('Lookup cleanup') }
         }
         $answers.Enqueue('2'); $answers.Enqueue('E')
@@ -363,20 +361,28 @@ try {
         $script:irTerminalGuiSession = [pscustomobject]@{}
         $script:irTerminalGuiSession | Add-Member ScriptMethod Read { param($screen) return ([string][char]1 + 'NAV:2/2/3') }
         $interrupted = $false
-        :captureNavigation while ($true) {
-            :intunerWorkflow while ($true) {
-                try { [void](Read-IntunerInput -Prompt 'Search: '); throw 'Navigation did not interrupt input.' }
-                catch { throw 'Navigation must not be handled as a workflow error.' }
-                finally { $interrupted = $true }
-            }
-            break captureNavigation
+        $route = ''
+        try {
+            try { [void](Read-IntunerInput -Prompt 'Search: '); throw 'Navigation did not interrupt input.' }
+            finally { $interrupted = $true }
         }
-        if (-not $interrupted -or $script:irMenuNavigation -ne '2/2/3') { throw 'Navigation must run workflow cleanup without being caught as an error.' }
-        $script:irMenuSelections = @{ 'Reports -> Report Categories' = '2'; 'Reports -> Devices' = '3' }
+        catch [Intuner.NavigationException] { $route = $_.Exception.Route }
+        if (-not $interrupted -or $route -ne '2/2/3') { throw 'Navigation must carry its route and run cleanup without requiring a caller loop.' }
+        $definition = $functions | Where-Object Name -eq 'Invoke-IntunerReport' | Select-Object -First 1
+        Set-Item -LiteralPath 'Function:\Invoke-IntunerReport' -Value $definition.Body.GetScriptBlock()
+        $script:reportSelections = @{ Original = 'retained' }
+        $route = ''
+        try { Invoke-IntunerReport -Action { throw [Intuner.NavigationException]::new('MAIN') } }
+        catch [Intuner.NavigationException] { $route = $_.Exception.Route }
+        if ($route -ne 'MAIN' -or $script:reportSelections.Original -ne 'retained') {
+            throw 'Report boundaries must propagate navigation and restore previous selections.'
+        }
+        $script:reportSelections = $null
+        $script:irMenuSelections = @{ 'reports.categories' = '2'; 'reports.2' = '3' }
         $script:irUiView = 'Reports -> Report Categories'
-        if ((Read-IntunerInput -Prompt 'Select a category: ' -SingleKey) -ne '2') { throw 'Report category route must select the existing menu choice.' }
+        if ((Read-IntunerInput -Prompt 'Select a category: ' -SingleKey -ViewId 'reports.categories') -ne '2') { throw 'Report category route must select the existing menu choice.' }
         $script:irUiView = 'Reports -> Devices'
-        if ((Read-IntunerInput -Prompt 'Select an option: ' -SingleKey) -ne '3' -or $script:irMenuSelections.Count -ne 0) { throw 'Report route must select the existing report once.' }
+        if ((Read-IntunerInput -Prompt 'Select an option: ' -SingleKey -ViewId 'reports.2') -ne '3' -or $script:irMenuSelections.Count -ne 0) { throw 'Report route must select the existing report once.' }
         foreach ($name in @('Show-ReportCategoriesMenu', 'Show-DeviceReportsMenu')) {
             $definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
             Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
@@ -386,17 +392,16 @@ try {
         function Show-HardwareModelsReport { $events.Add('Hardware report invoked') }
         $script:irTerminalGuiSession = [pscustomobject]@{}
         $script:irTerminalGuiSession | Add-Member ScriptMethod Read { param($screen) return 'ESC' }
-        $script:irMenuSelections = @{ 'Reports -> Report Categories' = '2'; 'Reports -> Devices' = '3' }
+        $script:irMenuSelections = @{ 'reports.categories' = '2'; 'reports.2' = '3' }
         Show-ReportCategoriesMenu
         if ('Hardware report invoked' -notin $events -or $script:irMenuSelections.Count -ne 0) {
             throw 'A report menu route must invoke the existing report workflow and preserve normal return navigation.'
         }
         $events.Clear()
-        function Import-IntunerFeatureModules { param($Group) $events.Add("Imported $Group") }
-        $script:irMenuSelections = @{ 'Reports -> Report Categories' = '5' }
+        $script:irMenuSelections = @{ 'reports.categories' = '5' }
         Show-ReportCategoriesMenu
-        if ('Imported Hygiene' -notin $events -or 'Hygiene opened' -notin $events -or $script:irMenuSelections.Count -ne 0) {
-            throw 'The Hygiene Scanner category must load its feature and open its existing menu.'
+        if ('Hygiene opened' -notin $events -or $script:irMenuSelections.Count -ne 0) {
+            throw 'The Hygiene Scanner category must open its existing menu.'
         }
         $definition = $functions | Where-Object Name -eq 'Show-IntunerHygieneMenu' | Select-Object -First 1
         Set-Item -LiteralPath 'Function:\Show-IntunerHygieneMenu' -Value $definition.Body.GetScriptBlock()
@@ -405,7 +410,7 @@ try {
         function Show-IntunerHygieneScan { param($Checks) $events.Add("Hygiene check $($Checks[0].Id)") }
         foreach ($id in @(1, 10, 16)) {
             $events.Clear()
-            $script:irMenuSelections = @{ 'Reports -> Report Categories' = '5'; 'Reports -> Hygiene Scanner' = [string]$id }
+            $script:irMenuSelections = @{ 'reports.categories' = '5'; 'reports.5' = [string]$id }
             Show-ReportCategoriesMenu
             if ("Hygiene check $id" -notin $events -or $script:irMenuSelections.Count -ne 0) {
                 throw "Hygiene submenu route must invoke check $id through the existing scanner."
@@ -420,7 +425,7 @@ catch { $failures.Add(('Terminal.Gui adapter core regression: {0}' -f $_.Excepti
 
 try {
     & {
-        foreach ($name in @('Connect-IntunerGraph', 'Update-IntunerGraphScopes')) {
+        foreach ($name in @('Connect-IntunerGraph', 'Connect-IntunerGraphSession', 'Update-IntunerGraphScopes')) {
             $definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
             Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
         }

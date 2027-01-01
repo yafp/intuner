@@ -294,6 +294,7 @@ function Invoke-IntunerReport {
             & $action
         } while ($script:reloadReport)
     }
+    catch [Intuner.NavigationException] { throw }
     catch [System.OperationCanceledException] { $script:reloadReport = $false }
     catch {
         if ($_.Exception.GetBaseException().Data.Contains('IntunerTerminalGuiFailure')) { throw }
@@ -399,6 +400,10 @@ function Read-IntunerInput {
         Show a modal confirmation over the current native view with this title.
     .PARAMETER confirmationMessage
         Optional explanatory text inside the confirmation.
+    .PARAMETER cacheKey
+        Stable identifier for a report parameter to reuse on reload.
+    .PARAMETER viewId
+        Stable identifier for a menu receiving a pending navigation selection.
     .EXAMPLE
         Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
     .EXAMPLE
@@ -408,25 +413,24 @@ function Read-IntunerInput {
     .LINK
         https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
     #>
-    param([Parameter(Mandatory)][string]$prompt, [switch]$singleKey, [int]$idleTimeoutSeconds = 0, [switch]$liveFilter, [string]$initialInputText = '', [string]$confirmationTitle = '', [string]$confirmationMessage = '')
+    param([Parameter(Mandatory)][string]$prompt, [switch]$singleKey, [int]$idleTimeoutSeconds = 0, [switch]$liveFilter, [string]$initialInputText = '', [string]$confirmationTitle = '', [string]$confirmationMessage = '', [string]$cacheKey = '', [string]$viewId = '')
 
-    if ($singleKey -and $null -ne $script:irMenuSelections -and $script:irMenuSelections.ContainsKey($script:irUiView)) {
-        $selection = $script:irMenuSelections[$script:irUiView]
-        [void]$script:irMenuSelections.Remove($script:irUiView)
+    if ($singleKey -and $viewId -and $null -ne $script:irMenuSelections -and $script:irMenuSelections.ContainsKey($viewId)) {
+        $selection = $script:irMenuSelections[$viewId]
+        [void]$script:irMenuSelections.Remove($viewId)
         return $selection
     }
-    $cacheSelection = $null -ne $script:reportSelections -and $prompt -match '^Select a platform|^Enter battery-health threshold|^Select search categories|^Enter search term|^Search with words|^Enter audit|^Enter hygiene|^Select hygiene'
-    if ($cacheSelection -and $script:reportSelections.ContainsKey($prompt)) { return $script:reportSelections[$prompt] }
+    $cacheSelection = $cacheKey -and $null -ne $script:reportSelections
+    if ($cacheSelection -and $script:reportSelections.ContainsKey($cacheKey)) { return $script:reportSelections[$cacheKey] }
     if ($script:irTerminalGuiActive) {
         Write-IntunerPrompt -Prompt $prompt
         $screen = Get-IntunerTerminalGuiScreen -Prompt $prompt -SingleKey:$singleKey -IdleTimeoutSeconds $idleTimeoutSeconds -LiveFilter:$liveFilter -InitialInputText $initialInputText
         $selection = if ($confirmationTitle) { $script:irTerminalGuiSession.ReadConfirmation($screen, $confirmationTitle, $confirmationMessage) }
         else { $script:irTerminalGuiSession.Read($screen) }
         if ($selection.StartsWith(([string][char]1 + 'NAV:'))) {
-            $script:irMenuNavigation = $selection.Substring(5)
-            break intunerWorkflow
+            throw [Intuner.NavigationException]::new($selection.Substring(5))
         }
-        if ($cacheSelection -and -not $singleKey -and $selection -notin @('', 'ESC')) { $script:reportSelections[$prompt] = $selection }
+        if ($cacheSelection -and -not $singleKey -and $selection -notin @('', 'ESC')) { $script:reportSelections[$cacheKey] = $selection }
         return $selection
     }
     if ($script:irUiView -like 'Reports -> *' -and $prompt -match '^Press ENTER to return') { $prompt = ' ' }
@@ -486,7 +490,7 @@ function Read-IntunerInput {
             }
             'Enter' {
                 $script:irUiPromptSegments.Clear()
-                if ($cacheSelection -and $inputText.Length -gt 0) { $script:reportSelections[$prompt] = $inputText.ToString() }
+                if ($cacheSelection -and $inputText.Length -gt 0) { $script:reportSelections[$cacheKey] = $inputText.ToString() }
                 return $inputText.ToString()
             }
             'Backspace' {
@@ -521,6 +525,8 @@ function Read-IntunerMenuSelection {
         Menu prompt describing shortcuts and return options.
     .PARAMETER choiceCount
         Number of numbered menu entries, up to sixteen.
+    .PARAMETER cacheKey
+        Stable identifier for the selection during a report visit.
     .EXAMPLE
         Read-IntunerMenuSelection -Prompt 'Select search categories: ' -ChoiceCount 12
     .EXAMPLE
@@ -530,8 +536,8 @@ function Read-IntunerMenuSelection {
     .LINK
         https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_switch
     #>
-    param([Parameter(Mandatory)][string]$prompt, [ValidateRange(1, 16)][int]$choiceCount)
-    $irSelection = Read-IntunerInput -Prompt $prompt -SingleKey
+    param([Parameter(Mandatory)][string]$prompt, [ValidateRange(1, 16)][int]$choiceCount, [string]$cacheKey = '')
+    $irSelection = Read-IntunerInput -Prompt $prompt -SingleKey -CacheKey $cacheKey
     if ($irSelection -eq 'M') {
         $irSelection = Read-IntunerInput -Prompt 'Enter selection numbers separated by commas, or ALL (ENTER to confirm): '
     }
@@ -541,9 +547,9 @@ function Read-IntunerMenuSelection {
         $irNumber = [int][char]$irSelection.ToUpperInvariant() - [int][char]'A' + 10
         $irSelection = if ($irNumber -le $choiceCount) { [string]$irNumber } else { '?' }
     }
-    if ($null -ne $script:reportSelections -and $prompt -match '^Select search categories') {
-        if ($irSelection -in @('', 'ESC')) { $script:reportSelections.Remove($prompt) }
-        else { $script:reportSelections[$prompt] = $irSelection }
+    if ($cacheKey -and $null -ne $script:reportSelections) {
+        if ($irSelection -in @('', 'ESC')) { $script:reportSelections.Remove($cacheKey) }
+        else { $script:reportSelections[$cacheKey] = $irSelection }
     }
     return $irSelection
 }
@@ -1057,7 +1063,7 @@ function Read-IntunerPlatformSelection {
     $prompt = if ($allowMultiple) { 'Select a platform (1-5, 6 for All, M for multiple): ' }
     else { 'Select a platform: ' }
     while ($true) {
-        $cached = $null -ne $script:reportSelections -and $script:reportSelections.ContainsKey($prompt)
+        $cached = $null -ne $script:reportSelections -and $script:reportSelections.ContainsKey('platform')
         if (-not $cached) {
             $view = if ([string]::IsNullOrWhiteSpace($viewName)) { 'Reports -> {0} -> {1} -> Platform selection' -f $returnMenu, $reportName }
             elseif ($viewName.StartsWith('Reports -> ')) { $viewName }
@@ -1067,7 +1073,7 @@ function Read-IntunerPlatformSelection {
             for ($index = 0; $index -lt $names.Count; $index++) { Write-IntunerMenuOption -Key ([string]($index + 1)) -Text $names[$index] }
             if ($allowMultiple) { Write-IntunerMenuOption -Key 'M' -Text 'Multiple platforms' }
         }
-        $choice = Read-IntunerInput -Prompt $prompt -SingleKey
+        $choice = Read-IntunerInput -Prompt $prompt -SingleKey -CacheKey 'platform'
         if ($allowMultiple -and $choice -eq 'M') { $choice = Read-IntunerInput -Prompt 'Enter platform numbers (e.g. 1,3 or 6 for All; ENTER to confirm): ' }
         if ($choice -in @('', '0', 'ESC')) { return }
                 $selectedNumbers = @($choice -split ',' | ForEach-Object { $_.Trim() })
@@ -1075,12 +1081,12 @@ function Read-IntunerPlatformSelection {
                 if (-not $allowMultiple -and $selectedNumbers.Count -ne 1) { $validSelection = $false }
                 if ($allowMultiple -and '6' -in $selectedNumbers -and $selectedNumbers.Count -ne 1) { $validSelection = $false }
                 if ($validSelection) {
-            if ($null -ne $script:reportSelections) { $script:reportSelections[$prompt] = $choice }
+            if ($null -ne $script:reportSelections) { $script:reportSelections['platform'] = $choice }
                         if ('6' -in $selectedNumbers) { return @('Windows', 'iOS', 'Android', 'Linux', 'macOS') }
                         $platformIndexes = @($selectedNumbers | ForEach-Object { [int]$_ } | Sort-Object -Unique)
                         return @($platformIndexes | ForEach-Object { @('Windows', 'iOS', 'Android', 'Linux', 'macOS')[$_ - 1] })
         }
-        if ($null -ne $script:reportSelections) { $script:reportSelections.Remove($prompt) }
+        if ($null -ne $script:reportSelections) { $script:reportSelections.Remove('platform') }
                 $selectionHint = if ($allowMultiple) { 'Choose 1-5, a comma-separated list such as 1,3, or 6 for All.' } else { 'Choose a platform from 1 to 6.' }
                 Write-Host $selectionHint -ForegroundColor Yellow
     }
@@ -1239,5 +1245,279 @@ function Show-AboutIntuner {
             Write-Host ('Could not open the Microsoft Graph scope request: {0}' -f $_.Exception.Message) -ForegroundColor Red
             [void](Read-IntunerInput -Prompt 'Press ENTER to return to About: ')
         }
+    }
+}
+
+function Test-GraphAccess {
+    <#
+    .SYNOPSIS
+        Confirms Graph commands, an active context, and all required permissions.
+    .DESCRIPTION
+        Confirms Graph commands, an active context, and all required permissions or documented higher equivalents. Explains how to resolve missing permissions and normally waits for acknowledgement. It does not initiate sign-in or elevate permissions.
+    .PARAMETER requiredScopes
+        Graph scopes or application roles required before any query is attempted.
+    .PARAMETER noWaitOnMissingScopes
+        Returns immediately when a required scope is missing.
+    .EXAMPLE
+        Test-GraphAccess -RequiredScopes @('DeviceManagementManagedDevices.Read.All')
+    .EXAMPLE
+        Get-Help Test-GraphAccess -Full
+    .NOTES
+        PowerShell 7.6 or newer. Internal helper in the INTUNER application.
+    .LINK
+        https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+    #>
+    param([Parameter(Mandatory)][string[]]$requiredScopes, [switch]$noWaitOnMissingScopes)
+
+    $access = Get-IntunerGraphAccess -RequiredScopes $requiredScopes
+    if ($access.Status -ne 'Ready') {
+        Write-Host $access.Message -ForegroundColor Red
+        if (-not $noWaitOnMissingScopes) {
+            if ($access.Status -eq 'MissingScopes') {
+                Write-Host 'The current Graph session does not contain these permissions; this operation was not sent to Graph.' -ForegroundColor Yellow
+                if ($access.AuthType -eq 'UserProvidedAccessToken') {
+                    Write-Host 'Ask the token issuer or administrator for a new token with the required permissions, then reconnect.' -ForegroundColor Yellow
+                }
+                elseif ($access.IsApplication) {
+                    Write-Host 'Ask an administrator to grant the required application permissions to this app, then reconnect.' -ForegroundColor Yellow
+                }
+                else {
+                    Write-Host 'In Main Menu > About, use the action to request all missing listed permissions; administrator approval may be needed.' -ForegroundColor Yellow
+                    Write-Host 'After approval, use the reconnect action to load all listed permissions.' -ForegroundColor Yellow
+                }
+            }
+            [void](Read-IntunerInput -Prompt 'Press ENTER to return: ')
+        }
+        return $false
+    }
+
+    return $true
+}
+
+function Connect-IntunerGraph {
+    <#
+    .SYNOPSIS
+        Connects with the Graph application's already-consented permissions.
+    .DESCRIPTION
+        Requests Graph's .default scope to load existing consent grants, including approved Intuner permissions. Refreshes an existing delegated connection using its account, tenant, client and cloud; otherwise prompts Y/N before sign-in. Does not explicitly request unapproved individual scopes. Existing app-only sessions are left unchanged.
+    .EXAMPLE
+        Connect-IntunerGraph
+    .EXAMPLE
+        Get-Help Connect-IntunerGraph -Full
+    .NOTES
+        PowerShell 7.6 or newer. Internal helper in the INTUNER application.
+    .LINK
+        https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+    #>
+    $script:irGraphConnectionAttempted = $true
+    if (-not (Get-Module -Name 'Microsoft.Graph.Authentication')) {
+        try {
+            [void](Invoke-WithSpinner -Action { Import-Module -Name 'Microsoft.Graph.Authentication' -ErrorAction Stop })
+        }
+        catch {
+            Write-Host ('Could not load Microsoft Graph Authentication: {0}' -f $_.Exception.Message) -ForegroundColor Red
+            return $false
+        }
+    }
+
+    if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue)) {
+        Write-Host 'Microsoft Graph Authentication commands are not available after loading the module.' -ForegroundColor Red
+        return $false
+    }
+    $context = Get-MgContext -ErrorAction SilentlyContinue
+    if ($null -ne $context -and $context.AuthType -ne 'Delegated') {
+        $script:irGraphConnectionInitialized = $true
+        return $true
+    }
+    if ($null -ne $context -and $script:irGraphConnectionInitialized) { return $true }
+
+    Show-IntunerHeader -View 'Connect to Microsoft Graph'
+    if ($null -eq $context) {
+        Write-Host 'No active Microsoft Graph connection was found.' -ForegroundColor Yellow
+        $connect = Read-IntunerInput -Prompt 'Connect to Microsoft Graph now? (Y/n): ' -SingleKey -ConfirmationTitle 'Microsoft Graph' -ConfirmationMessage 'No active Microsoft Graph connection was found.'
+        if ([string]::IsNullOrWhiteSpace($connect)) { $connect = 'Y' }
+        if ($connect -notmatch '^(y|yes)$') {
+            Write-Host 'INTUNER will return to the Main Menu without a Graph connection.' -ForegroundColor Blue
+            return $false
+        }
+    }
+
+    if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue) -or -not (Get-Command Connect-MgGraph -ErrorAction SilentlyContinue)) {
+        Write-Host 'Microsoft Graph Authentication commands are not available after loading the module.' -ForegroundColor Red
+        return $false
+    }
+
+    try {
+        $irGraphEndpoint = 'https://graph.microsoft.com'
+        $irConnectParameters = @{ ContextScope = 'Process'; ErrorAction = 'Stop' }
+        foreach ($irName in @('ClientId', 'TenantId', 'Environment')) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$context.$irName)) {
+                $irConnectParameters[$irName] = [string]$context.$irName
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace([string]$context.Account)) {
+            $irConnectParameters.LoginHint = [string]$context.Account
+        }
+        if ($irConnectParameters.ContainsKey('Environment')) {
+            $irGraphEndpoint = (Get-MgEnvironment -Name $irConnectParameters.Environment -ErrorAction Stop).GraphEndpoint
+            if ([string]::IsNullOrWhiteSpace($irGraphEndpoint)) { throw 'The Graph cloud endpoint could not be resolved.' }
+        }
+        # .default uses existing consent rather than asking for every missing scope.
+        $irConnectParameters.Scopes = @($irGraphEndpoint.TrimEnd('/') + '/.default')
+        Write-Host 'Connecting with already-consented Microsoft Graph permissions...' -ForegroundColor Magenta
+        $result = if ($script:irTerminalGuiActive) { Invoke-IntunerTerminalGuiConsoleAction -Action { Connect-IntunerGraphSession -Parameters $irConnectParameters } }
+        else { Connect-IntunerGraphSession -Parameters $irConnectParameters }
+    }
+    catch {
+        if ($_.Exception.GetBaseException().Data.Contains('IntunerTerminalGuiFailure')) { throw }
+        Write-Host ('Could not connect to Microsoft Graph: {0}' -f $_.Exception.Message) -ForegroundColor Red
+        return $false
+    }
+
+    if ($result.Status -ne 'Connected') {
+        $message = if ($result.Status -eq 'Failed') { 'Could not connect to Microsoft Graph: {0}' -f $result.Message } else { $result.Message }
+        Write-Host $message -ForegroundColor Red
+        return $false
+    }
+
+    $script:irGraphConnectionInitialized = $true
+    Write-Host 'Connected to Microsoft Graph.' -ForegroundColor Green
+    return $true
+}
+
+function Start-IntunerGraphScopeRequest {
+    <#
+    .SYNOPSIS
+        Opens an isolated Graph sign-in for additional delegated scopes.
+    .DESCRIPTION
+        Starts a separate PowerShell process using the active account, tenant, client, and cloud when available. Only the supplied missing scopes are requested, leaving INTUNER's Graph context untouched.
+    .PARAMETER scopes
+        Missing delegated Microsoft Graph scopes to request.
+    .PARAMETER loginHint
+        Account from the active Graph context.
+    .PARAMETER clientId
+        Client ID from the active Graph context.
+    .PARAMETER tenantId
+        Tenant ID from the active Graph context.
+    .PARAMETER environment
+        Microsoft Graph cloud from the active Graph context.
+    .EXAMPLE
+        Start-IntunerGraphScopeRequest -Scopes @('User.Read.All') -LoginHint 'user@contoso.com'
+    .EXAMPLE
+        Get-Help Start-IntunerGraphScopeRequest -Full
+    .NOTES
+        No access token is passed to the child process. Use the reconnect action in About after consent to load newly granted scopes.
+    .LINK
+        https://learn.microsoft.com/powershell/module/microsoft.graph.authentication/connect-mggraph
+    #>
+    param(
+        [Parameter(Mandatory)][string[]]$scopes,
+        [string]$loginHint,
+        [string]$clientId,
+        [string]$tenantId,
+        [string]$environment
+    )
+
+    $request = @{
+        Scopes = @($scopes)
+        LoginHint = [string]$loginHint
+        ClientId = [string]$clientId
+        TenantId = [string]$tenantId
+        Environment = [string]$environment
+    }
+    $requestJson = ConvertTo-Json -InputObject $request -Compress
+    $requestBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($requestJson))
+    $childScript = @"
+	`$requestJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$requestBase64'))
+	`$request = ConvertFrom-Json -InputObject `$requestJson
+	Import-Module Microsoft.Graph.Authentication -ErrorAction Stop
+	Write-Host 'Requesting these Microsoft Graph scopes:' -ForegroundColor Cyan
+	`$request.Scopes | ForEach-Object { Write-Host ('  {0}' -f `$_) -ForegroundColor White }
+	`$connectParameters = @{
+		Scopes = @(`$request.Scopes)
+		ContextScope = 'Process'
+		ErrorAction = 'Stop'
+	}
+	foreach (`$name in @('LoginHint', 'ClientId', 'TenantId', 'Environment')) {
+		if (-not [string]::IsNullOrWhiteSpace([string]`$request.`$name)) {
+			`$connectParameters[`$name] = [string]`$request.`$name
+		}
+	}
+	try {
+		Connect-MgGraph @connectParameters | Out-Null
+		Write-Host 'Scope request completed in this separate process.' -ForegroundColor Green
+	}
+	catch {
+		  if ([string]`$_.Exception.Message -match '(?i)InteractiveBrowserCredential authentication failed') {
+			  Write-Host 'Sign-in did not complete, so Microsoft Graph returned no token.' -ForegroundColor Yellow
+				  Write-Host 'If Microsoft displayed "Request sent", your admin approval request was submitted successfully; this follow-up sign-in message does not mean submission failed.' -ForegroundColor Yellow
+			  Write-Host 'If you did not see that confirmation, submission cannot be verified.' -ForegroundColor White
+		  }
+		  else {
+			  Write-Host ('Scope request did not complete: {0}' -f `$_.Exception.Message) -ForegroundColor Red
+		  }
+	}
+	Read-Host 'Press ENTER to close this request window'
+"@
+    $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childScript))
+    $executablePath = Join-Path $PSHOME 'pwsh.exe'
+    if (-not (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
+        throw ('PowerShell executable was not found: {0}' -f $executablePath)
+    }
+
+    Start-Process -FilePath $executablePath -ArgumentList ('-NoProfile -NoExit -EncodedCommand ' + $encodedCommand) -ErrorAction Stop | Out-Null
+    }
+
+function Update-IntunerGraphScopes {
+    <#
+    .SYNOPSIS
+        Reconnects the active delegated Graph session with requested scopes.
+    .DESCRIPTION
+        Preserves the current account, tenant, client and cloud. Requests all supplied scopes plus existing session scopes using Process context, then checks the returned context. Does not disconnect first, so a failed sign-in need not discard the existing session.
+    .PARAMETER scopes
+        Delegated scopes to include in the refreshed session.
+    .EXAMPLE
+        Update-IntunerGraphScopes -Scopes @('User.Read.All')
+    .EXAMPLE
+        Get-Help Update-IntunerGraphScopes -Full
+    .NOTES
+        Explicit user action only. Tenant consent and session scopes are distinct.
+    .LINK
+        https://learn.microsoft.com/powershell/module/microsoft.graph.authentication/connect-mggraph
+    #>
+    param([Parameter(Mandatory)][string[]]$scopes)
+    try {
+        $context = Get-MgContext -ErrorAction Stop
+        if ($null -ne $context -and $context.AuthType -ne 'Delegated') {
+            Write-Host 'Scope reconnect requires a delegated Microsoft Graph connection.' -ForegroundColor Yellow
+            return $false
+        }
+        $connectParameters = @{
+            Scopes = @($scopes + @($context.Scopes) | Where-Object { $_ } | Sort-Object -Unique)
+            ContextScope = 'Process'
+            ErrorAction = 'Stop'
+        }
+        foreach ($name in @('ClientId', 'TenantId', 'Environment')) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$context.$name)) {
+                $connectParameters[$name] = [string]$context.$name
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace([string]$context.Account)) {
+            $connectParameters.LoginHint = [string]$context.Account
+        }
+        $result = if ($script:irTerminalGuiActive) { Invoke-IntunerTerminalGuiConsoleAction -Action { Connect-IntunerGraphSession -Parameters $connectParameters -RequiredScopes $scopes } }
+        else { Connect-IntunerGraphSession -Parameters $connectParameters -RequiredScopes $scopes }
+        if ($result.Status -ne 'Connected') {
+            if ($result.Status -eq 'Failed') { Write-Host ('Could not reconnect to Microsoft Graph: {0}' -f $result.Message) -ForegroundColor Red }
+            else { Write-Host ('Reconnect did not provide all requested session scopes: {0}' -f ($result.MissingScopes -join ', ')) -ForegroundColor Yellow }
+            return $false
+        }
+        Write-Host 'Microsoft Graph session reconnected with the requested scopes.' -ForegroundColor Green
+        return $true
+    }
+    catch {
+        if ($_.Exception.GetBaseException().Data.Contains('IntunerTerminalGuiFailure')) { throw }
+        Write-Host ('Could not reconnect to Microsoft Graph: {0}' -f $_.Exception.Message) -ForegroundColor Red
+        return $false
     }
 }

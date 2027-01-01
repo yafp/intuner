@@ -44,7 +44,7 @@ and a consistent responsive console UI.
 </details>
 
 ## VERSION
-0.4.20270101-190312
+0.4.20270101-212048
 
 ## WHY INTUNER
 - **Work faster:** Access Intune information directly from your terminal without navigating multiple portals.

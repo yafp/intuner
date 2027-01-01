@@ -659,7 +659,7 @@ function Show-WindowsBatteryReport {
         return
     }
 
-        $thresholdInput = Read-IntunerInput -Prompt 'Enter battery-health threshold (1-100): '
+        $thresholdInput = Read-IntunerInput -Prompt 'Enter battery-health threshold (1-100): ' -CacheKey 'battery.threshold'
     if ([string]::IsNullOrWhiteSpace($thresholdInput) -or $thresholdInput -eq 'ESC') {
         return
     }

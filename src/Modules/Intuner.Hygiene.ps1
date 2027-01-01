@@ -318,7 +318,7 @@ function Show-IntunerHygieneScan {
     if (-not (Test-GraphAccess -RequiredScopes @($requiredScopes | Sort-Object -Unique))) { return }
     $expectedFilterIds = @()
     if (14 -in $checkIds) {
-        $baseline = Read-IntunerInput -Prompt 'Enter hygiene object IDs expected to have filters (comma-separated, NONE if unknown): '
+        $baseline = Read-IntunerInput -Prompt 'Enter hygiene object IDs expected to have filters (comma-separated, NONE if unknown): ' -CacheKey 'hygiene.filterIds'
         if ([string]::IsNullOrWhiteSpace($baseline) -or $baseline -eq 'ESC') { return }
         if ($baseline.Trim() -ine 'NONE') { $expectedFilterIds = @($baseline.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Sort-Object -Unique) }
     }
@@ -374,7 +374,7 @@ function Show-IntunerHygieneMenu {
             $irKey = if ($check.Id -le 9) { [string]$check.Id } else { [string][char](65 + $check.Id - 10) }
             Write-IntunerMenuOption -Key $irKey -Text $check.Name
         }
-        $choice = Read-IntunerInput -Prompt 'Select query: ' -SingleKey
+        $choice = Read-IntunerInput -Prompt 'Select query: ' -SingleKey -ViewId 'reports.5'
         if ([string]::IsNullOrWhiteSpace($choice) -or $choice -eq 'ESC') { return }
         $checkId = 0
         if ($choice -match '^[A-G]$') { $checkId = [int][char]$choice.ToUpperInvariant() - [int][char]'A' + 10 }

@@ -52,7 +52,7 @@ jobs:
       # ------------------------------------------------------
 
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           # Check out the selected branch, not a detached HEAD.
           ref: ${{ github.ref_name }}
@@ -71,12 +71,14 @@ jobs:
 
           Install-Module `
             -Name Microsoft.PowerShell.PlatyPS `
+            -RequiredVersion 1.0.4 `
             -Scope CurrentUser `
             -Repository PSGallery `
             -Force `
             -ErrorAction Stop
 
           Import-Module Microsoft.PowerShell.PlatyPS `
+            -RequiredVersion 1.0.4 `
             -ErrorAction Stop
 
       # ------------------------------------------------------
@@ -130,13 +132,9 @@ jobs:
               throw 'Intuner module was not imported successfully.'
           }
 
-          # Load every feature group so private functions are available
-          # to PlatyPS without exporting them from the application module.
+          # Collect private feature functions without exporting them.
           $ModuleFunctions = @(
               & $Module {
-                  Import-IntunerFeatureModules `
-                    -Group @($script:irFeatureGroups.Keys)
-
                   Get-Command `
                     -CommandType Function `
                     -All |
@@ -207,11 +205,10 @@ jobs:
 
           # Compare generated command pages with all source function definitions.
           $ExpectedFunctionNames = @(
-              Get-ChildItem `
-                -Path './src' `
-                -Filter '*.psm1' `
-                -Recurse `
-                -File |
+              @(
+                  Get-ChildItem -Path './src' -Filter '*.psm1' -Recurse -File
+                  Get-ChildItem -Path './src/Modules' -Filter '*.ps1' -File
+              ) |
                   ForEach-Object {
                       $Tokens = $null
                       $ParseErrors = $null
@@ -317,7 +314,7 @@ jobs:
       # Keep a downloadable copy of the generated files.
 
       - name: Upload documentation artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: intuner-powershell-documentation
           path: docs/generated/

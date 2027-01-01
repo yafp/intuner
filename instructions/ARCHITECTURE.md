@@ -13,7 +13,7 @@ Intuner must maintain a modular architecture to prevent the project from growing
 - Prefer clear module ownership of functionality instead of allowing multiple modules to implement the same responsibility.
 
 The Terminal.Gui adapter projects shared view buffers and structured rows through
-`Intuner.TerminalGui.psm1` and its C# bridge for all interactive views. The UI
+`Intuner.TerminalGui.ps1` and its C# bridge for all interactive views. The UI
 thread never runs PowerShell or Graph calls. Release terminal ownership around
 interactive Graph authentication and restore the session afterwards. Preserve
 existing Graph and feature workflows when extending the native adapter. Shared
@@ -22,6 +22,8 @@ in the adapter rather than individual feature modules.
 The C# bridge is compiled from the source files in `src\TerminalGui`; session
 layout, input, projection, and lifecycle are separate partial-class units. The
 bridge identity includes every source file and the pinned dependency assets.
+Feature scripts are dot-sourced in dependency order by the root module so
+errors retain their original file and line information.
 
 ### SEPARATION OF RESPONSIBILITIES
 

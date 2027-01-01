@@ -183,8 +183,9 @@ catch { $failures.Add(('Windows compliance reasons core regression: {0}' -f $_.E
 try {
     & {
         foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections')) { $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock()) }
-        $irProbe = @{ Calls = 0; Urls = [collections.generic.list[string]]::new(); Delays = [collections.generic.list[int]]::new() }
-        function Start-Sleep { param($Seconds) $irProbe.Delays.Add([int]$Seconds) }
+        $irProbe = @{ Calls = 0; Time = 0.0; Urls = [collections.generic.list[string]]::new(); Delays = [collections.generic.list[int]]::new() }
+        function Get-IntunerBatchClock { $irProbe.Time }
+        function Start-Sleep { param($Seconds) $irProbe.Delays.Add([int]$Seconds); $irProbe.Time += $Seconds }
         function Get-GraphErrorDetail { param($ErrorRecord) $ErrorRecord.Exception.Message }
         function Get-IntunerGraphEndpoint { return 'https://graph.microsoft.com' }
         function Invoke-GraphBatch {
@@ -240,12 +241,62 @@ catch { $failures.Add(('Batch throttling core regression: {0}' -f $_.Exception.M
 
 try {
     & {
+        foreach ($name in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections')) {
+            $definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
+            Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
+        }
+        $probe = @{ Calls = 0; Waits = 0 }
+        function Get-IntunerGraphRetryDelay { param($Attempt, $RetryAfter) 0.1 }
+        function Wait-IntunerGraphRetry { param($Seconds, $Token) $probe.Waits++; [System.Threading.Thread]::Sleep([int][Math]::Ceiling($Seconds * 1000)) }
+        function Invoke-GraphBatch {
+            param($Requests, $ApiVersion)
+            $probe.Calls++
+            if ($probe.Calls -eq 2) { [System.Threading.Thread]::Sleep(250) }
+            foreach ($request in $Requests) {
+                if ($probe.Calls -eq 1 -and $request.url -eq '/1') {
+                    @{ id = $request.id; status = 429; headers = @{ 'Retry-After' = '1' }; body = @{ error = @{ message = 'throttled' } } }
+                }
+                else { @{ id = $request.id; status = 200; body = @{ value = @($request.url) } } }
+            }
+        }
+        $results = @(Get-IntunerBatchCollections -Collections @(1..21 | ForEach-Object { @{ Url = "/$_" } }))
+        if ($probe.Waits -ne 0 -or $probe.Calls -ne 3 -or $results[0].Items[0] -ne '/1') {
+            throw 'Time spent on the next batch must count towards an earlier retry delay.'
+        }
+    }
+}
+catch { $failures.Add(('Batch retry due-time regression: {0}' -f $_.Exception.Message)) }
+
+try {
+    & {
+        $definition = $functions | Where-Object Name -eq 'Get-IntunerReportRows' | Select-Object -First 1
+        Set-Item -LiteralPath 'Function:\Get-IntunerReportRows' -Value $definition.Body.GetScriptBlock()
+        $probe = @{ Repeated = $false }
+        function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) $Uri }
+        function Invoke-MgGraphRequest {
+            param($Method, $Uri, $Body, $ContentType, $OutputType, $ErrorAction)
+            $request = $Body | ConvertFrom-Json
+            $value = if ($request.skip -eq 0 -or $probe.Repeated) { 'first' } else { 'second' }
+            @{ Schema = @(@{ Column = 'Name' }); Values = @(,@($value)); TotalRowCount = 2 }
+        }
+        $rows = @(Get-IntunerReportRows -Action 'test' -Name 'test' -Select 'Name')
+        if (($rows.Name -join ',') -ne 'first,second') { throw 'Distinct pages must remain available.' }
+        $probe.Repeated = $true
+        try { [void](Get-IntunerReportRows -Action 'test' -Name 'test' -Select 'Name'); throw 'Repeated page was accepted.' }
+        catch { if ($_.Exception.Message -notmatch 'repeated a page') { throw } }
+    }
+}
+catch { $failures.Add(('Report page fingerprint regression: {0}' -f $_.Exception.Message)) }
+
+try {
+    & {
         foreach ($name in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections', 'Get-CompliancePolicyPlatform', 'Show-CompliancePoliciesReport')) {
             $irParsedFunction = ($functions | Where-Object Name -eq $name | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
         }
-        $probe = @{ Urls = [collections.generic.list[string]]::new(); Rows = @(); Delays = [collections.generic.list[int]]::new(); Attempts = 0; TabTitles = [collections.generic.list[string]]::new() }
+        $probe = @{ Time = 0.0; Urls = [collections.generic.list[string]]::new(); Rows = @(); Delays = [collections.generic.list[int]]::new(); Attempts = 0; TabTitles = [collections.generic.list[string]]::new() }
+        function Get-IntunerBatchClock { $probe.Time }
         function Get-IntunerGraphEndpoint { 'https://graph.microsoft.com' }
-        function Start-Sleep { param($Seconds) $probe.Delays.Add([int]$Seconds) }
+        function Start-Sleep { param($Seconds) $probe.Delays.Add([int]$Seconds); $probe.Time += $Seconds }
         function Invoke-GraphBatch {
             param($Requests, $ApiVersion)
             foreach ($request in $Requests) {
@@ -308,10 +359,11 @@ try {
         foreach ($irName in @('Test-IntunerGraphCollectionResponse', 'Get-IntunerBatchCollections', 'ConvertFrom-IntunerSearchQuery', 'Get-IntunerSearchRank', 'Format-IntunerCatalogDescription', 'Get-IntunerSearchResults')) {
             $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
         }
-        $irProbe = @{ Events = [collections.generic.list[string]]::new(); SlowAttempts = 0; FailNext = $false }
+        $irProbe = @{ Time = 0.0; Events = [collections.generic.list[string]]::new(); SlowAttempts = 0; FailNext = $false }
+        function Get-IntunerBatchClock { $irProbe.Time }
         function Get-IntunerGraphEndpoint { 'https://graph.microsoft.com' }
         function Get-GraphErrorDetail { param($ErrorRecord) $ErrorRecord.Exception.Message }
-        function Start-Sleep { param($Seconds) $irProbe.Events.Add(('sleep:{0}' -f $Seconds)) }
+        function Start-Sleep { param($Seconds) $irProbe.Events.Add(('sleep:{0}' -f $Seconds)); $irProbe.Time += $Seconds }
         function Invoke-GraphBatch {
             param($Requests, $ApiVersion)
             foreach ($request in $Requests) {
@@ -400,7 +452,6 @@ try {
         function Write-Host { param($Object, $ForegroundColor) }
         function Show-DeviceLookupMenu { $probe.DeviceLookupOpens++ }
         function Show-UserLookupMenu { $probe.UserLookupOpens++ }
-        function Import-IntunerFeatureModules { param($Group) }
         function Read-IntunerInput { param($Prompt, [switch]$SingleKey) $probe.Inputs.Dequeue() }
         function Test-GraphAccess { param($RequiredScopes) $probe.Scopes = @($RequiredScopes); $true }
         function Invoke-WithSpinner { param($Action) & $Action }
@@ -645,9 +696,9 @@ try {
         function Write-Host { param($Object, $ForegroundColor) }
         function Write-IntunerBold { param($Text, $ForegroundColor) $probe.Platforms.Add($Text) }
         function Read-IntunerInput {
-            param($Prompt, [switch]$SingleKey)
+            param($Prompt, [switch]$SingleKey, $CacheKey)
             $probe.Prompts.Add($Prompt)
-            if ($Prompt -eq 'Select a platform: ' -and $script:reportSelections.ContainsKey($Prompt)) { return $script:reportSelections[$Prompt] }
+            if ($CacheKey -and $script:reportSelections.ContainsKey($CacheKey)) { return $script:reportSelections[$CacheKey] }
             return $probe.Answers.Dequeue()
         }
         function Invoke-WithSpinner { param($Action) & $Action }

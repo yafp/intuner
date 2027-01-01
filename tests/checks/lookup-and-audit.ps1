@@ -430,7 +430,6 @@ try {
             $script:irUiPageIndex = if ($View -like '*-> Assignment audit*') { 0 } else { 3 }
         }
         function Invoke-WithSpinner { param($Action) & $Action }
-        function Import-IntunerFeatureModules { param($Group) }
         function New-ManagedDeviceCollectionUri { param($Platforms, $Select) if (($Platforms -join ',') -ne 'Windows') { throw 'Device query ignored the platform selection.' }; return 'devices' }
         function Get-IntunerReportDevices { param($Platforms, $Select) Get-GraphCollection -Uri (New-ManagedDeviceCollectionUri -Platforms $Platforms -Select $Select) }
         function Get-GraphCollection {
@@ -680,7 +679,6 @@ try {
         function Set-IntunerTenantHeader { }
         function Get-Module { param($Name) if ($Name -eq 'Microsoft.Graph.Authentication' -and $irState.Mode -ne 'Unloaded') { return [pscustomobject]@{ Name = $Name } } }
         function Get-MgContext { param($ErrorAction) if ($irState.Mode -eq 'Unloaded') { throw 'Idle health must not load Graph.' }; return $irState.Context }
-        function Import-IntunerFeatureModules { param($Group) }
         function Show-IntunerHeader { param($View) }
         function Write-IntunerMenuOption { param($Key, $Text, $Alert) if ($Key -eq 'H') { $irState.Alerts.Add([string]$Alert); $irState.HealthStates.Add([string]$script:irCurrentServiceHealthState) } }
         function Write-IntunerMenuSpacer { }

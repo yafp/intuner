@@ -71,6 +71,7 @@ function Show-RemediationsOverviewReport {
         Wait-IntunerReport -ReturnMenu 'Script Reports' -UnlinkedRows $irUnlinkedRows
         return
     }
+    catch [Intuner.NavigationException] { throw }
     catch {
         Write-Host ('Remediations Overview failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red
     }
@@ -202,12 +203,11 @@ function Show-AppReportsMenu {
         Write-IntunerMenuOption -Key '3' -Text 'App updates - Windows only'
 
         Write-Host
-        $choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey
+        $choice = Read-IntunerInput -Prompt 'Select an option: ' -SingleKey -ViewId 'reports.1'
         switch ($choice) {
             '1' { Invoke-IntunerReport -Action { Show-IntunerAppReport -Kind Deployment } }
             '2' { Invoke-IntunerReport -Action { Show-IntunerAppReport -Kind Overview } }
             '3' {
-                [void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group AppUpdates })
                 Invoke-IntunerReport -Action { Show-IntunerAppUpdateReport }
             }
             { $_ -in @('', '0', 'ESC') } { return }

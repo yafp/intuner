@@ -169,6 +169,31 @@ try {
 }
 catch { $failures.Add(('Graph retry policy core regression: {0}' -f $_.Exception.Message)) }
 
+$graphLayerSource = Get-Content -LiteralPath (Join-Path $irSourcePath 'Modules\Intuner.Graph.ps1') -Raw
+if ($graphLayerSource -match '\b(?:Write-Host|Read-IntunerInput)\b|\$script:irTerminalGui(?:Session|Active)') {
+    $failures.Add('Graph data operations must not render output, prompt, or access the Terminal.Gui session.')
+}
+
+try {
+    & {
+        $definition = $functions | Where-Object Name -eq 'Connect-IntunerGraphSession' | Select-Object -First 1
+        Set-Item -LiteralPath 'Function:\Connect-IntunerGraphSession' -Value $definition.Body.GetScriptBlock()
+        $probe = @{ Mode = 'Success' }
+        function Connect-MgGraph { param($ErrorAction) if ($probe.Mode -eq 'Failure') { throw 'Mock sign-in failure' } }
+        function Get-MgContext { param($ErrorAction) if ($probe.Mode -ne 'NoContext') { return @{ Scopes = @('User.Read.All') } } }
+        $parameters = @{ ErrorAction = 'Stop' }
+        if ((Connect-IntunerGraphSession -Parameters $parameters).Status -ne 'Connected') { throw 'Successful authentication must return Connected.' }
+        $result = Connect-IntunerGraphSession -Parameters $parameters -RequiredScopes @('Device.Read.All')
+        if ($result.Status -ne 'MissingScopes' -or ($result.MissingScopes -join ',') -ne 'Device.Read.All') { throw 'Missing reconnect scopes must be returned explicitly.' }
+        $probe.Mode = 'NoContext'
+        if ((Connect-IntunerGraphSession -Parameters $parameters).Status -ne 'NoConnection') { throw 'An absent context must not report success.' }
+        $probe.Mode = 'Failure'
+        $result = Connect-IntunerGraphSession -Parameters $parameters
+        if ($result.Status -ne 'Failed' -or $result.Message -ne 'Mock sign-in failure') { throw 'Authentication failures must be returned explicitly.' }
+    }
+}
+catch { $failures.Add(('Graph connection result core regression: {0}' -f $_.Exception.Message)) }
+
 try {
     & {
         $waits = [collections.generic.list[double]]::new()
@@ -191,12 +216,16 @@ try {
             $definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
             Set-Item -LiteralPath ('Function:\' + $name) -Value $definition.Body.GetScriptBlock()
         }
-        $oldActive = $script:irTerminalGuiActive; $oldSession = $script:irTerminalGuiSession
+        $oldActive = $script:irTerminalGuiActive; $oldSession = $script:irTerminalGuiSession; $oldCallbacks = $script:irGraphOperationCallbacks
         $source = [Threading.CancellationTokenSource]::new()
         $session = [pscustomobject]@{ Token = $source.Token; Messages = [collections.generic.list[int]]::new() }
         $session | Add-Member ScriptMethod EnableCancellation { $this.Token }
         $session | Add-Member ScriptMethod UpdateRetryWait { param($seconds) $this.Messages.Add($seconds) }
         $script:irTerminalGuiActive = $true; $script:irTerminalGuiSession = $session
+        $script:irGraphOperationCallbacks = @{
+            CancellationToken = { $script:irTerminalGuiSession.EnableCancellation() }
+            RetryWait = { param($seconds) $script:irTerminalGuiSession.UpdateRetryWait($seconds) }
+        }
         $probe = @{ Calls = 0; Failure = ''; Delay = 0; Cancel = $false }
         function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) $Uri }
         function Wait-IntunerGraphRetry {
@@ -239,7 +268,7 @@ try {
         }
         finally {
             $source.Dispose()
-            $script:irTerminalGuiActive = $oldActive; $script:irTerminalGuiSession = $oldSession
+            $script:irTerminalGuiActive = $oldActive; $script:irTerminalGuiSession = $oldSession; $script:irGraphOperationCallbacks = $oldCallbacks
         }
     }
 }
@@ -401,12 +430,16 @@ try {
             $definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
             Set-Item -LiteralPath ('Function:\' + $name) -Value ($definition.Body.GetScriptBlock())
         }
-        $oldActive = $script:irTerminalGuiActive; $oldSession = $script:irTerminalGuiSession
+        $oldActive = $script:irTerminalGuiActive; $oldSession = $script:irTerminalGuiSession; $oldCallbacks = $script:irGraphOperationCallbacks
         $oldPreference = $script:irShowDataStatus; $oldProgress = $script:irDataProgress
         $session = [pscustomobject]@{ Updates = [collections.generic.list[string]]::new() }
         $session | Add-Member ScriptMethod EnableCancellation { [System.Threading.CancellationToken]::None }
         $session | Add-Member ScriptMethod UpdateProgress { param($pages, $records) $this.Updates.Add(('{0}:{1}' -f $pages, $records)) }
         $script:irTerminalGuiActive = $true; $script:irTerminalGuiSession = $session
+        $script:irGraphOperationCallbacks = @{
+            CancellationToken = { $script:irTerminalGuiSession.EnableCancellation() }
+            PageProgress = { param($count) Add-IntunerPageProgress -RecordCount $count }
+        }
         function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) $Uri }
         function Invoke-MgGraphRequest {
             param($Method, $Uri, $ErrorAction)
@@ -429,7 +462,7 @@ try {
             if (($session.Updates -join ',') -ne '20:40,21:42') { throw 'Batch progress must update once per chunk with cumulative page and record counts.' }
         }
         finally {
-            $script:irTerminalGuiActive = $oldActive; $script:irTerminalGuiSession = $oldSession
+            $script:irTerminalGuiActive = $oldActive; $script:irTerminalGuiSession = $oldSession; $script:irGraphOperationCallbacks = $oldCallbacks
             $script:irShowDataStatus = $oldPreference; $script:irDataProgress = $oldProgress
         }
     }
@@ -444,6 +477,7 @@ try {
         }
         $oldActive = $script:irTerminalGuiActive
         $oldSession = $script:irTerminalGuiSession
+        $oldCallbacks = $script:irGraphOperationCallbacks
         $session = [pscustomobject]@{ Source = [System.Threading.CancellationTokenSource]::new(); Ended = $false }
         $session | Add-Member -MemberType ScriptMethod -Name EnableCancellation -Value { return $this.Source.Token }
         $session | Add-Member -MemberType ScriptMethod -Name Busy -Value { param($screen) }
@@ -451,6 +485,7 @@ try {
         $session | Add-Member -MemberType ScriptProperty -Name CancellationRequested -Value { return $this.Source.IsCancellationRequested }
         $script:irTerminalGuiSession = $session
         $script:irTerminalGuiActive = $true
+        $script:irGraphOperationCallbacks = @{ CancellationToken = { $script:irTerminalGuiSession.EnableCancellation() } }
         $probe = @{ Calls = 0; BatchCalls = 0 }
         function Resolve-IntunerGraphUri { param($Uri, [switch]$AllowGlobalTemplate) $Uri }
         function Get-IntunerTerminalGuiScreen { return @{} }
@@ -513,6 +548,7 @@ try {
             $session.Source.Dispose()
             $script:irTerminalGuiActive = $oldActive
             $script:irTerminalGuiSession = $oldSession
+            $script:irGraphOperationCallbacks = $oldCallbacks
         }
     }
 }
@@ -604,7 +640,7 @@ catch { $failures.Add(('Shared UI formatting core regression: {0}' -f $_.Excepti
 
 try {
     & {
-        foreach ($irName in @('Test-GraphAccess', 'Test-IntunerApplicationAuth', 'Get-IntunerAssignmentRequiredScopes')) {
+        foreach ($irName in @('Get-IntunerGraphAccess', 'Test-GraphAccess', 'Test-IntunerApplicationAuth', 'Get-IntunerAssignmentRequiredScopes')) {
             $irParsedFunction = ($functions | Where-Object Name -eq $irName | Select-Object -First 1); Set-Item -LiteralPath ('Function:\' + $irParsedFunction.Name) -Value ($irParsedFunction.Body.GetScriptBlock())
         }
         $script:assignmentLookupScopes = @('User.Read.All', 'Device.Read.All')
@@ -677,6 +713,10 @@ try {
         if ($script:irLookupInventoryCache.Count) { throw 'An incomplete session identity must not reuse cached data.' }
         $irProbe.Context.TenantId = 'tenant-a'
         $irProbe.Context.Scopes = @('User.Read.All')
+        $accessResult = Get-IntunerGraphAccess -RequiredScopes @('User.Read.All', 'Device.Read.All')
+        if ($accessResult.Status -ne 'MissingScopes' -or ($accessResult.MissingScopes -join ',') -ne 'Device.Read.All' -or $accessResult.Message -notmatch 'Device\.Read\.All') {
+            throw 'Graph access evaluation must return a structured missing-permissions result.'
+        }
         $irAccessMessages.Clear()
         $irAcknowledgements.Clear()
         if (Test-GraphAccess -RequiredScopes @('User.Read.All', 'Device.Read.All', 'Group.Read.All')) { throw 'Missing permissions must block access.' }

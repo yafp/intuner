@@ -532,10 +532,9 @@ function Show-IntunerGlobalSearch {
         Write-IntunerMenuOption -Key 'M' -Text 'Multiple categories'
         $irSelectionPrompt = 'Select a search category (9 for Users, 0 for All, M for multiple): '
         while ($true) {
-            $selection = Read-IntunerMenuSelection -Prompt $irSelectionPrompt -ChoiceCount $categories.Count
+            $selection = Read-IntunerMenuSelection -Prompt $irSelectionPrompt -ChoiceCount $categories.Count -CacheKey 'search.categories'
             if ([string]::IsNullOrWhiteSpace($selection) -or $selection -eq 'ESC') { return }
             if ($selection -eq '9') {
-                [void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group UserLookup })
                 Show-UserLookupMenu
                 return
             }
@@ -546,7 +545,7 @@ function Show-IntunerGlobalSearch {
                 $selectedCategories = @($selectedNumbers | ForEach-Object { [int]$_ - 1 } | Sort-Object -Unique | ForEach-Object { $categories[$_] })
                 break
             }
-            if ($null -ne $script:reportSelections) { $script:reportSelections.Remove($irSelectionPrompt) }
+            if ($null -ne $script:reportSelections) { $script:reportSelections.Remove('search.categories') }
             Write-Host 'Enter valid category numbers separated by commas, or ALL.' -ForegroundColor Yellow
         }
     }
@@ -558,7 +557,7 @@ function Show-IntunerGlobalSearch {
     $scopePath = @($selectedCategories | ForEach-Object { $_.Name }) -join ', '
     Show-IntunerHeader -View ('{0} -> {1}' -f $searchView, $scopePath)
     if (-not (Test-GraphAccess -RequiredScopes $requiredScopes)) { return }
-    $searchTerm = Read-IntunerInput -Prompt 'Search with words or double-quoted phrases (* = all records): '
+    $searchTerm = Read-IntunerInput -Prompt 'Search with words or double-quoted phrases (* = all records): ' -CacheKey 'search.term'
     if ([string]::IsNullOrWhiteSpace($searchTerm) -or $searchTerm -eq 'ESC') { return }
     $queryTerms = @(ConvertFrom-IntunerSearchQuery -SearchTerm $searchTerm.Trim())
     if ($queryTerms.Count -eq 0) { Write-Host 'Enter at least one search word or quoted phrase.' -ForegroundColor Yellow; return }
@@ -618,6 +617,24 @@ function Show-IntunerCatalogSettingsLookup {
     Show-IntunerGlobalSearch -CatalogOnly
 }
 
+function Get-IntunerBatchClock {
+    <#
+    .SYNOPSIS
+        Returns monotonic time for batch retry scheduling.
+    .DESCRIPTION
+        Uses a monotonic clock so wall-clock corrections do not change retry delays.
+    .EXAMPLE
+        Get-IntunerBatchClock
+    .EXAMPLE
+        $now = Get-IntunerBatchClock
+    .NOTES
+        The value is elapsed seconds from an unspecified origin.
+    .LINK
+        https://learn.microsoft.com/dotnet/api/system.diagnostics.stopwatch.gettimestamp
+    #>
+    return [System.Diagnostics.Stopwatch]::GetTimestamp() / [double][System.Diagnostics.Stopwatch]::Frequency
+}
+
 function Get-IntunerBatchCollections {
     <#
     .SYNOPSIS
@@ -645,18 +662,20 @@ function Get-IntunerBatchCollections {
     $cancelToken = Get-IntunerOperationCancellationToken
     if ($null -ne $metrics) { $metrics.Requests = 0; $metrics.Pages = 0; $metrics.Retries = 0; $metrics.Throttles = 0 }
     $results = @($collections | ForEach-Object { [pscustomobject]@{ Request = $_; Items = [System.Collections.Generic.List[object]]::new(); Errors = [System.Collections.Generic.List[string]]::new(); Links = @{}; HasNext = $false } })
-    $pending = [System.Collections.Generic.List[object]]::new()
-    for ($index = 0; $index -lt $collections.Count; $index++) { $pending.Add(@{ Index = $index; Url = $collections[$index].Url; Attempt = 0; DelaySeconds = 0 }) }
-    while ($pending.Count -gt 0) {
+    $ready = [System.Collections.Generic.Queue[object]]::new()
+    $delayed = [System.Collections.Generic.PriorityQueue[object, double]]::new()
+    for ($index = 0; $index -lt $collections.Count; $index++) { $ready.Enqueue(@{ Index = $index; Url = $collections[$index].Url; Attempt = 0 }) }
+    while ($ready.Count -gt 0 -or $delayed.Count -gt 0) {
         Assert-IntunerOperationActive -Token $cancelToken
-        $pages = @($pending | Where-Object { $_.DelaySeconds -le 0 })
-        if ($pages.Count -eq 0) {
-            $delay = ($pending | ForEach-Object { [double]$_.DelaySeconds } | Measure-Object -Minimum).Minimum
-            Wait-IntunerGraphRetry -Seconds $delay -Token $cancelToken
-            foreach ($waiting in $pending) { $waiting.DelaySeconds -= $delay }
+        $now = Get-IntunerBatchClock
+        $nextPage = $null; $due = 0.0
+        while ($delayed.TryPeek([ref]$nextPage, [ref]$due) -and $due -le $now) { $ready.Enqueue($delayed.Dequeue()) }
+        if ($ready.Count -eq 0) {
+            Wait-IntunerGraphRetry -Seconds ($due - $now) -Token $cancelToken
             continue
         }
-        foreach ($page in $pages) { [void]$pending.Remove($page) }
+        $pageCount = [Math]::Min(20, $ready.Count)
+        $pages = @(for ($index = 0; $index -lt $pageCount; $index++) { $ready.Dequeue() })
         $requests = @(for ($index = 0; $index -lt $pages.Count; $index++) { @{ id = [string]$index; method = 'GET'; url = $pages[$index].Url } })
         if ($null -ne $metrics) { $metrics.Requests += $requests.Count }
         $responseIndex = @{}
@@ -707,7 +726,8 @@ function Get-IntunerBatchCollections {
                     $delay = Get-IntunerGraphRetryDelay -Attempt $page.Attempt -RetryAfter $retryAfter
                     if ($null -ne $delay) {
                         if ($null -ne $metrics) { $metrics.Retries++ }
-                        $pending.Add(@{ Index = $page.Index; Url = $page.Url; Attempt = $page.Attempt + 1; DelaySeconds = $delay })
+                        $dueAt = (Get-IntunerBatchClock) + $delay
+                        $delayed.Enqueue(@{ Index = $page.Index; Url = $page.Url; Attempt = $page.Attempt + 1 }, $dueAt)
                         continue
                     }
                     $message += ('; Retry-After: {0}' -f $retryAfter)
@@ -732,7 +752,7 @@ function Get-IntunerBatchCollections {
                 $prefix = (Get-IntunerGraphEndpoint) + '/' + $apiVersion
                 if (-not $nextLink.StartsWith($prefix + '/', [StringComparison]::OrdinalIgnoreCase) -or $result.Links.ContainsKey($nextLink)) { $result.Errors.Add('Unexpected or repeated paging URL'); continue }
                 $result.Links[$nextLink] = $true
-                $pending.Add(@{ Index = $page.Index; Url = $nextLink.Substring($prefix.Length); Attempt = 0; DelaySeconds = 0 })
+                $ready.Enqueue(@{ Index = $page.Index; Url = $nextLink.Substring($prefix.Length); Attempt = 0 })
             }
         }
     }

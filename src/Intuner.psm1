@@ -1,5 +1,9 @@
 ﻿#requires -Version 7.6
 
+if (-not ('Intuner.NavigationException' -as [type])) {
+    Add-Type -Path (Join-Path $PSScriptRoot 'IntunerNavigationException.cs') -ErrorAction Stop
+}
+
 function Format-IntunerVersion {
     <#
     .SYNOPSIS
@@ -273,64 +277,26 @@ $script:irServiceHealthNotificationsEnabled = [bool]$irNotificationPreferences.S
 $script:irServiceHealthStates = Get-IntunerServiceHealthStates
 Import-Module -Name (Join-Path $PSScriptRoot 'Modules\Intuner.AppUpdateData.psm1') -Scope Local -ErrorAction Stop
 
-$script:irFeatureGroups = @{
-    Core = @('Modules\Intuner.UI.psm1', 'Modules\Intuner.Graph.psm1', 'Modules\Intuner.Core.psm1', 'Modules\Intuner.Notifications.psm1', 'Modules\Intuner.TerminalGui.psm1')
-    Reports = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1')
-    ReportViews = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.DeviceReports.psm1', 'Modules\Intuner.WorkloadReports.psm1')
-    Shared = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1')
-    UserLookup = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.UserLookup.psm1')
-    Audit = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Audit.psm1')
-    Hygiene = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.Hygiene.psm1')
-    AppUpdates = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.DeviceLookup.psm1', 'Modules\Intuner.AppUpdates.psm1')
-    ServiceHealth = @('Modules\Intuner.ReportPresentation.psm1', 'Modules\Intuner.Reports.psm1', 'Modules\Intuner.Search.psm1', 'Modules\Intuner.Notifications.psm1', 'Modules\Intuner.ServiceHealth.psm1')
+foreach ($irFeatureFile in @(
+    'Modules\Intuner.UI.ps1',
+    'Modules\Intuner.Graph.ps1',
+    'Modules\Intuner.Core.ps1',
+    'Modules\Intuner.Notifications.ps1',
+    'Modules\Intuner.TerminalGui.ps1',
+    'Modules\Intuner.ReportPresentation.ps1',
+    'Modules\Intuner.Reports.ps1',
+    'Modules\Intuner.Search.ps1',
+    'Modules\Intuner.DeviceLookup.ps1',
+    'Modules\Intuner.DeviceReports.ps1',
+    'Modules\Intuner.WorkloadReports.ps1',
+    'Modules\Intuner.UserLookup.ps1',
+    'Modules\Intuner.Audit.ps1',
+    'Modules\Intuner.Hygiene.ps1',
+    'Modules\Intuner.AppUpdates.ps1',
+    'Modules\Intuner.ServiceHealth.ps1'
+)) {
+    . (Join-Path $PSScriptRoot $irFeatureFile)
 }
-$script:irLoadedFeatureFiles = @{}
-
-function Import-IntunerFeatureModules {
-    <#
-    .SYNOPSIS
-        Loads a feature group when the user opens it.
-    .DESCRIPTION
-        Dot-sources the requested feature files once and registers their functions in the root module scope.
-    .PARAMETER Group
-        Feature group to load.
-    .EXAMPLE
-        Import-IntunerFeatureModules -Group Shared
-    .EXAMPLE
-        Import-IntunerFeatureModules -Group @('Shared', 'UserLookup')
-    .NOTES
-        Shared search, reporting, and device-lookup helpers have cross-feature dependencies and load together.
-    .LINK
-        https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_functions
-    #>
-    param([Parameter(Mandatory)][string[]]$Group)
-
-    foreach ($featureGroup in $Group) {
-        if (-not $script:irFeatureGroups.ContainsKey($featureGroup)) {
-            throw ('Unknown INTUNER feature group: {0}' -f $featureGroup)
-        }
-        foreach ($featureFile in $script:irFeatureGroups[$featureGroup]) {
-            if ($script:irLoadedFeatureFiles.ContainsKey($featureFile)) { continue }
-            $featurePath = Join-Path $PSScriptRoot $featureFile
-            $featureSource = [System.IO.File]::ReadAllText($featurePath)
-            $featureSource = $featureSource -replace '(?m)^#requires[^\r\n]*(?:\r?\n|$)', ''
-            $tokens = $null
-            $parseErrors = $null
-            $featureAst = [System.Management.Automation.Language.Parser]::ParseInput($featureSource, [ref]$tokens, [ref]$parseErrors)
-            if ($parseErrors.Count) {
-                throw ('Feature module {0} has a syntax error at line {1}: {2}' -f $featureFile, $parseErrors[0].Extent.StartLineNumber, $parseErrors[0].Message)
-            }
-            . ([scriptblock]::Create($featureSource))
-            foreach ($definition in $featureAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
-                $localFunction = Get-Item -LiteralPath ('Function:\' + $definition.Name) -ErrorAction Stop
-                Set-Item -LiteralPath ('Function:\script:' + $definition.Name) -Value $localFunction.ScriptBlock
-            }
-            $script:irLoadedFeatureFiles[$featureFile] = $true
-        }
-    }
-}
-
-Import-IntunerFeatureModules -Group Core
 
 function Show-IntunerNewsMenu {
     <#
@@ -444,9 +410,9 @@ function Start-Intuner {
             if ($irRouteParts.Count -gt 1) {
                 $irCategories = @{ '1' = 'Applications'; '2' = 'Devices'; '3' = 'Policies'; '4' = 'Scripts'; '5' = 'Hygiene Scanner' }
                 if ($irNextMenuChoice -eq '2' -and $irCategories.ContainsKey($irRouteParts[1]) -and $irRouteParts.Count -le 3) {
-                    $script:irMenuSelections['Reports -> Report Categories'] = $irRouteParts[1]
+                    $script:irMenuSelections['reports.categories'] = $irRouteParts[1]
                     if ($irRouteParts.Count -eq 3) {
-                        $script:irMenuSelections[('Reports -> {0}' -f $irCategories[$irRouteParts[1]])] = $irRouteParts[2]
+                        $script:irMenuSelections[('reports.{0}' -f $irRouteParts[1])] = $irRouteParts[2]
                     }
                 }
                 elseif ($irNextMenuChoice -eq '1' -and $irRouteParts.Count -eq 2 -and $irRouteParts[1] -in @('D', 'U')) {
@@ -457,7 +423,8 @@ function Start-Intuner {
                 }
             }
         }
-    :intunerWorkflow while ($true) {
+    try {
+    while ($true) {
         if ($irNextMenuChoice) {
             $choice = $irNextMenuChoice
             $irNextMenuChoice = ''
@@ -505,7 +472,6 @@ function Start-Intuner {
                     continue
                 }
                 $irHealthConnectionInitialized = $true
-                [void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group ServiceHealth })
                 if (-not (Test-GraphAccess -RequiredScopes $script:serviceHealthScopes -NoWaitOnMissingScopes)) {
                     $script:irCurrentServiceHealthState = 'Unknown'
                     $irHealthError = 'Intune health check unavailable: verify Graph connection and ServiceHealth.Read.All scope.'
@@ -524,46 +490,37 @@ function Start-Intuner {
             }
             '1' {
                 if (-not (& $ensureGraphConnection)) { continue }
-                [void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Shared })
                 Invoke-IntunerReport -Action { Show-IntunerGlobalSearch }
             }
             'SEARCH_DEVICE' {
                 if (-not (& $ensureGraphConnection)) { continue }
-                [void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Shared })
                 Show-DeviceLookupMenu
             }
             'SEARCH_USER' {
                 if (-not (& $ensureGraphConnection)) { continue }
-                [void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group UserLookup })
                 Show-UserLookupMenu
             }
             '3' {
                 if (-not (& $ensureGraphConnection)) { continue }
-                [void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Shared })
                 Invoke-IntunerReport -Action { Show-IntunerCatalogSettingsLookup }
             }
             '2' {
                 if (-not (& $ensureGraphConnection)) { continue }
-                [void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group ReportViews })
                 Show-ReportCategoriesMenu
             }
             '4' {
                 if (-not (& $ensureGraphConnection)) { continue }
-                [void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Audit })
                 Show-IntunerAuditMenu
             }
             'A' {
-                [void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Reports })
                 Show-AboutIntuner
             }
             'N' { Show-IntunerNewsMenu }
             'H' {
                 if (-not (& $ensureGraphConnection)) { continue }
-                [void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group ServiceHealth })
                 Invoke-IntunerReport -Action { Show-IntuneServiceHealthReport }
             }
             'S' {
-                [void](Invoke-WithSpinner -Action { Import-IntunerFeatureModules -Group Reports })
                 Show-IntunerSettings
             }
             'E' {
@@ -573,18 +530,22 @@ function Start-Intuner {
             default { Write-Host 'Invalid menu selection.' -ForegroundColor Yellow }
         }
         }
+        catch [Intuner.NavigationException] { throw }
         catch [System.OperationCanceledException] { $script:irMenuNavigation = '' }
         catch {
             if ($_.Exception.GetBaseException().Data.Contains('IntunerTerminalGuiFailure')) { throw }
             Show-IntunerUnexpectedError -ErrorRecord $_ -Operation MainMenu
         }
     }
+    }
+    catch [Intuner.NavigationException] { $script:irMenuNavigation = $_.Exception.Route }
     if (-not $script:irMenuNavigation) { break }
     }
     }
     finally {
         $script:irMenuNavigation = ''
         $script:irMenuSelections = $null
+        $script:irGraphOperationCallbacks = $null
         try {
             if (Get-Command Close-IntunerDesktopNotifications -ErrorAction SilentlyContinue) { Close-IntunerDesktopNotifications }
         }

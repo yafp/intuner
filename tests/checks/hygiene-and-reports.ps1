@@ -49,6 +49,23 @@ catch { $failures.Add(('Hygiene and relevance core regression: {0}' -f $_.Except
 
 try {
     & {
+        $definition = $functions | Where-Object Name -eq 'Read-IntunerInput' | Select-Object -First 1
+        Set-Item -LiteralPath 'Function:\Read-IntunerInput' -Value $definition.Body.GetScriptBlock()
+        $script:reportSelections = @{ 'search.term' = 'saved' }
+        $script:irMenuSelections = @{ 'reports.2' = '3' }
+        $script:irUiView = 'renamed display title'
+        if ((Read-IntunerInput -Prompt 'New wording' -CacheKey 'search.term') -ne 'saved' -or
+            (Read-IntunerInput -Prompt 'Different wording' -SingleKey -ViewId 'reports.2') -ne '3' -or
+            $script:irMenuSelections.ContainsKey('reports.2')) {
+            throw 'Cached answers and pending menu selections must use explicit identifiers, independent of display text.'
+        }
+    }
+}
+catch { $failures.Add(('Explicit input identifiers regression: {0}' -f $_.Exception.Message)) }
+finally { $script:reportSelections = $null; $script:irMenuSelections = $null }
+
+try {
+    & {
         foreach ($name in @('Get-IntunerHygieneChecks', 'Show-IntunerHygieneScan')) {
             $definition = $functions | Where-Object Name -eq $name | Select-Object -First 1
             Set-Item -LiteralPath ('Function:\' + $name) -Value ($definition.Body.GetScriptBlock())

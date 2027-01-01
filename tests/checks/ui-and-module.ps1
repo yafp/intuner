@@ -93,34 +93,18 @@ try {
             -not (Get-Command Connect-IntunerGraph -ErrorAction SilentlyContinue)) {
             throw 'Core startup must load the shared Graph request and authentication layers.'
         }
-        if ((Get-Command Show-DeviceLookupMenu -ErrorAction SilentlyContinue) -or
-            (Get-Command Show-ReportCategoriesMenu -ErrorAction SilentlyContinue) -or
-            (Get-Command Show-IntunerAuditMenu -ErrorAction SilentlyContinue)) {
-            throw 'Feature modules must remain unloaded until requested.'
+        foreach ($name in @('Show-DeviceLookupMenu', 'Show-ReportCategoriesMenu', 'Show-IntunerAuditMenu', 'Show-IntunerGlobalSearch', 'Show-DeviceComplianceReport', 'Show-AppReportsMenu', 'Get-IntunerServiceHealthColor', 'Show-IntuneServiceHealthReport')) {
+            if (-not (Get-Command $name -ErrorAction SilentlyContinue)) { throw ('Feature {0} was not loaded.' -f $name) }
         }
-        Import-IntunerFeatureModules -Group Audit
-        if (-not (Get-Command Show-IntunerAuditMenu -ErrorAction SilentlyContinue) -or
-            (Get-Command Show-DeviceLookupMenu -ErrorAction SilentlyContinue)) {
-            throw 'Loading one feature group must not load other feature modules.'
+        $command = Get-Command Format-EndpointAnalyticsScore -ErrorAction Stop
+        if ($command.ScriptBlock.File -notlike '*\Modules\Intuner.Core.ps1' -or $command.ScriptBlock.StartPosition.StartLine -le 0) {
+            throw 'Dot-sourced feature commands must retain their source file and line.'
         }
-        Import-IntunerFeatureModules -Group Reports
-        if (-not (Get-Command Write-IntunerTable -ErrorAction SilentlyContinue) -or
-            (Get-Command Show-DeviceLookupMenu -ErrorAction SilentlyContinue) -or
-            (Get-Command Show-IntunerGlobalSearch -ErrorAction SilentlyContinue) -or
-            (Get-Command Show-DeviceComplianceReport -ErrorAction SilentlyContinue) -or
-            (Get-Command Show-AppReportsMenu -ErrorAction SilentlyContinue)) {
-            throw 'Settings and About must load shared report helpers without activating Graph feature or report-view modules.'
-        }
-        Import-IntunerFeatureModules -Group ReportViews
-        if (-not (Get-Command Show-DeviceComplianceReport -ErrorAction SilentlyContinue) -or
-            -not (Get-Command Show-AppReportsMenu -ErrorAction SilentlyContinue) -or
-            (Get-Command Get-IntunerServiceHealthColor -ErrorAction SilentlyContinue)) {
-            throw 'Report Views must load device and workload reports without loading service-health views.'
-        }
-        Import-IntunerFeatureModules -Group ServiceHealth
-        if (-not (Get-Command Get-IntunerServiceHealthColor -ErrorAction SilentlyContinue) -or
-            -not (Get-Command Show-IntuneServiceHealthReport -ErrorAction SilentlyContinue)) {
-            throw 'The ServiceHealth group must load its report and status helper.'
+        $trace = ''
+        try { Format-EndpointAnalyticsScore -Score 'not-a-number' }
+        catch { $trace = $_.ScriptStackTrace }
+        if ($trace -notmatch 'Intuner\.Core\.ps1: line \d+') {
+            throw 'Feature exceptions must identify the original source file and line.'
         }
     }
     $irLauncherHelp = Get-Help $appPath -Full

@@ -896,6 +896,7 @@ function Invoke-DeviceLookup {
             }
         }
     }
+    catch [Intuner.NavigationException] { throw }
     catch {
         Write-Host ('Device search failed for {0}: {1}' -f $deviceName, $_.Exception.Message) -ForegroundColor Red
         if ($script:irTerminalGuiActive) { return (Read-IntunerInput -Prompt 'Press ENTER to return: ' -SingleKey) }

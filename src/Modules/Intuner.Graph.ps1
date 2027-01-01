@@ -165,7 +165,7 @@ function Get-IntunerOperationCancellationToken {
     .SYNOPSIS
         Enables cancellation of the current paginated read.
     .DESCRIPTION
-        Returns the busy view's cancellation token, or a non-cancellable token outside an active view.
+        Returns the configured operation cancellation token, or a non-cancellable token when none is provided.
     .EXAMPLE
         Get-IntunerOperationCancellationToken
     .EXAMPLE
@@ -175,8 +175,8 @@ function Get-IntunerOperationCancellationToken {
     .LINK
         https://learn.microsoft.com/dotnet/standard/threading/cancellation-in-managed-threads
     #>
-    if ($script:irTerminalGuiActive -and $null -ne $script:irTerminalGuiSession) {
-        return $script:irTerminalGuiSession.EnableCancellation()
+    if ($null -ne $script:irGraphOperationCallbacks -and $null -ne $script:irGraphOperationCallbacks.CancellationToken) {
+        return (& $script:irGraphOperationCallbacks.CancellationToken)
     }
     return [System.Threading.CancellationToken]::None
 }
@@ -285,10 +285,11 @@ function Get-GraphCollection {
                 if ($null -eq $delay) { throw }
                 $delay += [Random]::Shared.NextDouble()
                 Assert-IntunerOperationActive -Token $cancelToken
-                $showWait = $delay -gt 60 -and $script:irTerminalGuiActive -and $null -ne $script:irTerminalGuiSession
-                if ($showWait) { $script:irTerminalGuiSession.UpdateRetryWait([int][math]::Ceiling($delay)) }
+                $waitObserver = if ($null -ne $script:irGraphOperationCallbacks) { $script:irGraphOperationCallbacks.RetryWait }
+                $showWait = $delay -gt 60 -and $null -ne $waitObserver
+                if ($showWait) { & $waitObserver ([int][math]::Ceiling($delay)) }
                 try { Wait-IntunerGraphRetry -Seconds $delay -Token $cancelToken }
-                finally { if ($showWait) { $script:irTerminalGuiSession.UpdateRetryWait(0) } }
+                finally { if ($showWait) { & $waitObserver 0 } }
                 $attempt++
             }
         }
@@ -296,7 +297,9 @@ function Get-GraphCollection {
         if (-not (Test-IntunerGraphCollectionResponse -Response $response)) { throw 'Graph collection returned a missing or invalid value array.' }
         if ($null -ne $onPage) { [void](& $onPage @($response.value)) }
         else { foreach ($item in $response.value) { $results.Add($item) } }
-        Add-IntunerPageProgress -RecordCount @($response.value).Count
+        if ($null -ne $script:irGraphOperationCallbacks -and $null -ne $script:irGraphOperationCallbacks.PageProgress) {
+            & $script:irGraphOperationCallbacks.PageProgress @($response.value).Count
+        }
         $nextUri = $response.'@odata.nextLink'
         if ($nextUri) { $nextUri = Resolve-IntunerGraphUri -Uri $nextUri }
     }
@@ -510,46 +513,38 @@ function Test-IntunerGraphScope {
     return $higherPermissions.ContainsKey($requiredScope) -and $higherPermissions[$requiredScope] -in $grantedScopes
 }
 
-function Test-GraphAccess {
+
+
+function Get-IntunerGraphAccess {
     <#
     .SYNOPSIS
-        Confirms Graph commands, an active context, and all required permissions.
+        Evaluates the active Graph context and required permissions.
     .DESCRIPTION
-        Confirms Graph commands, an active context, and all required permissions or documented higher equivalents. Explains how to resolve missing permissions and normally waits for acknowledgement. It does not initiate sign-in or elevate permissions.
+        Returns an access status, missing scopes, message, and authentication type without rendering or prompting. Invalidates identity-bound caches when the active identity changes.
     .PARAMETER requiredScopes
-        Graph scopes or application roles required before any query is attempted.
-    .PARAMETER noWaitOnMissingScopes
-        Returns immediately when a required scope is missing.
+        Permissions required by the pending operation.
     .EXAMPLE
-        Test-GraphAccess -RequiredScopes @('DeviceManagementManagedDevices.Read.All')
+        Get-IntunerGraphAccess -RequiredScopes @('User.Read.All')
     .EXAMPLE
-        Get-Help Test-GraphAccess -Full
+        Get-Help Get-IntunerGraphAccess -Full
     .NOTES
-        PowerShell 7.6 or newer. Internal helper in the INTUNER application.
+        Checks existing grants only; it does not initiate sign-in or request consent.
     .LINK
-        https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
+        https://learn.microsoft.com/graph/permissions-reference
     #>
-    param([Parameter(Mandatory)][string[]]$requiredScopes, [switch]$noWaitOnMissingScopes)
+    param([Parameter(Mandatory)][string[]]$requiredScopes)
 
     if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue)) {
-        Write-Host 'Microsoft Graph PowerShell is not available in this session.' -ForegroundColor Red
-        if (-not $noWaitOnMissingScopes) { [void](Read-IntunerInput -Prompt 'Press ENTER to return: ') }
-        return $false
+        return [pscustomobject]@{ Status = 'MissingModule'; MissingScopes = @(); Message = 'Microsoft Graph PowerShell is not available in this session.'; AuthType = '' }
     }
-
     $context = Get-MgContext
     if ($null -eq $context) {
         $script:irGraphCacheIdentity = $null
         $script:irSearchInventoryCache = @{}
-        Write-Host 'There is no active Microsoft Graph connection.' -ForegroundColor Red
-        if (-not $noWaitOnMissingScopes) { [void](Read-IntunerInput -Prompt 'Press ENTER to return: ') }
-        return $false
+        return [pscustomobject]@{ Status = 'NoConnection'; MissingScopes = @(); Message = 'There is no active Microsoft Graph connection.'; AuthType = '' }
     }
-
     if (-not (Get-Command Invoke-MgGraphRequest -ErrorAction SilentlyContinue)) {
-        Write-Host 'The Microsoft Graph request command is not available.' -ForegroundColor Red
-        if (-not $noWaitOnMissingScopes) { [void](Read-IntunerInput -Prompt 'Press ENTER to return: ') }
-        return $false
+        return [pscustomobject]@{ Status = 'MissingCommand'; MissingScopes = @(); Message = 'The Microsoft Graph request command is not available.'; AuthType = [string]$context.AuthType }
     }
 
     $identityComplete = -not [string]::IsNullOrWhiteSpace([string]$context.TenantId) -and -not [string]::IsNullOrWhiteSpace([string]$context.ClientId) -and -not [string]::IsNullOrWhiteSpace([string]$context.AuthType) -and ($context.AuthType -notin @('Delegated', 'UserProvidedAccessToken') -or -not [string]::IsNullOrWhiteSpace([string]$context.Account))
@@ -567,26 +562,48 @@ function Test-GraphAccess {
     }
 
     $missingScopes = @($requiredScopes | Where-Object { -not (Test-IntunerGraphScope -RequiredScope $_ -GrantedScopes @($context.Scopes)) })
-    if ($missingScopes.Count -gt 0) {
-        Write-Host ('Missing required Graph scope(s): {0}' -f ($missingScopes -join ', ')) -ForegroundColor Red
-        if (-not $noWaitOnMissingScopes) {
-            Write-Host 'The current Graph session does not contain these permissions; this operation was not sent to Graph.' -ForegroundColor Yellow
-            if ($context.AuthType -eq 'UserProvidedAccessToken') {
-                Write-Host 'Ask the token issuer or administrator for a new token with the required permissions, then reconnect.' -ForegroundColor Yellow
-            }
-            elseif (Test-IntunerApplicationAuth -Context $context) {
-                Write-Host 'Ask an administrator to grant the required application permissions to this app, then reconnect.' -ForegroundColor Yellow
-            }
-            else {
-                Write-Host 'In Main Menu > About, use the action to request all missing listed permissions; administrator approval may be needed.' -ForegroundColor Yellow
-                Write-Host 'After approval, use the reconnect action to load all listed permissions.' -ForegroundColor Yellow
-            }
-            [void](Read-IntunerInput -Prompt 'Press ENTER to return: ')
-        }
-        return $false
+    if ($missingScopes.Count) {
+        return [pscustomobject]@{ Status = 'MissingScopes'; MissingScopes = $missingScopes; Message = ('Missing required Graph scope(s): {0}' -f ($missingScopes -join ', ')); AuthType = [string]$context.AuthType; IsApplication = (Test-IntunerApplicationAuth -Context $context) }
     }
+    return [pscustomobject]@{ Status = 'Ready'; MissingScopes = @(); Message = ''; AuthType = [string]$context.AuthType }
+}
 
-    return $true
+function Connect-IntunerGraphSession {
+    <#
+    .SYNOPSIS
+        Connects Graph and reports the resulting session status.
+    .DESCRIPTION
+        Runs the requested SDK sign-in and checks whether a context and the requested permissions were returned, without rendering messages or prompting.
+    .PARAMETER parameters
+        Parameters for Connect-MgGraph, including the requested scopes.
+    .PARAMETER requiredScopes
+        Individual permissions that must be present in the resulting context.
+    .EXAMPLE
+        Connect-IntunerGraphSession -Parameters @{ Scopes = @('User.Read'); ContextScope = 'Process'; ErrorAction = 'Stop' }
+    .EXAMPLE
+        Get-Help Connect-IntunerGraphSession -Full
+    .NOTES
+        The caller obtains user approval and manages terminal ownership before invoking this operation.
+    .LINK
+        https://learn.microsoft.com/powershell/module/microsoft.graph.authentication/connect-mggraph
+    #>
+    param([Parameter(Mandatory)][hashtable]$parameters, [string[]]$requiredScopes = @())
+    try {
+        Connect-MgGraph @parameters | Out-Null
+        $context = Get-MgContext -ErrorAction Stop
+        if ($null -eq $context) {
+            return [pscustomobject]@{ Status = 'NoConnection'; MissingScopes = @($requiredScopes); Message = 'Microsoft Graph did not establish a connection.' }
+        }
+        $missingScopes = @($requiredScopes | Where-Object { -not (Test-IntunerGraphScope -RequiredScope $_ -GrantedScopes @($context.Scopes)) })
+        if ($missingScopes.Count) {
+            return [pscustomobject]@{ Status = 'MissingScopes'; MissingScopes = $missingScopes; Message = ('Reconnect did not provide all requested session scopes: {0}' -f ($missingScopes -join ', ')) }
+        }
+        return [pscustomobject]@{ Status = 'Connected'; MissingScopes = @(); Message = '' }
+    }
+    catch {
+        if ($_.Exception.GetBaseException().Data.Contains('IntunerTerminalGuiFailure')) { throw }
+        return [pscustomobject]@{ Status = 'Failed'; MissingScopes = @(); Message = $_.Exception.Message }
+    }
 }
 
 function Set-IntunerTenantHeader {
@@ -626,7 +643,7 @@ function Set-IntunerTenantHeader {
         $script:irTenantHeaderWarning = 'Tenant name unavailable: grant Organization.Read.All or delegated User.Read; showing tenant ID.'
         return
     }
-    if (-not (Test-GraphAccess -RequiredScopes $requiredScope -NoWaitOnMissingScopes)) {
+    if ((Get-IntunerGraphAccess -RequiredScopes $requiredScope).Status -ne 'Ready') {
         $script:irTenantHeaderWarning = 'Tenant name unavailable: Graph access could not be validated; showing tenant ID.'
         return
     }
@@ -705,230 +722,8 @@ function Clear-IntunerGraphAccountCache {
     $cleanupTask.GetAwaiter().GetResult() | Out-Null
 }
 
-function Connect-IntunerGraph {
-    <#
-    .SYNOPSIS
-        Connects with the Graph application's already-consented permissions.
-    .DESCRIPTION
-        Requests Graph's .default scope to load existing consent grants, including approved Intuner permissions. Refreshes an existing delegated connection using its account, tenant, client and cloud; otherwise prompts Y/N before sign-in. Does not explicitly request unapproved individual scopes. Existing app-only sessions are left unchanged.
-    .EXAMPLE
-        Connect-IntunerGraph
-    .EXAMPLE
-        Get-Help Connect-IntunerGraph -Full
-    .NOTES
-        PowerShell 7.6 or newer. Internal helper in the INTUNER application.
-    .LINK
-        https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_comment_based_help
-    #>
-    $script:irGraphConnectionAttempted = $true
-    if (-not (Get-Module -Name 'Microsoft.Graph.Authentication')) {
-        try {
-            [void](Invoke-WithSpinner -Action { Import-Module -Name 'Microsoft.Graph.Authentication' -ErrorAction Stop })
-        }
-        catch {
-            Write-Host ('Could not load Microsoft Graph Authentication: {0}' -f $_.Exception.Message) -ForegroundColor Red
-            return $false
-        }
-    }
 
-    if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue)) {
-        Write-Host 'Microsoft Graph Authentication commands are not available after loading the module.' -ForegroundColor Red
-        return $false
-    }
-    $context = Get-MgContext -ErrorAction SilentlyContinue
-    if ($null -ne $context -and $context.AuthType -ne 'Delegated') {
-        $script:irGraphConnectionInitialized = $true
-        return $true
-    }
-    if ($null -ne $context -and $script:irGraphConnectionInitialized) { return $true }
 
-    Show-IntunerHeader -View 'Connect to Microsoft Graph'
-    if ($null -eq $context) {
-        Write-Host 'No active Microsoft Graph connection was found.' -ForegroundColor Yellow
-        $connect = Read-IntunerInput -Prompt 'Connect to Microsoft Graph now? (Y/n): ' -SingleKey -ConfirmationTitle 'Microsoft Graph' -ConfirmationMessage 'No active Microsoft Graph connection was found.'
-        if ([string]::IsNullOrWhiteSpace($connect)) { $connect = 'Y' }
-        if ($connect -notmatch '^(y|yes)$') {
-            Write-Host 'INTUNER will return to the Main Menu without a Graph connection.' -ForegroundColor Blue
-            return $false
-        }
-    }
 
-    if (-not (Get-Command Get-MgContext -ErrorAction SilentlyContinue) -or -not (Get-Command Connect-MgGraph -ErrorAction SilentlyContinue)) {
-        Write-Host 'Microsoft Graph Authentication commands are not available after loading the module.' -ForegroundColor Red
-        return $false
-    }
 
-    try {
-        $irGraphEndpoint = 'https://graph.microsoft.com'
-        $irConnectParameters = @{ ContextScope = 'Process'; ErrorAction = 'Stop' }
-        foreach ($irName in @('ClientId', 'TenantId', 'Environment')) {
-            if (-not [string]::IsNullOrWhiteSpace([string]$context.$irName)) {
-                $irConnectParameters[$irName] = [string]$context.$irName
-            }
-        }
-        if (-not [string]::IsNullOrWhiteSpace([string]$context.Account)) {
-            $irConnectParameters.LoginHint = [string]$context.Account
-        }
-        if ($irConnectParameters.ContainsKey('Environment')) {
-            $irGraphEndpoint = (Get-MgEnvironment -Name $irConnectParameters.Environment -ErrorAction Stop).GraphEndpoint
-            if ([string]::IsNullOrWhiteSpace($irGraphEndpoint)) { throw 'The Graph cloud endpoint could not be resolved.' }
-        }
-        # .default uses existing consent rather than asking for every missing scope.
-        $irConnectParameters.Scopes = @($irGraphEndpoint.TrimEnd('/') + '/.default')
-        Write-Host 'Connecting with already-consented Microsoft Graph permissions...' -ForegroundColor Magenta
-        if ($script:irTerminalGuiActive) { Invoke-IntunerTerminalGuiConsoleAction -Action { Connect-MgGraph @irConnectParameters | Out-Null } }
-        else { Connect-MgGraph @irConnectParameters | Out-Null }
-    }
-    catch {
-        if ($_.Exception.GetBaseException().Data.Contains('IntunerTerminalGuiFailure')) { throw }
-        Write-Host ('Could not connect to Microsoft Graph: {0}' -f $_.Exception.Message) -ForegroundColor Red
-        return $false
-    }
 
-    if ($null -eq (Get-MgContext -ErrorAction SilentlyContinue)) {
-        Write-Host 'Microsoft Graph did not establish a connection.' -ForegroundColor Red
-        return $false
-    }
-
-    $script:irGraphConnectionInitialized = $true
-    Write-Host 'Connected to Microsoft Graph.' -ForegroundColor Green
-    return $true
-}
-
-function Start-IntunerGraphScopeRequest {
-    <#
-    .SYNOPSIS
-        Opens an isolated Graph sign-in for additional delegated scopes.
-    .DESCRIPTION
-        Starts a separate PowerShell process using the active account, tenant, client, and cloud when available. Only the supplied missing scopes are requested, leaving INTUNER's Graph context untouched.
-    .PARAMETER scopes
-        Missing delegated Microsoft Graph scopes to request.
-    .PARAMETER loginHint
-        Account from the active Graph context.
-    .PARAMETER clientId
-        Client ID from the active Graph context.
-    .PARAMETER tenantId
-        Tenant ID from the active Graph context.
-    .PARAMETER environment
-        Microsoft Graph cloud from the active Graph context.
-    .EXAMPLE
-        Start-IntunerGraphScopeRequest -Scopes @('User.Read.All') -LoginHint 'user@contoso.com'
-    .EXAMPLE
-        Get-Help Start-IntunerGraphScopeRequest -Full
-    .NOTES
-        No access token is passed to the child process. Use the reconnect action in About after consent to load newly granted scopes.
-    .LINK
-        https://learn.microsoft.com/powershell/module/microsoft.graph.authentication/connect-mggraph
-    #>
-    param(
-        [Parameter(Mandatory)][string[]]$scopes,
-        [string]$loginHint,
-        [string]$clientId,
-        [string]$tenantId,
-        [string]$environment
-    )
-
-    $request = @{
-        Scopes = @($scopes)
-        LoginHint = [string]$loginHint
-        ClientId = [string]$clientId
-        TenantId = [string]$tenantId
-        Environment = [string]$environment
-    }
-    $requestJson = ConvertTo-Json -InputObject $request -Compress
-    $requestBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($requestJson))
-    $childScript = @"
-	`$requestJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$requestBase64'))
-	`$request = ConvertFrom-Json -InputObject `$requestJson
-	Import-Module Microsoft.Graph.Authentication -ErrorAction Stop
-	Write-Host 'Requesting these Microsoft Graph scopes:' -ForegroundColor Cyan
-	`$request.Scopes | ForEach-Object { Write-Host ('  {0}' -f `$_) -ForegroundColor White }
-	`$connectParameters = @{
-		Scopes = @(`$request.Scopes)
-		ContextScope = 'Process'
-		ErrorAction = 'Stop'
-	}
-	foreach (`$name in @('LoginHint', 'ClientId', 'TenantId', 'Environment')) {
-		if (-not [string]::IsNullOrWhiteSpace([string]`$request.`$name)) {
-			`$connectParameters[`$name] = [string]`$request.`$name
-		}
-	}
-	try {
-		Connect-MgGraph @connectParameters | Out-Null
-		Write-Host 'Scope request completed in this separate process.' -ForegroundColor Green
-	}
-	catch {
-		  if ([string]`$_.Exception.Message -match '(?i)InteractiveBrowserCredential authentication failed') {
-			  Write-Host 'Sign-in did not complete, so Microsoft Graph returned no token.' -ForegroundColor Yellow
-				  Write-Host 'If Microsoft displayed "Request sent", your admin approval request was submitted successfully; this follow-up sign-in message does not mean submission failed.' -ForegroundColor Yellow
-			  Write-Host 'If you did not see that confirmation, submission cannot be verified.' -ForegroundColor White
-		  }
-		  else {
-			  Write-Host ('Scope request did not complete: {0}' -f `$_.Exception.Message) -ForegroundColor Red
-		  }
-	}
-	Read-Host 'Press ENTER to close this request window'
-"@
-    $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childScript))
-    $executablePath = Join-Path $PSHOME 'pwsh.exe'
-    if (-not (Test-Path -LiteralPath $executablePath -PathType Leaf)) {
-        throw ('PowerShell executable was not found: {0}' -f $executablePath)
-    }
-
-    Start-Process -FilePath $executablePath -ArgumentList ('-NoProfile -NoExit -EncodedCommand ' + $encodedCommand) -ErrorAction Stop | Out-Null
-    }
-
-function Update-IntunerGraphScopes {
-    <#
-    .SYNOPSIS
-        Reconnects the active delegated Graph session with requested scopes.
-    .DESCRIPTION
-        Preserves the current account, tenant, client and cloud. Requests all supplied scopes plus existing session scopes using Process context, then checks the returned context. Does not disconnect first, so a failed sign-in need not discard the existing session.
-    .PARAMETER scopes
-        Delegated scopes to include in the refreshed session.
-    .EXAMPLE
-        Update-IntunerGraphScopes -Scopes @('User.Read.All')
-    .EXAMPLE
-        Get-Help Update-IntunerGraphScopes -Full
-    .NOTES
-        Explicit user action only. Tenant consent and session scopes are distinct.
-    .LINK
-        https://learn.microsoft.com/powershell/module/microsoft.graph.authentication/connect-mggraph
-    #>
-    param([Parameter(Mandatory)][string[]]$scopes)
-    try {
-        $context = Get-MgContext -ErrorAction Stop
-        if ($null -ne $context -and $context.AuthType -ne 'Delegated') {
-            Write-Host 'Scope reconnect requires a delegated Microsoft Graph connection.' -ForegroundColor Yellow
-            return $false
-        }
-        $connectParameters = @{
-            Scopes = @($scopes + @($context.Scopes) | Where-Object { $_ } | Sort-Object -Unique)
-            ContextScope = 'Process'
-            ErrorAction = 'Stop'
-        }
-        foreach ($name in @('ClientId', 'TenantId', 'Environment')) {
-            if (-not [string]::IsNullOrWhiteSpace([string]$context.$name)) {
-                $connectParameters[$name] = [string]$context.$name
-            }
-        }
-        if (-not [string]::IsNullOrWhiteSpace([string]$context.Account)) {
-            $connectParameters.LoginHint = [string]$context.Account
-        }
-        if ($script:irTerminalGuiActive) { Invoke-IntunerTerminalGuiConsoleAction -Action { Connect-MgGraph @connectParameters | Out-Null } }
-        else { Connect-MgGraph @connectParameters | Out-Null }
-        $updatedContext = Get-MgContext -ErrorAction Stop
-        $missingScopes = @($scopes | Where-Object { -not (Test-IntunerGraphScope -RequiredScope $_ -GrantedScopes @($updatedContext.Scopes)) })
-        if ($null -eq $updatedContext -or $missingScopes.Count -gt 0) {
-            Write-Host ('Reconnect did not provide all requested session scopes: {0}' -f ($missingScopes -join ', ')) -ForegroundColor Yellow
-            return $false
-        }
-        Write-Host 'Microsoft Graph session reconnected with the requested scopes.' -ForegroundColor Green
-        return $true
-    }
-    catch {
-        if ($_.Exception.GetBaseException().Data.Contains('IntunerTerminalGuiFailure')) { throw }
-        Write-Host ('Could not reconnect to Microsoft Graph: {0}' -f $_.Exception.Message) -ForegroundColor Red
-        return $false
-    }
-}

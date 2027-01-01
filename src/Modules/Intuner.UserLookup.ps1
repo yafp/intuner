@@ -312,6 +312,7 @@ function Invoke-UserLookup {
             $selectedActionTab = 'Licenses'
         }
     }
+    catch [Intuner.NavigationException] { throw }
     catch { Write-Host ('User lookup failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
     Read-IntunerInput -Prompt 'Press ENTER for another user lookup: ' -SingleKey
 }

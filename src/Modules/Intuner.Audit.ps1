@@ -103,7 +103,7 @@ function Show-IntunerAuditHistory {
     Show-IntunerHeader -View ('Audit Log -> {0}' -f @(Get-IntunerAuditViews)[$mode - 1])
     if (-not (Test-GraphAccess -RequiredScopes $script:auditHistoryScopes)) { return }
     $days = 30
-    $inputDays = Read-IntunerInput -Prompt 'Enter audit lookback days (1-365): '
+    $inputDays = Read-IntunerInput -Prompt 'Enter audit lookback days (1-365): ' -CacheKey 'audit.days'
     if ($inputDays -in @('', 'ESC')) { return }
     if (-not [int]::TryParse($inputDays, [ref]$days) -or $days -lt 1 -or $days -gt 365) { Write-Host 'Enter 1-365 days.' -ForegroundColor Yellow; return }
     $changesOnly = $false
@@ -117,7 +117,7 @@ function Show-IntunerAuditHistory {
     }
     $term = ''
     if ($mode -in @(3, 8)) {
-        $term = Read-IntunerInput -Prompt 'Enter audit search text or administrator: '
+        $term = Read-IntunerInput -Prompt 'Enter audit search text or administrator: ' -CacheKey 'audit.term'
         if ([string]::IsNullOrWhiteSpace($term) -or $term -eq 'ESC') { return }
         $term = $term.Trim()
     }
@@ -157,6 +157,7 @@ function Show-IntunerAuditHistory {
             if ($choice -in @('1', '2', '3', '4', '5', '6', '7', '8')) { $filterKey = $choice }
         } while ($true)
     }
+    catch [Intuner.NavigationException] { throw }
     catch { Write-Host ('Audit query failed: {0}' -f (Get-GraphErrorDetail -ErrorRecord $_)) -ForegroundColor Red }
     Wait-IntunerReport -ReturnMenu 'Audit Log'
 }

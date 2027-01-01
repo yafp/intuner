@@ -158,8 +158,10 @@ catch { $failures.Add(('Audit menu and entry prompts core regression: {0}' -f $_
 
 try {
     & {
-        $irDefinition = $functions | Where-Object { $_.Name -eq 'Connect-IntunerGraph' }
-        Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
+        foreach ($name in @('Connect-IntunerGraph', 'Connect-IntunerGraphSession')) {
+            $irDefinition = $functions | Where-Object { $_.Name -eq $name }
+            Set-Item -LiteralPath ('Function:\' + $irDefinition.Name) -Value ($irDefinition.Body.GetScriptBlock())
+        }
         $irTest = @{ Context = $null; Answer = ''; Mode = 'Success'; Parameters = $null; Prompts = 0; GraphLoaded = $false; Imports = 0; Spinners = 0 }
         $irPreviousConnectionInitialized = $script:irGraphConnectionInitialized
         $script:irGraphConnectionInitialized = $false
@@ -219,7 +221,7 @@ try {
         $irTest = @{ Context = [pscustomobject]@{ TenantId = 'tenant-id'; AuthType = 'Delegated'; Scopes = @('User.Read'); Environment = 'Global' }; Requests = 0; Mode = 'Success'; Required = @() }
         function Get-Module { param($Name) if ($Name -eq 'Microsoft.Graph.Authentication') { return [pscustomobject]@{ Name = $Name } } }
         function Get-MgContext { param($ErrorAction) return $irTest.Context }
-        function Test-GraphAccess { param($RequiredScopes, [switch]$NoWaitOnMissingScopes) $irTest.Required = @($RequiredScopes); return $true }
+        function Get-IntunerGraphAccess { param($RequiredScopes) $irTest.Required = @($RequiredScopes); return @{ Status = 'Ready' } }
         function Get-MgEnvironment { param($Name, $ErrorAction) return @{ GraphEndpoint = 'https://graph.microsoft.com' } }
         function Get-GraphCollection {
             param($Uri)
@@ -723,7 +725,7 @@ try {
         Show-IntunerGlobalSearch
         if (($irState.SelectedCategories -join ',') -ne 'Scripts,Policies' -or 'Search with words or double-quoted phrases (* = all records): ' -notin $irState.Prompts) { throw 'Global Search must retain category order and show the wildcard search prompt.' }
         if (@($irState.Colors | Where-Object { $_.Text -ceq 'Results for: needle' }).Count -ne 1) { throw 'Global Search must show the submitted search phrase above results.' }
-        if (@($irState.Colors | Where-Object { $_.Text -eq '0' -and $_.Color -eq 'Yellow' }).Count -ne 1 -or @($irState.Colors | Where-Object { $_.Text -eq '1' -and $_.Color -eq 'Green' }).Count -ne 1 -or $irState.SearchTerm -ne 'needle' -or $irState.TableProperty[0] -ne 'Rank' -or $irState.Rows[0].Rank -ne 42 -or @($irState.Prompts | Where-Object { $_ -match 'Search with words' -and $_ -match '\bENTER\b' }).Count -gt 0 -or $functionBodies['Read-IntunerInput'] -notmatch '\^Search with words') { throw 'Global-search count colors, result highlighting, ranked result column, or search prompt/cache wording regressed.' }
+        if (@($irState.Colors | Where-Object { $_.Text -eq '0' -and $_.Color -eq 'Yellow' }).Count -ne 1 -or @($irState.Colors | Where-Object { $_.Text -eq '1' -and $_.Color -eq 'Green' }).Count -ne 1 -or $irState.SearchTerm -ne 'needle' -or $irState.TableProperty[0] -ne 'Rank' -or $irState.Rows[0].Rank -ne 42 -or @($irState.Prompts | Where-Object { $_ -match 'Search with words' -and $_ -match '\bENTER\b' }).Count -gt 0 -or $functionBodies['Show-IntunerGlobalSearch'] -notmatch "-CacheKey 'search.term'") { throw 'Global-search count colors, result highlighting, ranked result column, or search cache key regressed.' }
         $irState.Colors.Clear(); $irState.Answers.Enqueue('1'); $irState.Answers.Enqueue('  "one two" *  '); $irState.Answers.Enqueue('ESC')
         Show-IntunerGlobalSearch
         if (($irState.SelectedCategories -join ',') -ne 'Scripts') { throw 'Search shortcuts must select the category shown at that position.' }
@@ -755,7 +757,9 @@ try {
                 @{ id = [string]$irRequest.id; status = 200; body = @{ value = $irItems } }
             }
         }
-        function Start-Sleep { param($Seconds) $irState.SearchDelay = $Seconds }
+        $irState.SearchClock = 0.0
+        function Get-IntunerBatchClock { $irState.SearchClock }
+        function Start-Sleep { param($Seconds) $irState.SearchDelay = $Seconds; $irState.SearchClock += $Seconds }
         $irTermCategory = @(@{ Name = 'Terms'; Endpoints = @(@{ Path = 'deviceManagement/managedDevices'; Property = 'deviceName' }) })
         $irMultiWord = @(Get-IntunerSearchResults -Categories $irTermCategory -SearchTerm 'alpha beta')
         $irPhrase = @(Get-IntunerSearchResults -Categories $irTermCategory -SearchTerm '"alpha beta"')
